@@ -1,4 +1,4 @@
-// We run the bundled post-quantum cryptography test-vector fixture under both
+// We run the opt-in post-quantum cryptography test-vector fixture under both
 // Psi interpretation and native compilation.
 
 #[path = "../support/project.rs"]
@@ -14,13 +14,11 @@ fn pqc_vectors_when_interpreted_and_built() {
     let project = support::repository_root()
         .join("source-rust/application/tests/fixtures/library/run/pqc_vectors");
     let scratch = TemporaryDirectory::create("omega-pqc", false).unwrap();
-    for name in ["build.omg", "main.omg"] {
-        std::fs::copy(project.join(name), scratch.path().join(name)).unwrap();
-    }
     for command in ["run", "build"] {
         let output = project::observe_command(
             Command::new(env!("CARGO_BIN_EXE_omega"))
-                .args([command, "build.omg"])
+                .arg(command)
+                .arg(project.join("build.omg"))
                 .current_dir(scratch.path())
                 .env(
                     "OMEGA_LIBRARY_ROOT",

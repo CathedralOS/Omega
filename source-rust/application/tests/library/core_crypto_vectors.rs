@@ -1,4 +1,4 @@
-// We run the bundled core cryptography test-vector fixture under both Psi
+// We run the opt-in cryptography test-vector fixture under both Psi
 // interpretation and native compilation.
 
 #[path = "../support/project.rs"]

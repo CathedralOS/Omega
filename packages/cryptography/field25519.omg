@@ -3,7 +3,7 @@
 // truncate inputs to signed 28 bits before accumulating. Keep addition and
 // subtraction within that bound before passing their results to a product.
 // Product encoding and sign extraction expect centered product outputs.
-use collections/byte_observation.omg as byte_obs;
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 
 machine field25519_done() {
 }

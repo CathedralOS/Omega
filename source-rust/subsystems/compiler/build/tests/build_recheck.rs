@@ -168,11 +168,11 @@ fn entry_only_build_reading_only_toolchain_constants_owes_no_recheck() {
     std::fs::write(
         &entry,
         r#"use {omega}/language/core/float/float_format.omg as formats;
-use {omega}/language/core/cryptography/sha3.omg;
+use {omega}/language/core/cryptography/blake3.omg;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Package { name: "dep_pkg" };
     let _f: |formats|::FloatFormat = |formats|::FloatFormat::BINARY32;
-    let _length: u64 = |sha3|::SHA3_256_DIGEST_LEN;
+    let _length: u64 = |blake3|::DIGEST_LEN;
     let _t: BuildTarget = linux_x86_64;
 }
 "#,
