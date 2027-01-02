@@ -1133,6 +1133,15 @@ machine covers_memberships(
     }
 }
 
+public machine close_applications_from(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    start_cursor: u64
+) {
+    |stage04_prepare|::close_applications_from(resolved, typed, prepared, start_cursor);
+}
+
 public machine prepare_typed_file(
     roots: @|parser|::ParsedRootItems,
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,

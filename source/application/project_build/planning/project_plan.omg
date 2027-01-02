@@ -1587,6 +1587,7 @@ machine lower_pages<'children, 'pkgs>(
                                 @mutable frontend_workspace.prepared
                             )
                     };
+                    let before_provider_specs: u32 = frontend_workspace.prepared.specs.count;
                     let child_plan_status: u8 = match policy_plan_status == |calling_policies|::POLICY_CHECK_OK && layout_plan_status == |layout_policies|::LAYOUT_CHECK_OK {
                         false -> |child_selections|::BIND_OK,
                         true ->
@@ -1609,8 +1610,19 @@ machine lower_pages<'children, 'pkgs>(
                                     }
                             }
                     };
+                    match policy_plan_status == |calling_policies|::POLICY_CHECK_OK && layout_plan_status == |layout_policies|::LAYOUT_CHECK_OK
+                            && child_plan_status == |child_selections|::BIND_OK && frontend_workspace.prepared.specs.count > before_provider_specs {
+                        true ->
+                            |preparation|::close_applications_from(
+                                @frontend_workspace.resolved,
+                                @mutable frontend_workspace.typed,
+                                @mutable frontend_workspace.prepared,
+                                before_provider_specs as u64
+                            ),
+                        false -> {}
+                    };
                     match policy_plan_status != |calling_policies|::POLICY_CHECK_OK || layout_plan_status != |layout_policies|::LAYOUT_CHECK_OK
-                            || child_plan_status != |child_selections|::BIND_OK {
+                            || child_plan_status != |child_selections|::BIND_OK || frontend_workspace.prepared.refusal.kind != 0u8 {
                         true -> BatchStep::Failed { reason: BuildInputResult::InvalidSelection },
                         false -> {
                             // Provider binding needs the catalog first. Retain the bodies too so

@@ -495,10 +495,19 @@ machine inferred_arg_from_type(
                 true -> actual_type,
                 false -> static_structure(resolved, typed, caller, actual_type)
             };
+            let actual_kind: u8 = |typed_syntax_side_table|::type_kind(@typed.pool, actual_type);
+            let actual_sym: u32 = |typed_syntax_side_table|::type_data_a(@typed.pool, actual_type);
+            let is_conformance_const_impl: bool8 = actual_kind == |typed_syntax_side_table|::TY_KIND_CONST_IMPLEMENTATION && (|typed_syntax_side_table|::type_data_c(
+                @typed.pool,
+                actual_type
+            ) == 0u32 || (actual_sym > 0u32 && (actual_sym as u64) <= resolved.symbol_kind.length && |resolved_syntax_side_table|::symbol_kind_get(
+                resolved,
+                (actual_sym -| 1u32) as u64
+            ) == |resolved_syntax_side_table|::KIND_CONFORMANCE));
             let symbol: u32 = match {
                 structure != |typed_syntax_side_table|::TYPE_NONE -> |resolved_syntax_side_table|::SYMBOL_NONE,
-                |typed_syntax_side_table|::type_kind(@typed.pool, actual_type) == |typed_syntax_side_table|::TY_KIND_DATA || |typed_syntax_side_table|::type_kind(@typed.pool, actual_type) == |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM || (|typed_syntax_side_table|::type_kind(@typed.pool, actual_type) == |typed_syntax_side_table|::TY_KIND_CONST_IMPLEMENTATION && |typed_syntax_side_table|::type_data_c(@typed.pool, actual_type) == 0u32) ->
-                    |typed_syntax_side_table|::type_data_a(@typed.pool, actual_type),
+                actual_kind == |typed_syntax_side_table|::TY_KIND_DATA || actual_kind == |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM || is_conformance_const_impl ->
+                    actual_sym,
                 _ -> inferred_builtin_symbol(resolved, typed, actual_type)
             };
             match structure == |typed_syntax_side_table|::TYPE_NONE && concrete_type_symbol(resolved, symbol) == |resolved_syntax_side_table|::SYMBOL_NONE

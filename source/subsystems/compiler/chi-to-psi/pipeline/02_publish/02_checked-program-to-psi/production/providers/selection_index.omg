@@ -8,6 +8,7 @@ use {system}/virtual_memory/dynamic_buffer.omg;
 
 public data Slot [copy] {
     selection: u64;
+    next_selection: u64;
     group: u64;
     first: u64;
     called: bool8;
@@ -113,6 +114,23 @@ machine order(
         };
     }
 
+    machine chain_has_member_args(
+        rows: @[|lowered_program|::BoundaryProviderSelection],
+        slots: @[Slot],
+        current: u64,
+        member_arguments: u32,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        transition {
+            current == 0u64 || remaining == 0u64 -> false,
+            current > rows.length || current > slots.length -> true,
+            rows[current - 1u64].member_arguments == member_arguments -> true,
+            _ -> chain_has_member_args(rows, slots, slots[current - 1u64].next_selection, member_arguments, remaining - 1u64)
+        }
+    }
+
     machine link(
         typed: @|types|::LoweredTypes,
         rows: @[|lowered_program|::BoundaryProviderSelection],
@@ -136,8 +154,9 @@ machine order(
                         slots[rank].first = left;
                         link(typed, rows, keys, slots, groups, left - 1)
                     },
-                    slots[rank].selection != 0 -> false,
+                    chain_has_member_args(rows, @slots[..], slots[rank].selection, rows[left - 1].member_arguments, slots.length) -> false,
                     _ -> {
+                        slots[left - 1].next_selection = slots[rank].selection;
                         slots[rank].selection = left;
                         link(typed, rows, keys, slots, groups, left - 1)
                     }
@@ -159,6 +178,59 @@ public machine find(
     transition {
         !result.found || result.index >= slots.length -> slots.length,
         _ -> slots[result.index].selection -| 1
+    }
+}
+
+public machine first_selection(
+    index: @Index,
+    member: u32,
+    receiver: u32
+) -> u64 {
+    let keys: @[u64] = |dynamic_buffer|::as_slice::<u64>(@index.keys);
+    let slots: @[Slot] = |dynamic_buffer|::as_slice::<Slot>(@index.slots);
+    let result: |ordering|::U64SearchResult = |ordering|::binary_search_u64_index_prefix(keys, keys.length, key(member, receiver));
+    transition {
+        !result.found || result.index >= slots.length -> 0u64,
+        _ -> slots[result.index].selection
+    }
+}
+
+public machine next_selection(
+    index: @Index,
+    current_one_based: u64
+) -> u64 {
+    let slots: @[Slot] = |dynamic_buffer|::as_slice::<Slot>(@index.slots);
+    transition {
+        current_one_based == 0u64 || current_one_based > slots.length -> 0u64,
+        _ -> slots[current_one_based - 1u64].next_selection
+    }
+}
+
+public machine find_specialized(
+    index: @Index,
+    rows: @[|lowered_program|::BoundaryProviderSelection],
+    member: u32,
+    receiver: u32,
+    member_arguments: u32
+) -> u64 {
+    let slots: @[Slot] = |dynamic_buffer|::as_slice::<Slot>(@index.slots);
+    let head: u64 = first_selection(index, member, receiver);
+    walk(rows, slots, head, member_arguments, slots.length)
+
+    machine walk(
+        rows: @[|lowered_program|::BoundaryProviderSelection],
+        slots: @[Slot],
+        current: u64,
+        member_arguments: u32,
+        remaining: u64
+    ) -> u64
+        terminates by remaining
+    {
+        transition {
+            current == 0u64 || remaining == 0u64 || current > rows.length || current > slots.length -> slots.length,
+            rows[current - 1u64].member_arguments == member_arguments -> current - 1u64,
+            _ -> walk(rows, slots, slots[current - 1u64].next_selection, member_arguments, remaining - 1u64)
+        }
     }
 }
 

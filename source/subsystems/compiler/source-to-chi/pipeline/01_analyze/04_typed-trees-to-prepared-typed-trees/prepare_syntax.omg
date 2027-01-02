@@ -1750,3 +1750,14 @@ public machine close_applications(
     |conformance_policy_checks|::check_all_conformance_requires_refinements(resolved, prepared);
     check_all_provider_bindings(resolved, prepared);
 }
+
+public machine close_applications_from(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    start_cursor: u64
+) {
+    |ps_body|::close_applications_from(resolved, typed, prepared, start_cursor);
+    |conformance_policy_checks|::check_all_conformance_requires_refinements(resolved, prepared);
+    check_all_provider_bindings(resolved, prepared);
+}

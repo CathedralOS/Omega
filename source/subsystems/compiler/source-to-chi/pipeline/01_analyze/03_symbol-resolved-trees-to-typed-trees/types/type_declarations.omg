@@ -1508,6 +1508,32 @@ public machine named_argument(
         // distinct callbacks sharing the same signature (`pthread_create::<Entry::run>`).
         kind == |resolved_syntax_side_table|::KIND_MACHINE && |typed_syntax_side_table|::type_kind(@typed.pool, carrier) == |typed_syntax_side_table|::TY_KIND_MACHINE ->
             |typed_syntax_side_table|::intern_type(@mutable typed.pool, |typed_syntax_side_table|::TY_KIND_CONST_IMPLEMENTATION, symbol, 0u32, carrier),
+        // A named conformance passed as a static implementation argument retains
+        // its conformance symbol and satisfied trait in `TY_KIND_CONST_IMPLEMENTATION`
+        // so generic boundary-method specialization and Stage 07 publication recover
+        // the exact provider conformance even when multiple conformances satisfy the
+        // same trait application.
+        kind == |resolved_syntax_side_table|::KIND_CONFORMANCE && carrier != |typed_syntax_side_table|::TYPE_NONE && (|typed_syntax_side_table|::type_kind(@typed.pool, carrier) == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE || |typed_syntax_side_table|::type_kind(@typed.pool, carrier) == |typed_syntax_side_table|::TY_KIND_DATA) -> {
+            let requirement_trait: u32 = |typed_syntax_side_table|::type_data_a(@typed.pool, carrier);
+            let subject_arg: u32 = match |typed_syntax_side_table|::type_kind(@typed.pool, carrier) == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE
+                    && |typed_syntax_side_table|::type_data_c(@typed.pool, carrier) == 1u32 {
+                true -> {
+                    let arg_slot: u64 = |typed_syntax_side_table|::type_data_b(@typed.pool, carrier) as u64;
+                    match arg_slot < (typed.pool.args_count as u64) && arg_slot < typed.pool.args.length {
+                        true -> |typed_syntax_side_table|::pool_args_get(@typed.pool, arg_slot),
+                        false -> 0u32
+                    }
+                },
+                false -> 0u32
+            };
+            |typed_syntax_side_table|::intern_type(
+                @mutable typed.pool,
+                |typed_syntax_side_table|::TY_KIND_CONST_IMPLEMENTATION,
+                symbol,
+                requirement_trait,
+                subject_arg
+            )
+        },
         _ -> carrier
     };
     outcome
@@ -2611,9 +2637,19 @@ machine value_argument_carrier_ok(
                     payload
                 ) == |typed_syntax_side_table|::TY_KIND_MACHINE {
                 true -> value_carrier_matches(@typed.pool, parameter, payload),
-                false ->
-                    requirement != 0u32 && (parameter_kind == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE || parameter_kind == |typed_syntax_side_table|::TY_KIND_DATA)
-                        && |typed_syntax_side_table|::type_data_a(@typed.pool, parameter) == requirement
+                false -> {
+                    let trait_matches: bool8 = requirement != 0u32 && (parameter_kind == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE || parameter_kind == |typed_syntax_side_table|::TY_KIND_DATA)
+                        && |typed_syntax_side_table|::type_data_a(@typed.pool, parameter) == requirement;
+                    let closed_conformance_matches: bool8 = match lookup_symbol_kind(resolved, subject) == |resolved_syntax_side_table|::KIND_CONFORMANCE
+                            && subject > 0u32 && (subject as u64) <= resolved.type_parameters.length && |resolved_syntax_side_table|::type_parameters_get(
+                            resolved,
+                            (subject - 1u32) as u64
+                        ).count == 0u32 {
+                        true -> value_carrier_matches(@typed.pool, parameter, get_sym_type(typed, subject)),
+                        false -> true
+                    };
+                    trait_matches && closed_conformance_matches
+                }
             }
         },
         kind == |typed_syntax_side_table|::TY_KIND_UNIT -> true,

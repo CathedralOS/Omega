@@ -1,4 +1,5 @@
 use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
+use {prepared_source}/prepared_syntax_side_table.omg as prepared_table;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {syntax_trees_text}/storage/relocation.omg;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
@@ -21,6 +22,84 @@ public machine bind_status(
     provider: u32
 ) -> u8 {
     bind_applied_status(resolved, typed, program, subject, 0u32, provider)
+}
+
+public machine bind_status_with_prepared(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    prepared: @|prepared_table|::PreparedSyntaxSideTable,
+    program: @mutable |lowered_program|::LoweredProgram,
+    subject: u32,
+    provider: u32
+) -> u8 {
+    bind_applied_status_with_prepared(resolved, typed, prepared, program, subject, 0u32, provider)
+}
+
+public machine prepare_generic_methods(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    prepared: @mutable |prepared_table|::PreparedSyntaxSideTable,
+    subject: u32,
+    receiver: u32,
+    provider: u32
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let owner: u64 = (subject as u64) -| 1u64;
+    let slot: u64 = (provider as u64) -| 1u64;
+    let receiver_ok: bool8 = match receiver == 0u32 {
+        true -> true,
+        false ->
+            |types|::type_kind(@typed.pool, receiver) == |types|::TY_KIND_GENERIC_INSTANCE && |types|::type_data_a(@typed.pool, receiver) == subject
+                && slot < typed.sym_types.length && |types|::sym_types_get(typed, slot) == receiver
+    };
+    let outcome: u8 = match {
+        subject <= |symbols|::ROOT_SYMBOL || subject > resolved.symbol_count || owner >= |symbols|::SYMBOL_HANDLE_LIMIT -> MEMBER_BIND_ERR_OWNER,
+        provider <= |symbols|::ROOT_SYMBOL || provider > resolved.symbol_count || slot >= |symbols|::SYMBOL_HANDLE_LIMIT -> MEMBER_BIND_ERR_OWNER,
+        !|symbols|::symbol_is_boundary_trait_get(resolved, owner) || |symbols|::symbol_kind_get(resolved, owner) != |symbols|::KIND_TRAIT || |symbols|::symbol_kind_get(resolved, slot) != |symbols|::KIND_CONFORMANCE ->
+            MEMBER_BIND_ERR_OWNER,
+        !receiver_ok -> MEMBER_BIND_ERR_OWNER,
+        _ -> prepare_trait_hierarchy(resolved, typed, prepared, subject, receiver, provider)
+    };
+    outcome
+}
+
+public machine bind_applied_status_with_prepared(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    prepared: @|prepared_table|::PreparedSyntaxSideTable,
+    program: @mutable |lowered_program|::LoweredProgram,
+    subject: u32,
+    receiver: u32,
+    provider: u32
+) -> u8 {
+    let owner: u64 = (subject as u64) -| 1;
+    let slot: u64 = (provider as u64) -| 1;
+    let receiver_ok: bool8 = match receiver == 0u32 {
+        true -> true,
+        false ->
+            |types|::type_kind(@typed.pool, receiver) == |types|::TY_KIND_GENERIC_INSTANCE && |types|::type_data_a(@typed.pool, receiver) == subject
+                && slot < typed.sym_types.length && |types|::sym_types_get(typed, slot) == receiver
+    };
+    let selected_outcome: u8 = match {
+        subject <= |symbols|::ROOT_SYMBOL || subject > resolved.symbol_count || owner >= |symbols|::SYMBOL_HANDLE_LIMIT -> MEMBER_BIND_ERR_OWNER,
+        provider <= |symbols|::ROOT_SYMBOL || provider > resolved.symbol_count || slot >= |symbols|::SYMBOL_HANDLE_LIMIT -> MEMBER_BIND_ERR_OWNER,
+        !|symbols|::symbol_is_boundary_trait_get(resolved, owner) || |symbols|::symbol_kind_get(resolved, owner) != |symbols|::KIND_TRAIT || |symbols|::symbol_kind_get(resolved, slot) != |symbols|::KIND_CONFORMANCE ->
+            MEMBER_BIND_ERR_OWNER,
+        !receiver_ok -> MEMBER_BIND_ERR_OWNER,
+        _ -> {
+            let start: u64 = program.boundary_provider_selection_count;
+            let outcome: u8 = bind_trait_hierarchy_with_prepared(resolved, typed, prepared, program, subject, receiver, provider);
+            match outcome == MEMBER_BIND_OK {
+                true -> MEMBER_BIND_OK,
+                false -> {
+                    program.boundary_provider_selection_count = start;
+                    outcome
+                }
+            }
+        }
+    };
+    selected_outcome
 }
 
 public machine bind_applied_status(
@@ -788,9 +867,1026 @@ machine selected(
     requires index <= rows.length
     terminates by rows.length - index
 {
+    selected_specialized(rows, member, receiver, 0u32, index)
+}
+
+machine selected_specialized(
+    rows: @[|lowered_program|::BoundaryProviderSelection],
+    member: u32,
+    receiver: u32,
+    member_arguments: u32,
+    index: u64
+) -> u32
+    requires index <= rows.length
+    terminates by rows.length - index
+{
     transition {
-        index == rows.length -> 0,
-        rows[index].requirement_member == member && rows[index].receiver == receiver -> rows[index].provider_machine,
-        _ -> selected(rows, member, receiver, index + 1)
+        index == rows.length -> 0u32,
+        rows[index].requirement_member == member && rows[index].receiver == receiver && rows[index].member_arguments == member_arguments ->
+            rows[index].provider_machine,
+        _ -> selected_specialized(rows, member, receiver, member_arguments, index + 1u64)
+    }
+}
+
+const MAX_GENERIC_METHOD_ARGS: u64 = 32u64;
+const GENERIC_METHOD_FNV1A_OFFSET_BASIS: u64 = 14695981039346656037u64;
+const GENERIC_METHOD_FNV1A_PRIME: u64 = 1099511628211u64;
+
+machine generic_method_hash_mix_u32(
+    hash: u64,
+    value: u32
+) -> u64 {
+    let xored: u64 = hash ^ (value as u64);
+    xored *% GENERIC_METHOD_FNV1A_PRIME
+}
+
+machine generic_method_spec_hash(
+    template_symbol: u32,
+    type_arguments: @[u32],
+    structures: @[u32],
+    has_const: @[bool8],
+    const_values: @[u64]
+) -> u64 {
+    let argument_limit: u64 = type_arguments.length;
+    let first_hash_state: u64 = generic_method_hash_mix_u32(GENERIC_METHOD_FNV1A_OFFSET_BASIS, template_symbol);
+    let second_hash_state: u64 = generic_method_hash_mix_u32(first_hash_state, 1u32);
+    let third_hash_state: u64 = generic_method_hash_mix_u32(second_hash_state, 0u32);
+    let fourth_hash_state: u64 = generic_method_hash_mix_u32(third_hash_state, (argument_limit & 4294967295u64) as u32);
+    transition argument_limit == 0u64 {
+        true -> fourth_hash_state,
+        false -> hash_operands(fourth_hash_state, type_arguments, structures, has_const, const_values, argument_limit, 0u64)
+    }
+
+    machine hash_operands(
+        hash: u64,
+        type_arguments: @[u32],
+        structures: @[u32],
+        has_const: @[bool8],
+        const_values: @[u64],
+        argument_limit: u64,
+        argument_index: u64
+    ) -> u64
+        requires argument_index <= argument_limit && argument_limit <= type_arguments.length
+        terminates by argument_limit - argument_index
+    {
+        let outcome: u64 = match argument_index < argument_limit {
+            false -> hash,
+            true -> {
+                let is_const: bool8 = argument_index < has_const.length && argument_index < const_values.length && has_const[argument_index];
+                let primary_arena: u32 = match {
+                    is_const -> (const_values[argument_index] & 4294967295u64) as u32,
+                    type_arguments[argument_index] == 0u32 && argument_index < structures.length -> structures[argument_index],
+                    _ -> type_arguments[argument_index]
+                };
+                let tagged: u64 = generic_method_hash_mix_u32(hash, 1u32);
+                let next_hash: u64 = generic_method_hash_mix_u32(tagged, primary_arena);
+                hash_operands(next_hash, type_arguments, structures, has_const, const_values, argument_limit, argument_index + 1u64)
+            }
+        };
+        outcome
+    }
+}
+
+// Validate a generic provider method template against its boundary trait requirement
+// without requiring the requirement to be unused.
+machine template_signature_matches(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    member: u32,
+    receiver: u32,
+    provider: u32,
+    signature: u32
+) -> u32 {
+    let slot: u64 = (member -| 1u32) as u64;
+    let count: u32 = |symbols|::type_parameters_get(resolved, slot).count;
+    let candidate: u32 = |symbols|::find_child_by_name_and_kind(resolved, provider, |symbols|::symbol_name_get(resolved, slot), |symbols|::KIND_MACHINE);
+    let bindings: TypeBindings = TypeBindings {
+        receiver: receiver,
+        requirement: member,
+        implementation: candidate
+    };
+    let valid: bool8 = match {
+        member == 0u32 || count == 0u32 || candidate == 0u32 || candidate > resolved.symbol_count || (candidate as u64) > typed.sym_types.length || |symbols|::body_deferred(resolved, candidate) ->
+            false,
+        |symbols|::type_parameters_get(resolved, (candidate -| 1u32) as u64).count != count || typed.boundary_count > typed.boundary_applications.length ->
+            false,
+        _ ->
+            same_template_binders(resolved, typed, bindings, count) && matches_applied_type(
+                resolved,
+                @typed.pool,
+                bindings,
+                signature,
+                |types|::sym_types_get(typed, (candidate -| 1u32) as u64),
+                128u64
+            )
+    };
+    transition valid {
+        true -> candidate,
+        false -> 0u32
+    }
+
+    machine same_template_binders(
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        bindings: TypeBindings,
+        remaining: u32
+    ) -> bool8
+        terminates by remaining
+    {
+        let left: u32 = |symbols|::formal_binder(resolved, bindings.requirement, remaining -| 1u32);
+        let right: u32 = |symbols|::formal_binder(resolved, bindings.implementation, remaining -| 1u32);
+        let first: u64 = (left -| 1u32) as u64;
+        let second: u64 = (right -| 1u32) as u64;
+        let valid: bool8 = match {
+            left == 0u32 || right == 0u32 || first >= typed.sym_types.length || second >= typed.sym_types.length -> false,
+            |symbols|::parameter_role_get(resolved, first) != |symbols|::parameter_role_get(resolved, second) -> false,
+            |symbols|::parameter_role_get(resolved, first) == |symbols|::PARAMETER_TYPE -> true,
+            |symbols|::parameter_role_get(resolved, first) == |symbols|::PARAMETER_VALUE ->
+                |types|::sym_types_get(typed, first) != |types|::TYPE_NONE && matches_applied_type(
+                    resolved,
+                    @typed.pool,
+                    bindings,
+                    |types|::sym_types_get(typed, first),
+                    |types|::sym_types_get(typed, second),
+                    128u64
+                ),
+            _ -> false
+        };
+        transition {
+            remaining == 0u32 -> true,
+            !valid -> false,
+            _ -> same_template_binders(resolved, typed, bindings, remaining - 1u32)
+        }
+    }
+}
+
+machine find_builtin_type_symbol(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    type_id: u32
+) -> u32 {
+    let first: u32 = |symbols|::first_child_symbol(resolved, |symbols|::ROOT_SYMBOL);
+    walk(resolved, typed, type_id, first, resolved.symbol_count)
+
+    machine walk(
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        type_id: u32,
+        symbol: u32,
+        remaining: u32
+    ) -> u32
+        terminates by remaining
+    {
+        let slot: u64 = (symbol -| 1u32) as u64;
+        let outcome: u32 = match {
+            symbol == 0u32 || remaining == 0u32 || symbol > resolved.symbol_count || slot >= resolved.symbol_kind.length || slot >= typed.sym_types.length ->
+                0u32,
+            |symbols|::symbol_kind_get(resolved, slot) == |symbols|::KIND_BUILTIN_TYPE && |types|::sym_types_get(typed, slot) == type_id -> symbol,
+            _ -> walk(resolved, typed, type_id, |symbols|::next_sibling_symbol(resolved, symbol), remaining - 1u32)
+        };
+        outcome
+    }
+}
+
+machine extract_member_arguments(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    member: u32,
+    member_arguments: u32,
+    expected_count: u64,
+    type_args: @mutable [u32],
+    structures: @mutable [u32],
+    has_const: @mutable [bool8],
+    const_vals: @mutable [u64]
+) -> bool8 {
+    let valid_header: bool8 = member_arguments != |types|::TYPE_NONE && expected_count > 0u64 && expected_count <= MAX_GENERIC_METHOD_ARGS && expected_count <= type_args.length
+        && expected_count <= structures.length && expected_count <= has_const.length && expected_count <= const_vals.length && |types|::type_kind(
+        @typed.pool,
+        member_arguments
+    ) == |types|::TY_KIND_GENERIC_INSTANCE && |types|::type_data_a(@typed.pool, member_arguments) == member && (|types|::type_data_c(
+        @typed.pool,
+        member_arguments
+    ) as u64) == expected_count;
+    let base: u64 = |types|::type_data_b(@typed.pool, member_arguments) as u64;
+    let outcome: bool8 = match valid_header && base <= (typed.pool.args_count as u64) && expected_count <= (typed.pool.args_count as u64) - base
+            && base <= typed.pool.args.length && expected_count <= typed.pool.args.length - base {
+        false -> false,
+        true -> fill_args(resolved, typed, base, expected_count, 0u64, type_args, structures, has_const, const_vals)
+    };
+    outcome
+
+    machine fill_args(
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        base: u64,
+        count: u64,
+        offset: u64,
+        type_args: @mutable [u32],
+        structures: @mutable [u32],
+        has_const: @mutable [bool8],
+        const_vals: @mutable [u64]
+    ) -> bool8
+        requires offset <= count && count <= type_args.length && count <= structures.length && count <= has_const.length && count <= const_vals.length
+        terminates by count - offset
+    {
+        let outcome: bool8 = match offset == count {
+            true -> true,
+            false -> {
+                let arg_ty: u32 = |types|::pool_args_get(@typed.pool, base +| offset);
+                let arg_kind: u8 = |types|::type_kind(@typed.pool, arg_ty);
+                match {
+                    arg_ty == |types|::TYPE_NONE || arg_kind == |types|::TY_KIND_GENERIC_PARAM -> false,
+                    arg_kind == |types|::TY_KIND_CONST_IMPLEMENTATION -> {
+                        let impl_sym: u32 = |types|::type_data_a(@typed.pool, arg_ty);
+                        match impl_sym == 0u32 {
+                            true -> false,
+                            false -> {
+                                type_args[offset] = impl_sym;
+                                structures[offset] = 0u32;
+                                has_const[offset] = false;
+                                const_vals[offset] = 0u64;
+                                fill_args(resolved, typed, base, count, offset + 1u64, type_args, structures, has_const, const_vals)
+                            }
+                        }
+                    },
+                    arg_kind == |types|::TY_KIND_CONST_INTEGER -> {
+                        let raw_val: u64 = (|types|::type_data_b(@typed.pool, arg_ty) as u64) | ((|types|::type_data_c(@typed.pool, arg_ty) as u64) << 32u64);
+                        type_args[offset] = 0u32;
+                        structures[offset] = 0u32;
+                        has_const[offset] = true;
+                        const_vals[offset] = raw_val;
+                        fill_args(resolved, typed, base, count, offset + 1u64, type_args, structures, has_const, const_vals)
+                    },
+                    arg_kind == |types|::TY_KIND_DATA -> {
+                        let data_sym: u32 = |types|::type_data_a(@typed.pool, arg_ty);
+                        match data_sym == 0u32 {
+                            true -> false,
+                            false -> {
+                                type_args[offset] = data_sym;
+                                structures[offset] = 0u32;
+                                has_const[offset] = false;
+                                const_vals[offset] = 0u64;
+                                fill_args(resolved, typed, base, count, offset + 1u64, type_args, structures, has_const, const_vals)
+                            }
+                        }
+                    },
+                    arg_kind == |types|::TY_KIND_INT || arg_kind == |types|::TY_KIND_FLOAT || arg_kind == |types|::TY_KIND_UNIT || arg_kind == |types|::TY_KIND_BOOL || arg_kind == |types|::TY_KIND_STR || arg_kind == |types|::TY_KIND_NEVER -> {
+                        let builtin_sym: u32 = find_builtin_type_symbol(resolved, typed, arg_ty);
+                        match builtin_sym == 0u32 {
+                            true -> false,
+                            false -> {
+                                type_args[offset] = builtin_sym;
+                                structures[offset] = 0u32;
+                                has_const[offset] = false;
+                                const_vals[offset] = 0u64;
+                                fill_args(resolved, typed, base, count, offset + 1u64, type_args, structures, has_const, const_vals)
+                            }
+                        }
+                    },
+                    arg_kind == |types|::TY_KIND_REFERENCE || arg_kind == |types|::TY_KIND_SLICE || arg_kind == |types|::TY_KIND_ARRAY || arg_kind == |types|::TY_KIND_ATOMIC || arg_kind == |types|::TY_KIND_CLASSIFIED_SCALAR || arg_kind == |types|::TY_KIND_GENERIC_INSTANCE || arg_kind == |types|::TY_KIND_POLICY_INTEGER -> {
+                        type_args[offset] = 0u32;
+                        structures[offset] = arg_ty;
+                        has_const[offset] = false;
+                        const_vals[offset] = 0u64;
+                        fill_args(resolved, typed, base, count, offset + 1u64, type_args, structures, has_const, const_vals)
+                    },
+                    _ -> false
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine find_generic_method_spec(
+    prepared: @|prepared_table|::PreparedSyntaxSideTable,
+    candidate: u32,
+    provider: u32,
+    type_args: @[u32],
+    structures: @[u32],
+    has_const: @[bool8],
+    const_vals: @[u64]
+) -> u32 {
+    let limit: u64 = prepared.specs.count as u64;
+    scan(prepared, candidate, provider, type_args, structures, has_const, const_vals, limit, 0u64)
+
+    machine args_equal(
+        specs: @|prepared_table|::SpecializationTable,
+        arg_base: u64,
+        type_args: @[u32],
+        structures: @[u32],
+        has_const: @[bool8],
+        const_vals: @[u64],
+        offset: u64
+    ) -> bool8
+        requires offset <= type_args.length
+        terminates by type_args.length - offset
+    {
+        let outcome: bool8 = match offset == type_args.length {
+            true -> true,
+            false -> {
+                let slot: u64 = arg_base +| offset;
+                let matches_one: bool8 = slot < specs.type_args.length && slot < specs.structured_types.length && slot < specs.has_const_value.length
+                    && slot < specs.const_values.length && offset < structures.length && offset < has_const.length && offset < const_vals.length
+                    && |prepared_table|::spec_type_args_get(specs, slot) == type_args[offset] && |prepared_table|::spec_structured_types_get(specs, slot) == structures[offset]
+                    && |prepared_table|::spec_has_const_value_get(specs, slot) == has_const[offset] && (!has_const[offset] || |prepared_table|::spec_const_values_get(
+                    specs,
+                    slot
+                ) == const_vals[offset]);
+                match matches_one {
+                    false -> false,
+                    true -> args_equal(specs, arg_base, type_args, structures, has_const, const_vals, offset + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine scan(
+        prepared: @|prepared_table|::PreparedSyntaxSideTable,
+        candidate: u32,
+        provider: u32,
+        type_args: @[u32],
+        structures: @[u32],
+        has_const: @[bool8],
+        const_vals: @[u64],
+        limit: u64,
+        index: u64
+    ) -> u32
+        requires index <= limit
+        terminates by limit - index
+    {
+        let outcome: u32 = match {
+            index == limit || index >= 4294967295u64 -> |prepared_table|::SPEC_NONE,
+            _ -> {
+                let matches_spec: bool8 = index < prepared.specs.template_sym.length && index < prepared.specs.provider.length && index < prepared.specs.arg_start.length
+                    && index < prepared.specs.arg_count.length && |prepared_table|::spec_template_sym_get(@prepared.specs, index) == candidate
+                    && |prepared_table|::spec_provider_get(@prepared.specs, index) == provider && (|prepared_table|::spec_arg_count_get(@prepared.specs, index) as u64) == type_args.length
+                    && args_equal(
+                    @prepared.specs,
+                    |prepared_table|::spec_arg_start_get(@prepared.specs, index) as u64,
+                    type_args,
+                    structures,
+                    has_const,
+                    const_vals,
+                    0u64
+                );
+                match matches_spec {
+                    true -> (index + 1u64) as u32,
+                    false -> scan(prepared, candidate, provider, type_args, structures, has_const, const_vals, limit, index + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine find_lowered_spec_machine(
+    program: @|lowered_program|::LoweredProgram,
+    member: u32,
+    candidate: u32,
+    expected_spec: u32,
+    index: u64,
+    found: u32
+) -> u32
+    requires index <= program.machines.length
+    terminates by program.machines.length - index
+{
+    let outcome: u32 = match {
+        index == (program.machine_count as u64) -> found,
+        index >= program.machines.length || index >= program.machine_meta.length || index >= 4294967295u64 -> 0u32,
+        _ -> {
+            let row: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, index);
+            match row.sym_id == candidate && row.spec_id == expected_spec && |lowered_program|::machine_requirement_at(program, index) == member {
+                false -> find_lowered_spec_machine(program, member, candidate, expected_spec, index + 1u64, found),
+                true ->
+                    match found != 0u32 {
+                        true -> 0u32,
+                        false -> find_lowered_spec_machine(program, member, candidate, expected_spec, index + 1u64, (index + 1u64) as u32)
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine prepare_trait_hierarchy(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    prepared: @mutable |prepared_table|::PreparedSyntaxSideTable,
+    subject: u32,
+    receiver: u32,
+    provider: u32
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let edge_count: u64 = resolved.trait_parent_count;
+    let rows: @[|symbols|::BoundaryParent] = |dynamic_buffer|::as_slice::<|symbols|::BoundaryParent>(@resolved.trait_parents);
+    let outcome: u8 = match edge_count > rows.length {
+        true -> MEMBER_BIND_ERR_OWNER,
+        false -> {
+            mutable queue: [u32; 256];
+            queue[0u64] = subject;
+            drain_prepare_hierarchy(resolved, typed, prepared, rows, edge_count, subject, receiver, provider, @mutable queue[..], 0u64, 1u64)
+        }
+    };
+    outcome
+
+    machine enqueue_prepare_parents(
+        rows: @[|symbols|::BoundaryParent],
+        edge_count: u64,
+        current_trait: u32,
+        edge_index: u64,
+        queue: @mutable [u32],
+        tail: u64
+    ) -> u64
+        terminates by edge_count -| edge_index
+    {
+        let fail_tail: u64 = queue.length +| 1u64;
+        let outcome: u64 = match {
+            edge_index >= edge_count || edge_index >= rows.length -> tail,
+            rows[edge_index].child != current_trait -> enqueue_prepare_parents(rows, edge_count, current_trait, edge_index + 1u64, queue, tail),
+            _ -> {
+                let parent_sym: u32 = rows[edge_index].parent;
+                match {
+                    parent_sym == 0u32 || bind_queue_contains(queue, tail, parent_sym, 0u64) ->
+                        enqueue_prepare_parents(rows, edge_count, current_trait, edge_index + 1u64, queue, tail),
+                    tail >= queue.length -> fail_tail,
+                    _ -> {
+                        queue[tail] = parent_sym;
+                        enqueue_prepare_parents(rows, edge_count, current_trait, edge_index + 1u64, queue, tail + 1u64)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine prepare_member_applications(
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        prepared: @mutable |prepared_table|::PreparedSyntaxSideTable,
+        member: u32,
+        receiver: u32,
+        provider: u32,
+        candidate: u32,
+        param_count: u64,
+        app_index: u64
+    ) -> u8
+        reaches |virtual_memory|::OsPageMemory
+        requires app_index <= typed.boundary_count
+        terminates by typed.boundary_count - app_index
+    {
+        let outcome: u8 = match app_index == typed.boundary_count {
+            true -> MEMBER_BIND_OK,
+            false -> {
+                let app: |types|::BoundaryApplication = |types|::boundary_applications_get(typed, app_index);
+                match app.symbol != member || app.receiver != receiver {
+                    true -> prepare_member_applications(resolved, typed, prepared, member, receiver, provider, candidate, param_count, app_index + 1u64),
+                    false -> {
+                        mutable type_args: [u32; MAX_GENERIC_METHOD_ARGS];
+                        mutable structures: [u32; MAX_GENERIC_METHOD_ARGS];
+                        mutable has_const: [bool8; MAX_GENERIC_METHOD_ARGS];
+                        mutable const_vals: [u64; MAX_GENERIC_METHOD_ARGS];
+                        match param_count > MAX_GENERIC_METHOD_ARGS || !extract_member_arguments(
+                                resolved,
+                                typed,
+                                member,
+                                app.member_arguments,
+                                param_count,
+                                @mutable type_args[..],
+                                @mutable structures[..],
+                                @mutable has_const[..],
+                                @mutable const_vals[..]
+                            ) {
+                            true -> MEMBER_BIND_ERR_IMPLEMENTATION,
+                            false -> {
+                                let cand_slot: u64 = (candidate -| 1u32) as u64;
+                                let decl_index: u32 = match cand_slot < resolved.symbol_decl_index.length {
+                                    true -> |symbols|::symbol_decl_index_get(resolved, cand_slot),
+                                    false -> 0u32
+                                };
+                                let key_hash: u64 = generic_method_spec_hash(
+                                    candidate,
+                                    @type_args[..param_count],
+                                    @structures[..param_count],
+                                    @has_const[..param_count],
+                                    @const_vals[..param_count]
+                                );
+                                let spec_id: u32 = |prepared_table|::register_specialization(
+                                    prepared,
+                                    |prepared_table|::MachineTemplate { symbol: candidate, provider: provider },
+                                    decl_index,
+                                    false,
+                                    key_hash,
+                                    @type_args[..param_count],
+                                    @structures[..param_count],
+                                    @has_const[..param_count],
+                                    @const_vals[..param_count]
+                                );
+                                match spec_id == |prepared_table|::SPEC_NONE {
+                                    true -> MEMBER_BIND_ERR_IMPLEMENTATION,
+                                    false ->
+                                        prepare_member_applications(
+                                            resolved,
+                                            typed,
+                                            prepared,
+                                            member,
+                                            receiver,
+                                            provider,
+                                            candidate,
+                                            param_count,
+                                            app_index + 1u64
+                                        )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine prepare_requirements(
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        prepared: @mutable |prepared_table|::PreparedSyntaxSideTable,
+        subject: u32,
+        current_trait: u32,
+        receiver: u32,
+        provider: u32,
+        member: u32,
+        remaining: u32
+    ) -> u8
+        reaches |virtual_memory|::OsPageMemory
+        terminates by remaining
+    {
+        let slot: u64 = (member as u64) -| 1u64;
+        let outcome: u8 = match {
+            member == 0u32 -> MEMBER_BIND_OK,
+            remaining == 0u32 || member > resolved.symbol_count || slot >= |symbols|::SYMBOL_HANDLE_LIMIT || |symbols|::symbol_parent_get(resolved, slot) != current_trait ->
+                MEMBER_BIND_ERR_OWNER,
+            _ -> {
+                let required: bool8 = |symbols|::symbol_kind_get(resolved, slot) == |symbols|::KIND_STATE;
+                let param_count: u64 = match required && slot < resolved.type_parameters.length {
+                    true -> |symbols|::type_parameters_get(resolved, slot).count as u64,
+                    false -> 0u64
+                };
+                match required && param_count > 0u64 {
+                    false ->
+                        prepare_requirements(
+                            resolved,
+                            typed,
+                            prepared,
+                            subject,
+                            current_trait,
+                            receiver,
+                            provider,
+                            |symbols|::next_sibling_symbol(resolved, member),
+                            remaining - 1u32
+                        ),
+                    true -> {
+                        let signature: u32 = |types|::boundary_signature(typed, member);
+                        let candidate: u32 = match signature == |types|::TYPE_NONE {
+                            true -> 0u32,
+                            false -> template_signature_matches(resolved, typed, member, receiver, provider, signature)
+                        };
+                        match candidate == 0u32 || typed.boundary_count > typed.boundary_applications.length {
+                            true -> MEMBER_BIND_ERR_IMPLEMENTATION,
+                            false -> {
+                                let status: u8 = prepare_member_applications(
+                                    resolved,
+                                    typed,
+                                    prepared,
+                                    member,
+                                    receiver,
+                                    provider,
+                                    candidate,
+                                    param_count,
+                                    0u64
+                                );
+                                match status != MEMBER_BIND_OK {
+                                    true -> status,
+                                    false ->
+                                        prepare_requirements(
+                                            resolved,
+                                            typed,
+                                            prepared,
+                                            subject,
+                                            current_trait,
+                                            receiver,
+                                            provider,
+                                            |symbols|::next_sibling_symbol(resolved, member),
+                                            remaining - 1u32
+                                        )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine drain_prepare_hierarchy(
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        prepared: @mutable |prepared_table|::PreparedSyntaxSideTable,
+        rows: @[|symbols|::BoundaryParent],
+        edge_count: u64,
+        subject: u32,
+        receiver: u32,
+        provider: u32,
+        queue: @mutable [u32],
+        head: u64,
+        tail: u64
+    ) -> u8
+        reaches |virtual_memory|::OsPageMemory
+        terminates by queue.length -| head
+    {
+        let outcome: u8 = match {
+            head >= tail -> MEMBER_BIND_OK,
+            head >= queue.length || tail > queue.length -> MEMBER_BIND_ERR_OWNER,
+            _ -> {
+                let current_trait: u32 = queue[head];
+                let first: u32 = |symbols|::first_child_symbol(resolved, current_trait);
+                let direct_status: u8 = prepare_requirements(
+                    resolved,
+                    typed,
+                    prepared,
+                    subject,
+                    current_trait,
+                    receiver,
+                    provider,
+                    first,
+                    resolved.symbol_count
+                );
+                match direct_status != MEMBER_BIND_OK {
+                    true -> direct_status,
+                    false -> {
+                        let next_tail: u64 = enqueue_prepare_parents(rows, edge_count, current_trait, 0u64, queue, tail);
+                        match next_tail > queue.length {
+                            true -> MEMBER_BIND_ERR_OWNER,
+                            false ->
+                                drain_prepare_hierarchy(resolved, typed, prepared, rows, edge_count, subject, receiver, provider, queue, head + 1u64, next_tail)
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine bind_trait_hierarchy_with_prepared(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    prepared: @|prepared_table|::PreparedSyntaxSideTable,
+    program: @mutable |lowered_program|::LoweredProgram,
+    subject: u32,
+    receiver: u32,
+    provider: u32
+) -> u8 {
+    let edge_count: u64 = resolved.trait_parent_count;
+    let rows: @[|symbols|::BoundaryParent] = |dynamic_buffer|::as_slice::<|symbols|::BoundaryParent>(@resolved.trait_parents);
+    let outcome: u8 = match edge_count > rows.length {
+        true -> MEMBER_BIND_ERR_OWNER,
+        false -> {
+            mutable queue: [u32; 256];
+            queue[0u64] = subject;
+            mutable seen_any: bool8 = false;
+            let status: u8 = drain_prepared_hierarchy(
+                resolved,
+                typed,
+                prepared,
+                program,
+                rows,
+                edge_count,
+                subject,
+                receiver,
+                provider,
+                @mutable queue[..],
+                0u64,
+                1u64,
+                @mutable seen_any
+            );
+            match {
+                status != MEMBER_BIND_OK -> status,
+                seen_any -> MEMBER_BIND_OK,
+                _ -> MEMBER_BIND_ERR_EMPTY
+            }
+        }
+    };
+    outcome
+
+    machine enqueue_prepared_parents(
+        rows: @[|symbols|::BoundaryParent],
+        edge_count: u64,
+        current_trait: u32,
+        edge_index: u64,
+        queue: @mutable [u32],
+        tail: u64
+    ) -> u64
+        terminates by edge_count -| edge_index
+    {
+        let fail_tail: u64 = queue.length +| 1u64;
+        let outcome: u64 = match {
+            edge_index >= edge_count || edge_index >= rows.length -> tail,
+            rows[edge_index].child != current_trait -> enqueue_prepared_parents(rows, edge_count, current_trait, edge_index + 1u64, queue, tail),
+            _ -> {
+                let parent_sym: u32 = rows[edge_index].parent;
+                match {
+                    parent_sym == 0u32 || bind_queue_contains(queue, tail, parent_sym, 0u64) ->
+                        enqueue_prepared_parents(rows, edge_count, current_trait, edge_index + 1u64, queue, tail),
+                    tail >= queue.length -> fail_tail,
+                    _ -> {
+                        queue[tail] = parent_sym;
+                        enqueue_prepared_parents(rows, edge_count, current_trait, edge_index + 1u64, queue, tail + 1u64)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine bind_generic_member_applications(
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        prepared: @|prepared_table|::PreparedSyntaxSideTable,
+        program: @mutable |lowered_program|::LoweredProgram,
+        member: u32,
+        receiver: u32,
+        provider: u32,
+        candidate: u32,
+        param_count: u64,
+        app_index: u64
+    ) -> u8
+        requires app_index <= typed.boundary_count
+        terminates by typed.boundary_count - app_index
+    {
+        let outcome: u8 = match app_index == typed.boundary_count {
+            true -> MEMBER_BIND_OK,
+            false -> {
+                let app: |types|::BoundaryApplication = |types|::boundary_applications_get(typed, app_index);
+                match app.symbol != member || app.receiver != receiver {
+                    true ->
+                        bind_generic_member_applications(
+                            resolved,
+                            typed,
+                            prepared,
+                            program,
+                            member,
+                            receiver,
+                            provider,
+                            candidate,
+                            param_count,
+                            app_index + 1u64
+                        ),
+                    false -> {
+                        mutable type_args: [u32; MAX_GENERIC_METHOD_ARGS];
+                        mutable structures: [u32; MAX_GENERIC_METHOD_ARGS];
+                        mutable has_const: [bool8; MAX_GENERIC_METHOD_ARGS];
+                        mutable const_vals: [u64; MAX_GENERIC_METHOD_ARGS];
+                        match param_count > MAX_GENERIC_METHOD_ARGS || !extract_member_arguments(
+                                resolved,
+                                typed,
+                                member,
+                                app.member_arguments,
+                                param_count,
+                                @mutable type_args[..],
+                                @mutable structures[..],
+                                @mutable has_const[..],
+                                @mutable const_vals[..]
+                            ) {
+                            true -> MEMBER_BIND_ERR_IMPLEMENTATION,
+                            false -> {
+                                let expected_spec: u32 = find_generic_method_spec(
+                                    prepared,
+                                    candidate,
+                                    provider,
+                                    @type_args[..param_count],
+                                    @structures[..param_count],
+                                    @has_const[..param_count],
+                                    @const_vals[..param_count]
+                                );
+                                let machine_id: u32 = match expected_spec == |prepared_table|::SPEC_NONE {
+                                    true -> 0u32,
+                                    false -> find_lowered_spec_machine(@($program), member, candidate, expected_spec, 0u64, 0u32)
+                                };
+                                let count: u64 = program.boundary_provider_selection_count;
+                                match {
+                                    machine_id == 0u32 -> MEMBER_BIND_ERR_IMPLEMENTATION,
+                                    count > program.boundary_provider_selections.length -> MEMBER_BIND_ERR_RECORD,
+                                    _ -> {
+                                        let bps: @[|lowered_program|::BoundaryProviderSelection] = |lowered_program|::boundary_provider_selections_slice(@($program));
+                                        let previous: u32 = selected_specialized(@bps[..count], member, receiver, app.member_arguments, 0u64);
+                                        let recorded_ok: bool8 = match previous == 0u32 {
+                                            false -> previous == machine_id,
+                                            true -> {
+                                                |lowered_program|::record_specialized_boundary_provider_selection(
+                                                    program,
+                                                    member,
+                                                    receiver,
+                                                    app.member_arguments,
+                                                    machine_id
+                                                );
+                                                |lowered_program|::is_ok(@($program)) && program.boundary_provider_selection_count > count
+                                            }
+                                        };
+                                        match recorded_ok {
+                                            false -> MEMBER_BIND_ERR_RECORD,
+                                            true ->
+                                                bind_generic_member_applications(
+                                                    resolved,
+                                                    typed,
+                                                    prepared,
+                                                    program,
+                                                    member,
+                                                    receiver,
+                                                    provider,
+                                                    candidate,
+                                                    param_count,
+                                                    app_index + 1u64
+                                                )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine bind_member_with_prepared(
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        prepared: @|prepared_table|::PreparedSyntaxSideTable,
+        program: @mutable |lowered_program|::LoweredProgram,
+        member: u32,
+        receiver: u32,
+        provider: u32
+    ) -> u8 {
+        let slot: u64 = (member -| 1u32) as u64;
+        let param_count: u64 = match member > 0u32 && slot < resolved.type_parameters.length {
+            true -> |symbols|::type_parameters_get(resolved, slot).count as u64,
+            false -> 0u64
+        };
+        let outcome: u8 = match param_count == 0u64 {
+            true -> bind_member(resolved, typed, program, member, receiver, provider),
+            false -> {
+                let signature: u32 = |types|::boundary_signature(typed, member);
+                let candidate: u32 = match signature == |types|::TYPE_NONE {
+                    true -> 0u32,
+                    false -> template_signature_matches(resolved, typed, member, receiver, provider, signature)
+                };
+                match {
+                    signature == |types|::TYPE_NONE -> MEMBER_BIND_ERR_SIGNATURE,
+                    candidate == 0u32 || typed.boundary_count > typed.boundary_applications.length -> MEMBER_BIND_ERR_IMPLEMENTATION,
+                    _ -> bind_generic_member_applications(resolved, typed, prepared, program, member, receiver, provider, candidate, param_count, 0u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine prepared_requirements(
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        prepared: @|prepared_table|::PreparedSyntaxSideTable,
+        program: @mutable |lowered_program|::LoweredProgram,
+        subject: u32,
+        current_trait: u32,
+        receiver: u32,
+        provider: u32,
+        member: u32,
+        seen: @mutable bool8,
+        remaining: u32
+    ) -> u8
+        terminates by remaining
+    {
+        let slot: u64 = (member as u64) -| 1u64;
+        let outcome: u8 = match {
+            member == 0u32 -> MEMBER_BIND_OK,
+            remaining == 0u32 || member > resolved.symbol_count || slot >= |symbols|::SYMBOL_HANDLE_LIMIT || |symbols|::symbol_parent_get(resolved, slot) != current_trait ->
+                MEMBER_BIND_ERR_OWNER,
+            _ -> {
+                let required: bool8 = |symbols|::symbol_kind_get(resolved, slot) == |symbols|::KIND_STATE;
+                let declared_owner: u32 = match required && slot < typed.boundary_owner.length {
+                    true -> |types|::boundary_owner_get(typed, slot),
+                    false -> 0u32
+                };
+                match {
+                    required && (declared_owner != current_trait && declared_owner != subject) -> MEMBER_BIND_ERR_BOUNDARY_OWNER,
+                    required -> {
+                        let bound: u8 = bind_member_with_prepared(resolved, typed, prepared, program, member, receiver, provider);
+                        match bound == MEMBER_BIND_OK {
+                            false -> bound,
+                            true -> {
+                                $seen = true;
+                                prepared_requirements(
+                                    resolved,
+                                    typed,
+                                    prepared,
+                                    program,
+                                    subject,
+                                    current_trait,
+                                    receiver,
+                                    provider,
+                                    |symbols|::next_sibling_symbol(resolved, member),
+                                    seen,
+                                    remaining - 1u32
+                                )
+                            }
+                        }
+                    },
+                    _ ->
+                        prepared_requirements(
+                            resolved,
+                            typed,
+                            prepared,
+                            program,
+                            subject,
+                            current_trait,
+                            receiver,
+                            provider,
+                            |symbols|::next_sibling_symbol(resolved, member),
+                            seen,
+                            remaining - 1u32
+                        )
+                }
+            }
+        };
+        outcome
+    }
+
+    machine drain_prepared_hierarchy(
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        prepared: @|prepared_table|::PreparedSyntaxSideTable,
+        program: @mutable |lowered_program|::LoweredProgram,
+        rows: @[|symbols|::BoundaryParent],
+        edge_count: u64,
+        subject: u32,
+        receiver: u32,
+        provider: u32,
+        queue: @mutable [u32],
+        head: u64,
+        tail: u64,
+        seen: @mutable bool8
+    ) -> u8
+        terminates by queue.length -| head
+    {
+        let outcome: u8 = match {
+            head >= tail -> MEMBER_BIND_OK,
+            head >= queue.length || tail > queue.length -> MEMBER_BIND_ERR_OWNER,
+            _ -> {
+                let current_trait: u32 = queue[head];
+                let first: u32 = |symbols|::first_child_symbol(resolved, current_trait);
+                let direct_status: u8 = prepared_requirements(
+                    resolved,
+                    typed,
+                    prepared,
+                    program,
+                    subject,
+                    current_trait,
+                    receiver,
+                    provider,
+                    first,
+                    seen,
+                    resolved.symbol_count
+                );
+                match direct_status != MEMBER_BIND_OK {
+                    true -> direct_status,
+                    false -> {
+                        let next_tail: u64 = enqueue_prepared_parents(rows, edge_count, current_trait, 0u64, queue, tail);
+                        match next_tail > queue.length {
+                            true -> MEMBER_BIND_ERR_OWNER,
+                            false ->
+                                drain_prepared_hierarchy(
+                                    resolved,
+                                    typed,
+                                    prepared,
+                                    program,
+                                    rows,
+                                    edge_count,
+                                    subject,
+                                    receiver,
+                                    provider,
+                                    queue,
+                                    head + 1u64,
+                                    next_tail,
+                                    seen
+                                )
+                        }
+                    }
+                }
+            }
+        };
+        outcome
     }
 }
