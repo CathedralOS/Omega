@@ -727,10 +727,9 @@ machine decode_service_schema_rows(
                 |schema_wire|::read_u32_le(bytes, start + 8).value == 0 -> decode_reference(wire_reader, bytes, output, row_index),
                 _ -> {
                     let parsed: u8 = decode_service_schema_row(wire_reader, bytes, @mutable output[row_index], identity_scratch);
-                    match {
-                        parsed != |codec|::CODEC_OK -> parsed,
-                        repeated_definition(bytes, @output[..row_index], output[row_index], 0) -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
-                        _ -> |codec|::CODEC_OK
+                    match parsed == |codec|::CODEC_OK && repeated_definition(bytes, @output[..row_index], output[row_index], 0) {
+                        true -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
+                        false -> parsed
                     }
                 }
             };
