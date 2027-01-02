@@ -341,6 +341,14 @@ pub(super) fn emit_functions(
             target.architecture,
             &resolved_controls,
         )?;
+        if target.architecture == target::Architecture::Aarch64 {
+            crate::encoding::body::frame_protocol::verify_final_aarch64_timing_state(
+                &fragment,
+                &frame,
+                program.context.contracts.aarch64_disabled_features(),
+                frame_layout.and_then(|layout| layout.aarch64_dit_save_offset_bytes),
+            )?;
+        }
         let pcc_witness = crate::pcc_witness::capture_function_witness(
             function,
             &program.context.contracts,

@@ -399,6 +399,140 @@ machine verify_program_functions_loop(
     outcome
 }
 
+public data FeatureAdmission [copy] {
+    status: u32;
+    site: u64;
+    aarch64_dit_protection: bool8;
+}
+
+machine find_external_call_in_block(
+    instructions: @[|selected|::SelectedInstructionEntry],
+    cursor: u64,
+    end: u64
+) -> u64
+    requires cursor <= end && end <= instructions.length
+    terminates by end - cursor
+{
+    transition {
+        cursor == end -> 18446744073709551615u64,
+        instructions[cursor].opcode == |forms|::OP_CALL_EXTERNAL -> cursor,
+        _ -> find_external_call_in_block(instructions, cursor + 1u64, end)
+    }
+}
+
+machine find_external_call(
+    blocks: @[|selected|::SelectedBlockEntry],
+    instructions: @[|selected|::SelectedInstructionEntry],
+    cursor: u64,
+    end: u64
+) -> u64
+    requires cursor <= end && end <=
+    blocks.length
+    terminates by end - cursor
+{
+    let outcome: u64 = match cursor < end {
+        false -> 18446744073709551615u64,
+        true -> {
+            let start: u64 = blocks[cursor].instructions_start;
+            let count: u64 = blocks[cursor].instructions_len;
+            match start <= instructions.length && count <= instructions.length - start {
+                false -> 18446744073709551615u64,
+                true -> {
+                    let found: u64 = find_external_call_in_block(instructions, start, start + count);
+                    match found == 18446744073709551615u64 {
+                        true -> find_external_call(blocks, instructions, cursor + 1u64, end),
+                        false -> found
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Mirrors `verify_selected_function_data_oblivious_with_features` in `allocate_registers.rs`:
+// checks data-oblivious instructions plus AArch64 `Feature::Dit` and `Feature::Sb` policies
+// and rejects opaque external calls inside an automatic AArch64 DIT frame.
+public machine verify_selected_function_data_oblivious_with_features(
+    target_arch: u8,
+    aarch64_dit_guaranteed: bool8,
+    aarch64_sb_guaranteed: bool8,
+    aarch64_dit_disabled: bool8,
+    aarch64_sb_disabled: bool8,
+    function: @|selected|::SelectedFunctionEntry,
+    blocks: @[|selected|::SelectedBlockEntry],
+    instructions: @[|selected|::SelectedInstructionEntry],
+    terminators: @[|selected|::SelectedTerminatorEntry],
+    words: @[u64]
+) -> FeatureAdmission {
+    let base: Admission = verify_selected_function_data_oblivious(target_arch, function, blocks, instructions, terminators, words);
+    let has_secrets: bool8 = has_secret_registers(words, 0u64);
+    let model: |timing|::DataObliviousTimingModel = |timing|::for_architecture(architecture(target_arch));
+    let missing_feature: u32 = |timing|::refusal_code(|timing|::SecretTimingViolationKind::MissingTimingFeature);
+    let unrestored: u32 = |timing|::refusal_code(|timing|::SecretTimingViolationKind::UnrestoredTimingState);
+    let outcome: FeatureAdmission = match base.status != |bound|::ALLOC_OK || !has_secrets {
+        true -> FeatureAdmission {
+                status: base.status,
+                site: base.site,
+                aarch64_dit_protection: false
+            },
+        false -> {
+            match model in |timing|::DataObliviousTimingModel::Aarch64Dit {
+                false -> FeatureAdmission {
+                        status: |bound|::ALLOC_OK,
+                        site: 0u64,
+                        aarch64_dit_protection: false
+                    },
+                true -> {
+                    match aarch64_dit_disabled || aarch64_sb_disabled || aarch64_dit_guaranteed != aarch64_sb_guaranteed {
+                        true -> FeatureAdmission {
+                                status: missing_feature,
+                                site: function.machine_id,
+                                aarch64_dit_protection: false
+                            },
+                        false -> {
+                            match aarch64_dit_guaranteed && aarch64_sb_guaranteed {
+                                false -> FeatureAdmission {
+                                        status: |bound|::ALLOC_OK,
+                                        site: 0u64,
+                                        aarch64_dit_protection: false
+                                    },
+                                true -> {
+                                    let start: u64 = function.blocks_start;
+                                    let count: u64 = function.blocks_len;
+                                    match start <= blocks.length && count <= blocks.length - start {
+                                        false -> FeatureAdmission {
+                                                status: |bound|::ALLOC_REFUSAL_INVALID_SPAN,
+                                                site: start,
+                                                aarch64_dit_protection: false
+                                            },
+                                        true -> {
+                                            let ext_site: u64 = find_external_call(blocks, instructions, start, start + count);
+                                            match ext_site == 18446744073709551615u64 {
+                                                true -> FeatureAdmission {
+                                                        status: |bound|::ALLOC_OK,
+                                                        site: 0u64,
+                                                        aarch64_dit_protection: true
+                                                    },
+                                                false -> FeatureAdmission {
+                                                        status: unrestored,
+                                                        site: ext_site,
+                                                        aarch64_dit_protection: false
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
 public machine verify_selected_program_data_oblivious(
     selected: @|selected|::SelectedInstructionProgram,
     functions: @[|selected|::SelectedFunctionEntry],

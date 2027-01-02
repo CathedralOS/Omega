@@ -247,6 +247,24 @@ impl FixedActivationLayout {
         let stack_alignment =
             u64::from(body.stack_alignment()).max(u64::from(call.stack_alignment));
 
+        let may_suspend = match streamed {
+            Some((_, facts)) => compute_may_suspend_from_roots(&facts.park_machines, &program),
+            None => compute_may_suspend(frame, &program),
+        };
+        if !may_suspend.is_empty() {
+            let shared_frame = frame.frame.shared_plan();
+            for function in &shared_frame.functions {
+                if function.aarch64_dit_save_offset_bytes.is_some()
+                    && body.contributing_machines().contains(&function.machine)
+                    && may_suspend.contains(function.machine)
+                {
+                    return Err(
+                        "active AArch64 DIT timing interval cannot cross a suspension park boundary",
+                    );
+                }
+            }
+        }
+
         let (
             root_may_suspend,
             retained_stack,
@@ -259,12 +277,6 @@ impl FixedActivationLayout {
                 (true, full_stack, stack_alignment, 0u32, 16u32, Vec::new())
             }
             TerminalActivationStorage::Split => {
-                let may_suspend = match streamed {
-                    Some((_, facts)) => {
-                        compute_may_suspend_from_roots(&facts.park_machines, &program)
-                    }
-                    None => compute_may_suspend(frame, &program),
-                };
                 let root_may_suspend = may_suspend.contains(entry.context.entry);
                 if !root_may_suspend {
                     let exec_bytes = full_stack
