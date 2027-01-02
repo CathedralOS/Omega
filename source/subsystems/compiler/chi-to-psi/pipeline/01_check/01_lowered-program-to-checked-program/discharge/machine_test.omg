@@ -6645,17 +6645,28 @@ machine test_field_read_data_invariant_interval_restoration_twins()
     crashes? Trap
 {
     // Case 1 (Positive): direct `@Sig` (`requires parameter_count <= 32`) -> `@mutable Plan` (`requires parameter_count <= 32`) ADMITS.
-    run_field_read_inv_case(32u64, false, false, false, true, true, |cverdict|::CHECK_REFUSAL_NONE);
+    run_field_read_inv_case(32u64, false, false, false, true, 0u32, true, |cverdict|::CHECK_REFUSAL_NONE);
     // Case 2 (Positive): immutable `let count = sig.parameter_count; plan.parameter_count = count;` ADMITS.
-    run_field_read_inv_case(32u64, true, false, false, true, true, |cverdict|::CHECK_REFUSAL_NONE);
+    run_field_read_inv_case(32u64, true, false, false, true, 0u32, true, |cverdict|::CHECK_REFUSAL_NONE);
     // Case 3 (Negative): wider `@WideSig` (`requires parameter_count <= 64`) -> `Plan` (`<= 32`) REFUSES DOMAIN_RESTORATION.
-    run_field_read_inv_case(64u64, false, false, false, true, false, |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION);
+    run_field_read_inv_case(64u64, false, false, false, true, 0u32, false, |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION);
     // Case 4 (Negative): unconstrained `@RawSig` (no data invariant) -> `Plan` (`<= 32`) REFUSES DOMAIN_RESTORATION.
-    run_field_read_inv_case(32u64, false, false, false, false, false, |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION);
+    run_field_read_inv_case(32u64, false, false, false, false, 0u32, false, |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION);
     // Case 5 (Negative): mutated `@mutable Sig` (`sig.parameter_count = 99; plan.parameter_count = sig.parameter_count;`) REFUSES (no self-justification!).
-    run_field_read_inv_case(32u64, false, true, false, true, false, |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION);
+    run_field_read_inv_case(32u64, false, true, false, true, 0u32, false, |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION);
     // Case 6 (Negative): shared reborrow of mutated `@mutable Sig` (`sig.parameter_count = 99; let c = @$sig; plan.parameter_count = c.parameter_count;`) REFUSES!
-    run_field_read_inv_case(32u64, false, true, true, true, false, |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION);
+    run_field_read_inv_case(32u64, false, true, true, true, 0u32, false, |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION);
+    // Multi-machine (`local_start > 0`) parity + soundness twins (`byte_view_parameters` in multi-machine builds):
+    // Case 7 (Positive): `local_start == 4` direct `@Sig` -> `@mutable Plan` ADMITS.
+    run_field_read_inv_case(32u64, false, false, false, true, 4u32, true, |cverdict|::CHECK_REFUSAL_NONE);
+    // Case 8 (Positive): `local_start == 4` via immutable `let` ADMITS.
+    run_field_read_inv_case(32u64, true, false, false, true, 4u32, true, |cverdict|::CHECK_REFUSAL_NONE);
+    // Case 9 (Negative): `local_start == 4` wider `@WideSig` REFUSES DOMAIN_RESTORATION.
+    run_field_read_inv_case(64u64, false, false, false, true, 4u32, false, |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION);
+    // Case 10 (Negative): `local_start == 4` mutated `@mutable Sig` MUST still mark `has_write` and REFUSE DOMAIN_RESTORATION.
+    run_field_read_inv_case(32u64, false, true, false, true, 4u32, false, |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION);
+    // Case 11 (Negative): `local_start == 1` shared reborrow of mutated `@mutable Sig` MUST NOT alias slot 0 and MUST REFUSE DOMAIN_RESTORATION.
+    run_field_read_inv_case(32u64, false, true, true, true, 1u32, false, |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION);
 
     machine run_field_read_inv_case(
         src_upper_bound: u64,
@@ -6663,6 +6674,7 @@ machine test_field_read_data_invariant_interval_restoration_twins()
         mutate_src_first: bool8,
         via_shared_reborrow: bool8,
         src_has_invariant: bool8,
+        local_offset: u32,
         expect_admitted: bool8,
         expected_refusal: u8
     )
@@ -6679,6 +6691,7 @@ machine test_field_read_data_invariant_interval_restoration_twins()
                     mutate_src_first,
                     via_shared_reborrow,
                     src_has_invariant,
+                    local_offset,
                     expect_admitted,
                     expected_refusal,
                     @mutable program
@@ -6694,6 +6707,7 @@ machine test_field_read_data_invariant_interval_restoration_twins()
         mutate_src_first: bool8,
         via_shared_reborrow: bool8,
         src_has_invariant: bool8,
+        local_offset: u32,
         expect_admitted: bool8,
         expected_refusal: u8,
         program: @mutable |lp_ir|::LoweredProgram
@@ -6798,6 +6812,9 @@ machine test_field_read_data_invariant_interval_restoration_twins()
             }
         };
 
+        // Optional preceding locals to simulate a non-first machine (`local_start == local_offset > 0`).
+        append_preceding_locals(program, local_offset);
+
         // Locals:
         // l_sig (param): `sig` (`@Src` = 18, or `@mutable Src` = 19 when `mutate_src_first`)
         // l_plan (param): `plan` (`@mutable Dst` = 20)
@@ -6856,13 +6873,13 @@ machine test_field_read_data_invariant_interval_restoration_twins()
             |lp_ir|::LoweredMachine {
                 sym_id: 910u32,
                 spec_id: 910u32,
-                param_start: 0u32,
+                param_start: local_offset,
                 param_count: 2u32,
                 return_type: |lp_ty|::TYPE_UNIT,
                 entry_block: b1,
                 block_start: 0u32,
                 block_count: 1u32,
-                local_start: 0u32,
+                local_start: local_offset,
                 local_count: 4u32,
                 assembly_verbatim: false
             }
@@ -6880,6 +6897,22 @@ machine test_field_read_data_invariant_interval_restoration_twins()
         program.wave_end = 1u32;
 
         run_single_wave_expect(@$program, expect_admitted, expected_refusal);
+    }
+
+    machine append_preceding_locals(
+        program: @mutable |lp_ir|::LoweredProgram,
+        remaining: u32
+    )
+        terminates by remaining
+        reaches |virtual_memory|::OsPageMemory
+    {
+        match remaining == 0u32 {
+            true -> {},
+            false -> {
+                _ = |lp_ir|::append_local(program, 900u32 +| remaining, |lp_ty|::TYPE_U64, false, false);
+                append_preceding_locals(program, remaining - 1u32);
+            }
+        };
     }
 
     machine seed_record_types(
