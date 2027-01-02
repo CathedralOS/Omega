@@ -4955,6 +4955,7 @@ machine emit_saved_psi_artifact(
                 false -> {
                     let exit_zero: bool8 = |process|::process_capture_succeeded(@captured);
                     let artifact_exists: bool8 = blocks? |host_io|::path_is_file(artifact_path);
+                    let succeeded: bool8 = exit_zero && artifact_exists;
                     let |process|::ProcessCapture {
                         spawned as _,
                         timed_out as _,
@@ -4966,18 +4967,7 @@ machine emit_saved_psi_artifact(
                         stdout_bytes,
                         stderr_bytes
                     } = move captured;
-                    match exit_zero && artifact_exists {
-                        true -> {
-                            |byte_buffer|::buffer_release(move stderr_bytes);
-                            shared_ready(move stdout_bytes)
-                        },
-                        false -> {
-                            let failed_outcome: SharedSampleOutcome = failed_pair(failure_prefix, |byte_buffer|::buffer_as_bytes(@stderr_bytes));
-                            |byte_buffer|::buffer_release(move stdout_bytes);
-                            |byte_buffer|::buffer_release(move stderr_bytes);
-                            move failed_outcome
-                        }
-                    }
+                    finish_emit_saved_psi(succeeded, failure_prefix, move stdout_bytes, move stderr_bytes)
                 }
             }
         }
@@ -4985,6 +4975,45 @@ machine emit_saved_psi_artifact(
     |text_list|::text_list_release(move argv);
     |text_list|::text_list_release(move environment);
     move outcome
+
+    machine finish_emit_saved_psi(
+        succeeded: bool8,
+        failure_prefix: @[u8],
+        stdout_bytes: |byte_buffer|::ByteBuffer,
+        stderr_bytes: |byte_buffer|::ByteBuffer
+    ) -> SharedSampleOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        transition succeeded {
+            true -> finish_emit_saved_psi_ready(move stdout_bytes, move stderr_bytes),
+            false -> finish_emit_saved_psi_failed(failure_prefix, move stdout_bytes, move stderr_bytes)
+        }
+    }
+
+    machine finish_emit_saved_psi_ready(
+        stdout_bytes: |byte_buffer|::ByteBuffer,
+        stderr_bytes: |byte_buffer|::ByteBuffer
+    ) -> SharedSampleOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        |byte_buffer|::buffer_release(move stderr_bytes);
+        shared_ready(move stdout_bytes)
+    }
+
+    machine finish_emit_saved_psi_failed(
+        failure_prefix: @[u8],
+        stdout_bytes: |byte_buffer|::ByteBuffer,
+        stderr_bytes: |byte_buffer|::ByteBuffer
+    ) -> SharedSampleOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Abort
+    {
+        let failed_outcome: SharedSampleOutcome = failed_pair(failure_prefix, |byte_buffer|::buffer_as_bytes(@stderr_bytes));
+        |byte_buffer|::buffer_release(move stdout_bytes);
+        |byte_buffer|::buffer_release(move stderr_bytes);
+        move failed_outcome
+    }
 }
 
 // Saved builds print an executable line, without a source-build report.
