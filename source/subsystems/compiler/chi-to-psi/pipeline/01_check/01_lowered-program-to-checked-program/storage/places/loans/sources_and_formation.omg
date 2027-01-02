@@ -2206,6 +2206,98 @@ public machine resolve_borrow_backing_route(
     outcome
 }
 
+// 1:1 port of `sources.rs::payload_effect_backing` route decision (#31156).
+// Preserves the normalized lineage's exact field and element segments for
+// `StorageEffect::Payload` instead of truncating to `raw.root` via `borrow_backing`.
+public const PAYLOAD_EFFECT_ROUTE_CAPTURE_FULL_LINEAGE: u64 = 0u64;
+public const PAYLOAD_EFFECT_ROUTE_USE_ELEMENT_PREFIX_CAPTURE: u64 = 1u64;
+public const PAYLOAD_EFFECT_ROUTE_USE_STORAGE_LOAN_REGION: u64 = 2u64;
+
+public data PayloadEffectBackingInput [copy] {
+    is_view_or_descriptor: bool8;
+    has_element_prefix: bool8;
+    element_prefix_position: u64;
+    path_length: u64;
+    element_prefix_capture: PayloadCaptureResult;
+    storage_region: PayloadCaptureResult;
+}
+
+public data PayloadEffectBackingResult [copy] {
+    status: u64;
+    route_kind: u64;
+    allow_any_element: bool8;
+    query_prefix_length: u64;
+    region: PayloadCaptureResult;
+}
+
+public machine resolve_payload_effect_backing_route(
+    input: PayloadEffectBackingInput
+) -> PayloadEffectBackingResult {
+    let outcome: PayloadEffectBackingResult = match input.is_view_or_descriptor {
+        true ->
+            PayloadEffectBackingResult {
+                status: STATUS_OK,
+                route_kind: PAYLOAD_EFFECT_ROUTE_CAPTURE_FULL_LINEAGE,
+                allow_any_element: true,
+                query_prefix_length: input.path_length,
+                region: empty_payload_capture(STATUS_OK)
+            },
+        false ->
+            match input.has_element_prefix {
+                true ->
+                    match input.element_prefix_position > input.path_length {
+                        true ->
+                            PayloadEffectBackingResult {
+                                status: STATUS_FOREIGN_IDENTITY,
+                                route_kind: PAYLOAD_EFFECT_ROUTE_USE_ELEMENT_PREFIX_CAPTURE,
+                                allow_any_element: true,
+                                query_prefix_length: 0u64,
+                                region: empty_payload_capture(STATUS_FOREIGN_IDENTITY)
+                            },
+                        false ->
+                            match input.element_prefix_capture.status != STATUS_OK {
+                                true ->
+                                    PayloadEffectBackingResult {
+                                        status: input.element_prefix_capture.status,
+                                        route_kind: PAYLOAD_EFFECT_ROUTE_USE_ELEMENT_PREFIX_CAPTURE,
+                                        allow_any_element: true,
+                                        query_prefix_length: input.element_prefix_position,
+                                        region: input.element_prefix_capture
+                                    },
+                                false ->
+                                    match !input.element_prefix_capture.exact || input.element_prefix_capture.region_kind != |conflicts_mod|::REGION_STORAGE {
+                                        true ->
+                                            PayloadEffectBackingResult {
+                                                status: STATUS_OK,
+                                                route_kind: PAYLOAD_EFFECT_ROUTE_USE_ELEMENT_PREFIX_CAPTURE,
+                                                allow_any_element: true,
+                                                query_prefix_length: input.element_prefix_position,
+                                                region: input.element_prefix_capture
+                                            },
+                                        false ->
+                                            PayloadEffectBackingResult {
+                                                status: input.storage_region.status,
+                                                route_kind: PAYLOAD_EFFECT_ROUTE_USE_STORAGE_LOAN_REGION,
+                                                allow_any_element: false,
+                                                query_prefix_length: input.path_length,
+                                                region: input.storage_region
+                                            }
+                                    }
+                            }
+                    },
+                false ->
+                    PayloadEffectBackingResult {
+                        status: input.storage_region.status,
+                        route_kind: PAYLOAD_EFFECT_ROUTE_USE_STORAGE_LOAN_REGION,
+                        allow_any_element: false,
+                        query_prefix_length: input.path_length,
+                        region: input.storage_region
+                    }
+            }
+    };
+    outcome
+}
+
 machine source_lender_error(
     error_status: u64
 ) -> SourceLenderResult {
