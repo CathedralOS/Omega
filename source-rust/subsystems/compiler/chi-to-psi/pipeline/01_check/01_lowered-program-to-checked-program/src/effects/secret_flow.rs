@@ -398,7 +398,8 @@ fn validate_machine(
         let secret_result = contains_secret(module, types, cache, result.structural_type);
         if secret_result {
             use semantic_vocabulary::{
-                PackedIntegerBinaryOperation as Binary, PackedIntegerUnaryOperation as Unary,
+                PackedIntegerBinaryOperation as Binary, PackedIntegerTernaryOperation as Ternary,
+                PackedIntegerUnaryOperation as Unary,
             };
             // The destination must protect every lane, including preserved bits.
             let Some(StructuralTypeShape::FixedArray { element, .. }) =
@@ -424,7 +425,9 @@ fn validate_machine(
                         | Unary::ShiftRightBytesU8x16 { .. }
                         | Unary::ShuffleU32x4 { .. }
                         | Unary::ShiftLeftI32x4 { .. }
-                        | Unary::ShiftRightLogicalI32x4 { .. },
+                        | Unary::ShiftRightLogicalI32x4 { .. }
+                        | Unary::AesMixColumns
+                        | Unary::AesInverseMixColumns,
                     ..
                 } | OperationKind::PackedIntegerBinary {
                     operation: Binary::WrappingAddI16x8
@@ -440,6 +443,7 @@ fn validate_machine(
                         | Binary::BitAndI16x8
                         | Binary::BitAndNotI16x8
                         | Binary::BitXorU64x2
+                        | Binary::ClmulStepU64x2
                         | Binary::BitOrU8x16
                         | Binary::BitAndU8x16
                         | Binary::BitAndU32x4
@@ -449,7 +453,25 @@ fn validate_machine(
                         | Binary::BitAndI32x4
                         | Binary::BitAndNotI32x4
                         | Binary::BitXorI32x4
-                        | Binary::BitOrI32x4,
+                        | Binary::BitOrI32x4
+                        | Binary::ClmulProductU64x2 { .. }
+                        | Binary::AesEncryptRound
+                        | Binary::AesEncryptLastRound
+                        | Binary::AesDecryptRound
+                        | Binary::AesDecryptLastRound
+                        | Binary::AesEncryptAfterKey
+                        | Binary::AesDecryptAfterKey
+                        | Binary::Sha256Message1
+                        | Binary::Sha256Message2
+                        | Binary::RotateAndExclusiveOr1,
+                    ..
+                } | OperationKind::PackedIntegerTernary {
+                    operation: Ternary::Sha256Rounds2
+                        | Ternary::Sha256HashUpper
+                        | Ternary::Sha256HashLower
+                        | Ternary::Sha256Schedule1
+                        | Ternary::ExclusiveOr3
+                        | Ternary::BitClearExclusiveOr,
                     ..
                 }
             );
