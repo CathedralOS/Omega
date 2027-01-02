@@ -273,7 +273,12 @@ fn parse_fact_list<'tokens, 'source>(
             }
             Some(PunctuationKind::Comma) => {
                 after_separator = true;
-                input = input.take_punctuation(PunctuationKind::Comma, ",")?;
+                let after_comma = input.take_punctuation(PunctuationKind::Comma, ",")?;
+                if after_comma.at_punctuation(PunctuationKind::Equal) {
+                    return Err(after_comma
+                        .error_here("expected a proof fact after `,` before equation `=`"));
+                }
+                input = after_comma;
             }
             _ => {
                 return Err(input.error_here("expected `;`, `,`, or end of proof facts"));

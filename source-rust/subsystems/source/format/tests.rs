@@ -361,7 +361,7 @@ fn malformed_source_reports_the_parse_error_without_writing() {
     std::fs::create_dir_all(&directory).unwrap();
     let file = directory.join("broken.omg");
     for source in [
-        b"machine flag() -> bool { true }".as_slice(),
+        b"boundary machine flag() -> bool8 = true;".as_slice(),
         b"const BROKEN: u32 =;\n",
         b"const BROKEN: u32 = ;\n",
         b"\xff",
@@ -944,6 +944,28 @@ terminates by value
         normalize_syntax_debug(format!("{:?}", parsed_before.syntax)),
         normalize_syntax_debug(format!("{:?}", parsed_after.syntax)),
         "formatting twice must preserve membership, qualified type, and comparison AST bindings"
+    );
+}
+
+#[test]
+fn formats_transparent_machine_equations_idempotently() {
+    let input = r#"public machine square(value: u8) -> u16 = (value as u16) * (value as u16);
+machine get(bytes: @[u8], index: u64) -> u8 requires index < bytes.length = bytes[index];
+machine add_nat(left: Nat, right: Nat) -> Nat = match left { Nat::Zero -> right, Nat::Successor { previous } -> Nat::Successor { previous: add_nat(previous, right) } };
+boundary machine family_axiom<A: |proof|::Type<0>, F: A -> |proof|::Type<0>>(x: A) -> F(x);
+"#;
+    let once = format_text(input).expect("format machine equations");
+    let twice = format_text(&once).expect("reformat machine equations");
+    assert_eq!(
+        once, twice,
+        "machine equation formatting must be idempotent"
+    );
+    let parsed_before = source_syntax::parse_text(input).expect("input equations should parse");
+    let parsed_after = source_syntax::parse_text(&twice).expect("formatted equations should parse");
+    assert_eq!(
+        normalize_syntax_debug(format!("{:?}", parsed_before.syntax)),
+        normalize_syntax_debug(format!("{:?}", parsed_after.syntax)),
+        "formatting machine equations must preserve AST structure"
     );
 }
 

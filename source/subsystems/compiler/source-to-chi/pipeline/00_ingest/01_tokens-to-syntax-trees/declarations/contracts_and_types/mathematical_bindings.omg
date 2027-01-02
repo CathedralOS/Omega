@@ -6,9 +6,13 @@ use {stage01_types_and_cast_entries}/mathematical_types.omg as annotations;
 use {stage01_types_and_cast_entries}/references.omg;
 use {stage01_parameters_and_properties}/generic_parameters.omg as generics;
 use {stage01_parameters_and_properties}/callable.omg;
+use {stage01_machines_and_math_bindings}/clauses/clauses.omg as clauses_mod;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/punctuation.omg as punct;
 use {syntax_trees_text}/mathematics.omg as math;
+use {syntax_trees_text}/names/machine_declarations.omg as machine_decl;
+use {syntax_trees_text}/types/types.omg;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/storage/relocation.omg as spans;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/errors/expected.omg;
@@ -297,6 +301,245 @@ public machine parse_let_definition(
                                 ..
                             };
                             signature(source, stream, |input|::cursor_advance(stream, after_header), generation, boundary, declaration, tables, stack)
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine param_is_mutable(
+    tables: @|trees|::SyntaxTreeTables,
+    first: u32,
+    count: u32,
+    index: u32
+) -> bool8
+    requires index <= count
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
+        false -> false,
+        true -> {
+            let slot: u64 = (first as u64) + (index as u64);
+            let parameter: |math|::Parameter = |math|::math_parameters_get(@tables.mathematics, slot);
+            let is_mut: bool8 = match parameter.annotation.arena_index > 0u32 {
+                false -> false,
+                true -> {
+                    let type_node: |math|::TypeNode = |math|::math_types_get(@tables.mathematics, (parameter.annotation.arena_index - 1u32) as u64);
+                    match type_node {
+                        |math|::TypeNode::Ordinary { reference } -> {
+                            match reference.arena_index > 0u32 {
+                                false -> false,
+                                true -> {
+                                    let ref_node: |types|::TypeReferenceNode = |types|::tref_nodes_get(
+                                        @tables.type_references,
+                                        (reference.arena_index - 1u32) as u64
+                                    );
+                                    match ref_node {
+                                        |types|::TypeReferenceNode::Reference { access,.. } -> |semantics|::ref_access_is_exclusive(access),
+                                        _ -> false
+                                    }
+                                }
+                            }
+                        },
+                        _ -> false
+                    }
+                }
+            };
+            match is_mut {
+                true -> true,
+                false -> param_is_mutable(tables, first, count, index + 1u32)
+            }
+        }
+    };
+    outcome
+}
+
+machine clause_forbidden_for_equation(
+    page: @|machine_decl|::ClausePage,
+    start: u32,
+    count: u32,
+    index: u32
+) -> bool8
+    requires index <= count
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
+        false -> false,
+        true -> {
+            let slot: u64 = (start as u64) + (index as u64);
+            let clause: |machine_decl|::OperationalClause = |machine_decl|::clause_items_get(page, slot);
+            let forbidden: bool8 = match clause.kind {
+                |machine_decl|::ClauseKind::Requires -> false,
+                |machine_decl|::ClauseKind::Ensures -> false,
+                |machine_decl|::ClauseKind::TerminatesBy -> false,
+                |machine_decl|::ClauseKind::ReachesNone -> false,
+                _ -> true
+            };
+            match forbidden {
+                true -> true,
+                false -> clause_forbidden_for_equation(page, start, count, index + 1u32)
+            }
+        }
+    };
+    outcome
+}
+
+public machine parse_machine_equation_or_assumption(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    visible: bool8,
+    boundary: bool8,
+    clause_page: @mutable |machine_decl|::ClausePage,
+    tables: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |references|::Stack
+) -> Result
+    crashes? Trap
+{
+    let outcome: Result = match |input|::take_identifier(stream, cursor, generation) {
+        |input|::IdentifierResult::Refused { refusal } -> Result::Refused { error: |expected|::identifier(refusal) },
+        |input|::IdentifierResult::Taken { member, rest } -> {
+            match |generics|::parse_generic_parameters_with_stack(source, stream, rest, generation, |generics|::Syntax::MachineDeclaration, tables, stack) {
+                |generics|::Result::Incomplete -> Result::Incomplete,
+                |generics|::Result::Refused { error, site } -> Result::Refused { error: |expected|::generic_error(stream, site, error) },
+                |generics|::Result::Parsed { binders, after_header } -> {
+                    match {
+                        boundary && binders.lifetime_parameters.count != 0u32 ->
+                            Result::Refused {
+                                error: |expected|::mathematical_error(stream, after_header, |expected|::MathError::Lifetimes)
+                            },
+                        |input|::cursor_code(stream, after_header) != OPEN -> Result::Refused { error: |expected|::token(stream, after_header, OPEN) },
+                        _ -> {
+                            let first_param: u32 = tables.mathematics.used.parameters;
+                            match parameters(
+                                    source,
+                                    stream,
+                                    |input|::cursor_advance(stream, after_header),
+                                    generation,
+                                    tables,
+                                    stack,
+                                    first_param,
+                                    |tokens|::COMPACT_MAX_TOKENS
+                                ) {
+                                Read::Refused { error } -> Result::Refused { error: error },
+                                Read::Incomplete -> Result::Incomplete,
+                                Read::Parsed { rest as after_params,.. } -> {
+                                    let after_close: |input|::ParserCursor = |input|::cursor_advance(stream, after_params);
+                                    let param_count: u32 = match tables.mathematics.used.parameters >= first_param {
+                                        true -> tables.mathematics.used.parameters - first_param,
+                                        false -> 0u32
+                                    };
+                                    match {
+                                        |input|::cursor_code(stream, after_params) != CLOSE ->
+                                            Result::Refused { error: |expected|::token(stream, after_params, CLOSE) },
+                                        param_is_mutable(tables, first_param, param_count, 0u32) ->
+                                            Result::Refused {
+                                                error: |expected|::parameter_error(stream, after_header, |callable|::Error::MutableInput)
+                                            },
+                                        |input|::cursor_code(stream, after_close) != ARROW ->
+                                            Result::Refused { error: |expected|::token(stream, after_close, ARROW) },
+                                        _ -> {
+                                            match read(
+                                                    stream,
+                                                    |annotations|::annotation_with_stack(
+                                                        source,
+                                                        stream,
+                                                        |input|::cursor_advance(stream, after_close),
+                                                        generation,
+                                                        tables,
+                                                        stack
+                                                    )
+                                                ) {
+                                                Read::Refused { error } -> Result::Refused { error: error },
+                                                Read::Incomplete -> Result::Incomplete,
+                                                Read::Parsed { handle as result_handle, rest as after_return } -> {
+                                                    let dummy_machine: |machine_decl|::Machine = |machine_decl|::Machine {
+                                                        generics: binders,
+                                                        boundary: boundary,
+                                                        is_public: visible,
+                                                        terminates_guarantee: true,
+                                                        declares_no_crash_route: true,
+                                                        path: |spans|::PageHandleSpan {
+                                                            start: |spans|::PageHandle { arena_index: 1u32, generation: generation },
+                                                            count: 1u32
+                                                        },
+                                                        ..
+                                                    };
+                                                    match |clauses_mod|::parse_machine_clauses(
+                                                            source,
+                                                            stream,
+                                                            after_return,
+                                                            dummy_machine,
+                                                            |clauses_mod|::Owner::Machine,
+                                                            clause_page,
+                                                            tables,
+                                                            stack
+                                                        ) {
+                                                        |clauses_mod|::Result::Incomplete -> Result::Incomplete,
+                                                        |clauses_mod|::Result::Expected { site, code } ->
+                                                            Result::Refused { error: |expected|::token(stream, site, code) },
+                                                        |clauses_mod|::Result::Type { error, site } ->
+                                                            Result::Refused {
+                                                                error: |expected|::parameter_error(stream, site, |callable|::Error::Type { issue: error })
+                                                            },
+                                                        |clauses_mod|::Result::Expression { site, error } ->
+                                                            Result::Refused { error: |expected|::expression_error(stream, site, error) },
+                                                        |clauses_mod|::Result::Identifier { refusal } ->
+                                                            Result::Refused { error: |expected|::identifier(refusal) },
+                                                        |clauses_mod|::Result::Invalid { issue, site } ->
+                                                            Result::Refused { error: |expected|::machine_clause(issue, site) },
+                                                        |clauses_mod|::Result::Parsed { declaration as parsed_clauses, rest as after_clauses } -> {
+                                                            let clause_start: u32 = match parsed_clauses.clauses.start.arena_index > 0u32 {
+                                                                true -> parsed_clauses.clauses.start.arena_index - 1u32,
+                                                                false -> 0u32
+                                                            };
+                                                            let bad_clause: bool8 = !parsed_clauses.terminates_guarantee || !parsed_clauses.declares_no_crash_route
+                                                                || parsed_clauses.service_reaches.count != 0u32 || parsed_clauses.service_reach_is_installation_bound
+                                                                || parsed_clauses.invokes.count != 0u32 || parsed_clauses.admitted_same_stack_bytes != 0u64
+                                                                || clause_forbidden_for_equation(clause_page, clause_start, parsed_clauses.clauses.count, 0u32);
+                                                            match bad_clause {
+                                                                true ->
+                                                                    Result::Refused {
+                                                                        error: |expected|::machine_clause(
+                                                                            |clauses_mod|::Issue::MissingBody {
+                                                                                found: |input|::cursor_code(stream, after_clauses)
+                                                                            },
+                                                                            |input|::expected_one_of_here(stream, after_clauses, 0u8).source_span
+                                                                        )
+                                                                    },
+                                                                false -> {
+                                                                    let definition: |math|::Definition = |math|::Definition {
+                                                                        name: member,
+                                                                        is_public: visible,
+                                                                        type_parameters: binders.type_parameters,
+                                                                        parameters: |spans|::page_handle_span(
+                                                                            first_param,
+                                                                            tables.mathematics.used.parameters,
+                                                                            generation
+                                                                        ),
+                                                                        result: result_handle,
+                                                                        clauses: parsed_clauses.clauses,
+                                                                        ranking_subjects: parsed_clauses.ranking_subjects,
+                                                                        ranking_view: parsed_clauses.ranking_view,
+                                                                        ranking_view_arguments: parsed_clauses.ranking_view_arguments,
+                                                                        declares_reaches_none: parsed_clauses.service_reach_is_explicit,
+                                                                        body: |math|::Body::Assumption
+                                                                    };
+                                                                    finish(source, stream, after_clauses, generation, boundary, definition, tables, stack)
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }

@@ -339,12 +339,33 @@ impl<'input> SideTableTyper<'input> {
                     is_parameter: true,
                 });
             }
-            if definition.result.is_valid() {
+            let result_type = if definition.result.is_valid() {
                 self.type_mathematical_type_expressions(
                     definition.result,
                     definition.name.source_span(),
                     body_expression.is_none(),
                 );
+                self.lower_mathematical_field_type(definition.result, definition.name.source_span())
+                    .unwrap_or(TypeId::UNIT)
+            } else {
+                TypeId::UNIT
+            };
+            if !definition.contracts.is_empty() {
+                self.type_contracts(definition.contracts, result_type);
+            }
+            for &subject in self
+                .ast
+                .expressions
+                .expression_handles(definition.ranking_subjects)
+            {
+                let _ = self.type_expression(subject, None);
+            }
+            for &arg in self
+                .ast
+                .expressions
+                .expression_handles(definition.ranking_view_arguments)
+            {
+                let _ = self.type_expression(arg, None);
             }
             if let Some(body_expression) = body_expression {
                 let _ = self.type_expression(body_expression, None);

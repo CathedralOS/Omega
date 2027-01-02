@@ -101,8 +101,16 @@ fn parse_conformance_members<'tokens, 'source>(
             continue;
         }
         let (declaration, rest) = parse_item(syntax_trees, input)?;
-        let ParsedDeclaration::Item(Item::Machine(mut machine)) = declaration else {
-            return Err(input.error_here("a named implementation member must be a machine"));
+        let mut machine = match declaration {
+            ParsedDeclaration::Item(Item::Machine(machine)) => machine,
+            ParsedDeclaration::Mathematical(_) => {
+                return Err(input.error_here(
+                    "transparent machine equations (`machine ... = ...;`) must be declared at package/module scope and selected via `Trait::member = equation_name;`",
+                ));
+            }
+            ParsedDeclaration::Item(_) | ParsedDeclaration::DataFamily(_) => {
+                return Err(input.error_here("a named implementation member must be a machine"));
+            }
         };
         if machine.service_reach_is_installation_bound {
             return Err(rest.error_here(

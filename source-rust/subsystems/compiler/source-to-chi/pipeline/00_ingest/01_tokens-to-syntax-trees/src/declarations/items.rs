@@ -7,7 +7,7 @@ use crate::declarations::constants::parse_const_definition;
 use crate::declarations::data::{parse_boundary_data_definition, parse_data_family};
 use crate::declarations::domains::parse_domain_definition;
 use crate::declarations::imports::parse_use_item;
-use crate::declarations::machines::{BodyLanguage, parse_machine};
+use crate::declarations::machines::{BodyLanguage, parse_machine_or_equation};
 use crate::declarations::mathematical_bindings::parse_let_definition;
 use crate::declarations::measures::parse_measure_definition;
 use crate::declarations::traits::parse_trait_definition;
@@ -199,11 +199,50 @@ pub(crate) fn parse_item<'tokens, 'source>(
         Some(CompactTokenKind::IDENTIFIER) if input.first_spelling_bytes() == Some(b"boundary") => {
             parse_boundary_item(syntax_trees, input.after_raw_prefix(1))
         }
+        Some(code) if code == CompactTokenKind::encode_keyword(KeywordKind::Machine) => {
+            parse_top_level_machine(syntax_trees, input.after_raw_prefix(1))
+        }
         _ => {
             let (item, rest) = parse_declared_item(syntax_trees, input)?;
             Ok((ParsedDeclaration::Item(item), rest))
         }
     }
+}
+
+fn parse_top_level_machine<'tokens, 'source>(
+    syntax_trees: &mut SyntaxTrees,
+    input: Input<'tokens, 'source>,
+) -> ParseResult<'tokens, 'source, ParsedDeclaration> {
+    let (declaration, rest) =
+        parse_machine_or_equation(syntax_trees, input, BodyLanguage::Omega, false)?;
+    if let ParsedDeclaration::Item(Item::Machine(item)) = &declaration {
+        if item.service_reach_is_installation_bound {
+            return Err(rest.error_here(
+                "`reaches <= Bound` is legal only on a top-level bodyless `boundary machine` requirement",
+            ));
+        }
+        if item.admitted_same_stack_bytes != 0 {
+            return Err(rest.error_here_with_kind(
+                diagnostics::ParseRefusalKind::InvalidClause,
+                "`stack N bytes` is allowed only on a `boundary machine` or `boundary trait` requirement",
+            ));
+        }
+        if let Some(span) =
+            crate::contracts::effects::callback_delegation_span(syntax_trees, item.contracts)
+        {
+            return Err(crate::errors::parse_error::ParseError::with_kind(
+                diagnostics::ParseRefusalKind::InvalidClause,
+                "`from <Callback>` operational delegation is permitted only on a bodyless `boundary machine` or `boundary trait` requirement",
+                span,
+            ));
+        }
+        if item.bodyless && !item.satisfies.is_empty() {
+            return Err(rest.error_here(
+                "a bodyless machine must be declared `boundary machine ...;` and bound with `Build::bind_native` in `build.omg`",
+            ));
+        }
+    }
+    Ok((declaration, rest))
 }
 
 fn parse_boundary_item<'tokens, 'source>(
@@ -226,28 +265,30 @@ fn parse_boundary_item<'tokens, 'source>(
         }
         Some("machine") => {
             let input = input.take_keyword(KeywordKind::Machine, "machine")?;
-            let (mut item, rest) = parse_machine(syntax_trees, input, BodyLanguage::Omega)?;
-            item.boundary = true;
-            if item.service_reach_is_installation_bound
-                && (!item.bodyless || !item.satisfies.is_empty())
-            {
-                return Err(rest.error_here(
-                    "`reaches <= Bound` is legal only on a top-level bodyless `boundary machine` requirement, not on a checked body or realization",
-                ));
+            let (declaration, rest) =
+                parse_machine_or_equation(syntax_trees, input, BodyLanguage::Omega, true)?;
+            if let ParsedDeclaration::Item(Item::Machine(item)) = &declaration {
+                if item.service_reach_is_installation_bound
+                    && (!item.bodyless || !item.satisfies.is_empty())
+                {
+                    return Err(rest.error_here(
+                        "`reaches <= Bound` is legal only on a top-level bodyless `boundary machine` requirement, not on a checked body or realization",
+                    ));
+                }
+                if !item.satisfies.is_empty()
+                    && let Some(span) = crate::contracts::effects::callback_delegation_span(
+                        syntax_trees,
+                        item.contracts,
+                    )
+                {
+                    return Err(crate::errors::parse_error::ParseError::with_kind(
+                        diagnostics::ParseRefusalKind::InvalidClause,
+                        "`from <Callback>` operational delegation is permitted only on a bodyless `boundary machine` requirement, not a realization",
+                        span,
+                    ));
+                }
             }
-            if !item.satisfies.is_empty()
-                && let Some(span) = crate::contracts::effects::callback_delegation_span(
-                    syntax_trees,
-                    item.contracts,
-                )
-            {
-                return Err(crate::errors::parse_error::ParseError::with_kind(
-                    diagnostics::ParseRefusalKind::InvalidClause,
-                    "`from <Callback>` operational delegation is permitted only on a bodyless `boundary machine` requirement, not a realization",
-                    span,
-                ));
-            }
-            Ok((ParsedDeclaration::Item(Item::Machine(item)), rest))
+            Ok((declaration, rest))
         }
         Some("operator") => Err(input.error_here_with_kind(
             diagnostics::ParseRefusalKind::RetiredSyntax,
@@ -281,35 +322,14 @@ fn parse_declared_item<'tokens, 'source>(
                 return Ok((Item::Use(item), rest));
             }
             MACHINE => {
-                let input = input.after_raw_prefix(1);
-                let (item, rest) = parse_machine(syntax_trees, input, BodyLanguage::Omega)?;
-                if item.service_reach_is_installation_bound {
-                    return Err(rest.error_here(
-                        "`reaches <= Bound` is legal only on a top-level bodyless `boundary machine` requirement",
-                    ));
+                let (declaration, rest) =
+                    parse_top_level_machine(syntax_trees, input.after_raw_prefix(1))?;
+                match declaration {
+                    ParsedDeclaration::Item(item) => return Ok((item, rest)),
+                    ParsedDeclaration::Mathematical(_) | ParsedDeclaration::DataFamily(_) => {
+                        return Err(input.error_here("expected a machine item"));
+                    }
                 }
-                if item.admitted_same_stack_bytes != 0 {
-                    return Err(rest.error_here_with_kind(
-                        diagnostics::ParseRefusalKind::InvalidClause,
-                        "`stack N bytes` is allowed only on a `boundary machine` or `boundary trait` requirement",
-                    ));
-                }
-                if let Some(span) = crate::contracts::effects::callback_delegation_span(
-                    syntax_trees,
-                    item.contracts,
-                ) {
-                    return Err(crate::errors::parse_error::ParseError::with_kind(
-                        diagnostics::ParseRefusalKind::InvalidClause,
-                        "`from <Callback>` operational delegation is permitted only on a bodyless `boundary machine` or `boundary trait` requirement",
-                        span,
-                    ));
-                }
-                if item.bodyless && !item.satisfies.is_empty() {
-                    return Err(rest.error_here(
-                        "a bodyless machine must be declared `boundary machine ...;` and bound with `Build::bind_native` in `build.omg`",
-                    ));
-                }
-                return Ok((Item::Machine(item), rest));
             }
             CAPABILITY => {
                 return Err(input.error_here_with_kind(
@@ -350,9 +370,16 @@ fn parse_declared_item<'tokens, 'source>(
                             && input.at_identifier_then_keyword(KeywordKind::Machine) =>
                     {
                         let input = input.after_raw_prefix(1).after_raw_prefix(1);
-                        let (machine, rest) =
-                            parse_machine(syntax_trees, input, BodyLanguage::Assembly)?;
-                        return Ok((Item::Machine(machine), rest));
+                        let (declaration, rest) = parse_machine_or_equation(
+                            syntax_trees,
+                            input,
+                            BodyLanguage::Assembly,
+                            false,
+                        )?;
+                        let ParsedDeclaration::Item(item) = declaration else {
+                            return Err(input.error_here("expected an `asm machine` declaration"));
+                        };
+                        return Ok((item, rest));
                     }
                     (5, Some(b'c')) if bytes == b"const" => {
                         let input = input.after_raw_prefix(1);

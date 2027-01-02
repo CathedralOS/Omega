@@ -9,6 +9,7 @@ use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {syntax_trees_text}/names/machine_declarations.omg as declarations;
 use {syntax_trees_text}/statements/control_flow.omg;
 use {syntax_trees_text}/expressions/values.omg;
+use {syntax_trees_text}/mathematics.omg as math;
 use {stage01_contracts}/effects_and_clauses.omg as effects;
 
 public trait MachineTests {
@@ -1285,4 +1286,41 @@ public machine test_unexpected_declaration_after_machine()
         "expected one of `use`, `data`, `domain`, `machine`, `let`, `measure`, `package`, `public`, `trait`, `boundary let`, `boundary data`, `boundary trait`, found identifier `bogus`"
     );
     |source_syntax|::parsed_text_release(move text);
+}
+
+public machine test_transparent_machine_equations_and_assumptions()
+    satisfies MachineTests::run
+    crashes? Trap
+{
+    mutable file: |source_syntax|::ParsedText = create_parsed_text();
+    let valid: @[u8] = "public machine square(value: u8) -> u16 ensures result <= 65025u16 reaches none = (value as u16) * (value as u16); machine get(bytes: @[u8], index: u64) -> u8 requires index < bytes.length = bytes[index]; machine pi() -> core::Real = term; boundary machine family_axiom<A: |proof|::Type<0>, F: A -> |proof|::Type<0>>(x: A) -> F(x);";
+    expect_parse_complete(@mutable file, valid);
+    check(file.roots.count == 4u32);
+    match |parser|::root_items_get(@file.roots, 0u64) {
+        |parser|::Root::Mathematical { declaration } -> {
+            check(declaration.is_public && declaration.declares_reaches_none && declaration.clauses.count == 2u32);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |parser|::root_items_get(@file.roots, 3u64) {
+        |parser|::Root::Mathematical { declaration } -> {
+            check(declaration.body in |math|::Body::Assumption);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(|source_syntax|::parse_text("boundary machine f(x: u8) -> u8 = x;", @mutable file) in |source_syntax|::ParseResult::Parse);
+    check(|source_syntax|::parse_text("machine f(x: u8) = x;", @mutable file) in |source_syntax|::ParseResult::Parse);
+    check(|source_syntax|::parse_text("machine f -> u8 = 1u8;", @mutable file) in |source_syntax|::ParseResult::Parse);
+    check(|source_syntax|::parse_text("machine f(x: @mutable u8) -> u8 = 0u8;", @mutable file) in |source_syntax|::ParseResult::Parse);
+    check(|source_syntax|::parse_text("machine f(x: u8) -> u8 reaches IO = x;", @mutable file) in |source_syntax|::ParseResult::Parse);
+    check(|source_syntax|::parse_text("machine f(x: u8) -> u8 terminates? = x;", @mutable file) in |source_syntax|::ParseResult::Parse);
+    check(|source_syntax|::parse_text("machine f(x: u8) -> u8 blocks? = x;", @mutable file) in |source_syntax|::ParseResult::Parse);
+    check(|source_syntax|::parse_text("machine f(x: u8) -> u8 suspends? = x;", @mutable file) in |source_syntax|::ParseResult::Parse);
+    check(|source_syntax|::parse_text("machine f(x: u8) -> u8 crashes? Trap = x;", @mutable file) in |source_syntax|::ParseResult::Parse);
+    check(|source_syntax|::parse_text("const f(x: u8) -> u8 = x;", @mutable file) in |source_syntax|::ParseResult::Parse);
+    |source_syntax|::parsed_text_release(move file);
 }

@@ -76,6 +76,7 @@ pub(crate) fn parse_machine_clauses<'tokens, 'source>(
 
     while !input.at_punctuation(PunctuationKind::LeftBrace)
         && !input.at_punctuation(PunctuationKind::Semicolon)
+        && !input.at_punctuation(PunctuationKind::Equal)
     {
         match input.current_word_spelling() {
             Some("registers" | "clobbers") if allow_assembly_body_clauses => break,
@@ -269,6 +270,7 @@ pub(crate) fn parse_machine_clauses<'tokens, 'source>(
                         |input| {
                             input.at_punctuation(PunctuationKind::LeftBrace)
                                 || input.at_punctuation(PunctuationKind::Semicolon)
+                                || input.at_punctuation(PunctuationKind::Equal)
                                 || machine_contract_fact_boundary(input)
                         },
                         true,
@@ -363,6 +365,7 @@ pub(crate) fn parse_machine_clauses<'tokens, 'source>(
                     fact_input,
                     |input| {
                         input.at_punctuation(PunctuationKind::LeftBrace)
+                            || input.at_punctuation(PunctuationKind::Equal)
                             || machine_contract_fact_boundary(input)
                             || (allow_assembly_body_clauses
                                 && matches!(
@@ -436,6 +439,7 @@ pub(crate) fn parse_machine_clauses<'tokens, 'source>(
                     "`requires`",
                     "`ensures`",
                     "`->`",
+                    "`=`",
                     "`{`",
                 ]));
             }
@@ -483,7 +487,10 @@ pub(crate) fn parse_machine_clauses<'tokens, 'source>(
 }
 
 fn machine_contract_fact_boundary(input: Input<'_, '_>) -> bool {
-    if input.is_empty() || input.at_punctuation(PunctuationKind::Semicolon) {
+    if input.is_empty()
+        || input.at_punctuation(PunctuationKind::Semicolon)
+        || input.at_punctuation(PunctuationKind::Equal)
+    {
         return true;
     }
     match input.current_word_spelling() {
@@ -653,6 +660,7 @@ fn parse_outcome_specific_ensures_group<'tokens, 'source>(
 fn machine_reaches_clause_boundary(input: Input<'_, '_>) -> bool {
     input.at_punctuation(PunctuationKind::LeftBrace)
         || input.at_punctuation(PunctuationKind::Semicolon)
+        || input.at_punctuation(PunctuationKind::Equal)
         || input.at_contextual("requires")
         || input.at_contextual("ensures")
         || input.at_contract_continuation_keyword()

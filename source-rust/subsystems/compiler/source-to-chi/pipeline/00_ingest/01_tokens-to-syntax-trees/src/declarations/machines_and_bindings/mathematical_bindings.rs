@@ -60,11 +60,11 @@ pub(crate) fn parse_let_definition<'tokens, 'source>(
         return Ok((
             MathematicalDefinition {
                 name,
-                is_public: false,
                 type_parameters: generics.type_parameters,
                 parameters,
                 result,
                 body: MathematicalDefinitionBody::Assumption,
+                ..Default::default()
             },
             input,
         ));
@@ -99,19 +99,20 @@ pub(crate) fn parse_let_definition<'tokens, 'source>(
     Ok((
         MathematicalDefinition {
             name,
-            is_public: false,
             type_parameters: generics.type_parameters,
             parameters,
             result,
             body,
+            ..Default::default()
         },
         input,
     ))
 }
 
-// Speculatively parses a `(name: T) ->` prefix on a `let` body and rewinds the
-// arena checkpoint if no `->` follows, leaving parenthesized expressions intact.
-fn try_parse_dependent_arrow_binder<'tokens, 'source>(
+// Speculatively parses a `(name: T) ->` prefix on a mathematical equation body
+// and rewinds the arena checkpoint if no `->` follows, leaving parenthesized
+// expressions intact.
+pub(crate) fn try_parse_dependent_arrow_binder<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
 ) -> Option<(MathematicalParameterNode, Input<'tokens, 'source>)> {
@@ -182,14 +183,48 @@ fn parse_mathematical_parameter<'tokens, 'source>(
     ))
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum TypeReferenceMode {
+    Ordinary,
+    BindingAnnotation,
+    AllowingBorrow,
+}
+
+fn parse_type_reference_with_mode<'tokens, 'source>(
+    syntax_trees: &mut SyntaxTrees,
+    input: Input<'tokens, 'source>,
+    mode: TypeReferenceMode,
+) -> ParseResult<'tokens, 'source, syntax_trees::types::TypeReferenceHandle> {
+    match mode {
+        TypeReferenceMode::Ordinary => parse_type_reference_handle(syntax_trees, input),
+        TypeReferenceMode::BindingAnnotation => {
+            crate::types::references::parse_binding_type_reference(syntax_trees, input)
+        }
+        TypeReferenceMode::AllowingBorrow => {
+            crate::types::references::parse_type_reference_handle_allowing_borrow(
+                syntax_trees,
+                input,
+            )
+        }
+    }
+}
+
 pub(crate) fn parse_mathematical_type<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
 ) -> ParseResult<'tokens, 'source, MathematicalTypeHandle> {
+    parse_mathematical_type_with_mode(syntax_trees, input, TypeReferenceMode::Ordinary)
+}
+
+pub(crate) fn parse_mathematical_type_with_mode<'tokens, 'source>(
+    syntax_trees: &mut SyntaxTrees,
+    input: Input<'tokens, 'source>,
+    mode: TypeReferenceMode,
+) -> ParseResult<'tokens, 'source, MathematicalTypeHandle> {
     let outer_depth = input.depth();
     let outer_call_depth = input.call_depth();
     let input = input.deepen()?.deepen_call()?;
-    let (handle, rest) = parse_mathematical_type_inner(syntax_trees, input)?;
+    let (handle, rest) = parse_mathematical_type_inner(syntax_trees, input, mode)?;
     Ok((
         handle,
         rest.with_depth(outer_depth)
@@ -200,11 +235,12 @@ pub(crate) fn parse_mathematical_type<'tokens, 'source>(
 fn parse_mathematical_type_inner<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
+    mode: TypeReferenceMode,
 ) -> ParseResult<'tokens, 'source, MathematicalTypeHandle> {
-    let ((binder, domain), input) = parse_arrow_domain(syntax_trees, input)?;
+    let ((binder, domain), input) = parse_arrow_domain(syntax_trees, input, mode)?;
     if input.at_punctuation(PunctuationKind::Arrow) {
         let input = input.take_punctuation(PunctuationKind::Arrow, "->")?;
-        let (codomain, rest) = parse_mathematical_type(syntax_trees, input)?;
+        let (codomain, rest) = parse_mathematical_type_with_mode(syntax_trees, input, mode)?;
         let handle = syntax_trees
             .items
             .insert_mathematical_type(MathematicalTypeNode::Arrow {
@@ -223,10 +259,12 @@ fn parse_mathematical_type_inner<'tokens, 'source>(
 fn parse_arrow_domain<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
+    mode: TypeReferenceMode,
 ) -> ParseResult<'tokens, 'source, (Option<Identifier>, MathematicalTypeHandle)> {
     if !input.at_punctuation(PunctuationKind::LeftParen) {
         let checkpoint = syntax_trees.append_checkpoint();
-        let (mut type_reference, mut rest) = parse_type_reference_handle(syntax_trees, input)?;
+        let (mut type_reference, mut rest) =
+            parse_type_reference_with_mode(syntax_trees, input, mode)?;
         if rest.at_punctuation(PunctuationKind::Dot) {
             syntax_trees.rewind_appended(checkpoint);
             let (expression, expr_rest) = parse_expression_handle(syntax_trees, input)?;
@@ -251,7 +289,7 @@ fn parse_arrow_domain<'tokens, 'source>(
                 rest = selection_rest;
             } else {
                 let (fallback_reference, fallback_rest) =
-                    parse_type_reference_handle(syntax_trees, input)?;
+                    parse_type_reference_with_mode(syntax_trees, input, mode)?;
                 type_reference = fallback_reference;
                 rest = fallback_rest;
             }
@@ -278,7 +316,8 @@ fn parse_arrow_domain<'tokens, 'source>(
         let (binder, after_name) = after_paren.take_identifier()?;
         if after_name.at_punctuation(PunctuationKind::Colon) {
             let after_colon = after_name.take_punctuation(PunctuationKind::Colon, ":")?;
-            let (domain, after_domain) = parse_mathematical_type(syntax_trees, after_colon)?;
+            let (domain, after_domain) =
+                parse_mathematical_type_with_mode(syntax_trees, after_colon, mode)?;
             if after_domain.at_punctuation(PunctuationKind::Comma) {
                 return Err(after_domain.error_here(
                     "a dependent binder names one domain type; curry further parameters \
@@ -290,7 +329,7 @@ fn parse_arrow_domain<'tokens, 'source>(
         }
     }
 
-    let (inner, after_inner) = parse_mathematical_type(syntax_trees, after_paren)?;
+    let (inner, after_inner) = parse_mathematical_type_with_mode(syntax_trees, after_paren, mode)?;
     let rest = after_inner.take_punctuation(PunctuationKind::RightParen, ")")?;
     let (domain, rest) = fold_type_applications(syntax_trees, inner, rest)?;
     Ok(((None, domain), rest))

@@ -1112,9 +1112,11 @@ pub(crate) fn index_all_declarations(
         let source_id = definition.name.source_span().source_id;
         let module_scope = symbols.ensure_source_module(source_id);
         let name_id = symbols.intern_identifier(ast, &definition.name);
-        if let Some(existing) =
-            symbols.find_direct_child_in_namespace(module_scope, name_id, NS_MATHEMATICAL)
-        {
+        if let Some(existing) = symbols.find_direct_child_in_namespace(
+            module_scope,
+            name_id,
+            NS_MATHEMATICAL | NS_VALUE,
+        ) {
             SideTableSymbolIndex::record_refusal(
                 sink.side_table,
                 ResolveRefusalKind::DuplicateDeclaration,
@@ -1138,7 +1140,7 @@ pub(crate) fn index_all_declarations(
             symbols,
             math_symbol,
             source_id,
-            &[],
+            &definition.lifetime_parameters,
             definition.type_parameters,
         );
     }

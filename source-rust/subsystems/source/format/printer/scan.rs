@@ -161,10 +161,35 @@ impl<'a> Printer<'a> {
         false
     }
 
+    pub(super) fn find_machine_header_end(
+        &self,
+        declaration_start_token_index: usize,
+        item_token_limit_index: usize,
+    ) -> Option<usize> {
+        self.find_declaration_header_end(
+            declaration_start_token_index,
+            item_token_limit_index,
+            true,
+        )
+    }
+
     pub(super) fn find_declaration_body_or_semicolon(
         &self,
         declaration_start_token_index: usize,
         item_token_limit_index: usize,
+    ) -> Option<usize> {
+        self.find_declaration_header_end(
+            declaration_start_token_index,
+            item_token_limit_index,
+            false,
+        )
+    }
+
+    fn find_declaration_header_end(
+        &self,
+        declaration_start_token_index: usize,
+        item_token_limit_index: usize,
+        stop_at_equal: bool,
     ) -> Option<usize> {
         let mut scan_token_index = declaration_start_token_index;
         let mut parenthesis_depth = 0usize;
@@ -174,7 +199,10 @@ impl<'a> Printer<'a> {
         while scan_token_index < item_token_limit_index {
             let token_kind = self.tokens[scan_token_index].kind;
             if parenthesis_depth == 0 && bracket_depth == 0 && brace_depth == 0 {
-                if token_kind == TokenKind::Punctuation(PunctuationKind::Semicolon) {
+                if token_kind == TokenKind::Punctuation(PunctuationKind::Semicolon)
+                    || (stop_at_equal
+                        && token_kind == TokenKind::Punctuation(PunctuationKind::Equal))
+                {
                     return Some(scan_token_index);
                 }
                 if token_kind == TokenKind::Punctuation(PunctuationKind::LeftBrace) {
@@ -270,7 +298,8 @@ impl<'a> Printer<'a> {
                     PunctuationKind::LeftParen
                     | PunctuationKind::LeftBrace
                     | PunctuationKind::Semicolon
-                    | PunctuationKind::Arrow,
+                    | PunctuationKind::Arrow
+                    | PunctuationKind::Equal,
                 ) => break,
                 TokenKind::Punctuation(PunctuationKind::Less) => {
                     let one_based_generic_close_token_index =

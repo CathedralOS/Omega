@@ -1293,6 +1293,24 @@ impl<'syntax> Reader<'_, 'syntax> {
                     .ok_or_else(|| {
                         Unserved::Expression("named implication proof term").at_machine(self.entry)
                     })?;
+                if let Some(&(_, math_handle)) = context
+                    .resolved
+                    .mathematical_definitions
+                    .iter()
+                    .find(|(candidate, _)| *candidate == symbol)
+                {
+                    let math_def = context.syntax.root_mathematical_definition(math_handle);
+                    if math_definition_has_requires(context.syntax, math_def) {
+                        return Err(crate::reject(
+                            self.entry,
+                            crate::SourceOrigin::of(expressions.source_span(handle)),
+                            format!(
+                                "mathematical definition `{}` declares `requires` and permits only full application",
+                                math_def.name.as_str(context.syntax)
+                            ),
+                        ));
+                    }
+                }
                 if application.is_none()
                     && let Some((owner, ordinal)) = context.resolved.variant_owner(symbol)
                 {
@@ -1462,6 +1480,47 @@ impl<'syntax> Reader<'_, 'syntax> {
                         );
                     }
                 }
+                let call_arguments = expressions.expression_handles(call.arguments);
+                if let Some(callee_symbol) = direct_callee
+                    && let Some(&(_, math_handle)) = context
+                        .resolved
+                        .mathematical_definitions
+                        .iter()
+                        .find(|(candidate, _)| *candidate == callee_symbol)
+                {
+                    let math_def = context.syntax.root_mathematical_definition(math_handle);
+                    if math_definition_has_requires(context.syntax, math_def) {
+                        let required_arity = context
+                            .syntax
+                            .items
+                            .mathematical_parameters(math_def.parameters)
+                            .len();
+                        if call_arguments.len() < required_arity {
+                            return Err(crate::reject(
+                                self.entry,
+                                crate::SourceOrigin::of(expressions.source_span(handle)),
+                                format!(
+                                    "mathematical definition `{}` declares `requires` and permits only full application",
+                                    math_def.name.as_str(context.syntax)
+                                ),
+                            ));
+                        }
+                        let function = if static_arguments.is_empty() {
+                            self.variable_with_name(binders, callee_symbol, None)
+                                .ok_or_else(|| {
+                                    Unserved::Expression("named implication proof term")
+                                        .at_machine(self.entry)
+                                })?
+                        } else {
+                            self.instantiate(binders, callee_symbol, static_arguments)
+                                .ok_or_else(|| {
+                                    Unserved::Expression("named implication proof term")
+                                        .at_machine(self.entry)
+                                })?
+                        };
+                        return self.apply(binders, function, call_arguments);
+                    }
+                }
                 let function = if static_arguments.is_empty() {
                     self.term(binders, call.callee, None, None)?
                 } else {
@@ -1474,11 +1533,7 @@ impl<'syntax> Reader<'_, 'syntax> {
                                 .at_machine(self.entry)
                         })?
                 };
-                self.apply(
-                    binders,
-                    function,
-                    expressions.expression_handles(call.arguments),
-                )
+                self.apply(binders, function, call_arguments)
             }
             _ => Err(Unserved::Expression("named implication proof term").at_machine(self.entry)),
         }
@@ -2013,4 +2068,20 @@ impl<'syntax> Reader<'_, 'syntax> {
             ),
         }
     }
+}
+
+fn math_definition_has_requires(
+    syntax: &syntax_trees::SyntaxTrees,
+    definition: &syntax_trees::item::MathematicalDefinition,
+) -> bool {
+    syntax
+        .items
+        .capability_contracts(definition.contracts)
+        .iter()
+        .any(|contract| {
+            matches!(
+                contract.kind,
+                syntax_trees::item::CapabilityContractKind::Requires
+            )
+        })
 }

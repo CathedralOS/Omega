@@ -265,33 +265,56 @@ impl<'input> SideTableTyper<'input> {
                                 0,
                             ))
                         }
-                    } else if ((self.in_contract || self.in_mathematical_definition)
-                        && self
+                    } else if (self.in_contract || self.in_mathematical_definition)
+                        && let Some(&(_, math_handle)) = self
                             .resolved
                             .mathematical_definitions
                             .iter()
-                            .any(|(definition_symbol, _)| *definition_symbol == symbol))
-                        || matches!(
-                            self.resolved.intrinsic(symbol.raw()),
-                            Some(
-                                IntrinsicDeclaration::Proposition
-                                    | IntrinsicDeclaration::UniverseLevel
-                                    | IntrinsicDeclaration::Strict
-                                    | IntrinsicDeclaration::Identity
-                                    | IntrinsicDeclaration::TypeWitness
-                                    | IntrinsicDeclaration::ProofEmpty
-                                    | IntrinsicDeclaration::ProofAbsurd
-                                    | IntrinsicDeclaration::ProofBoxIntro
-                                    | IntrinsicDeclaration::ProofUnbox
-                                    | IntrinsicDeclaration::ProofOpenBox
-                                    | IntrinsicDeclaration::ProofSquashIntro
-                                    | IntrinsicDeclaration::ProofOpenSquash
-                                    | IntrinsicDeclaration::ProofReflexivity
-                                    | IntrinsicDeclaration::ProofEliminateIdentity
-                                    | IntrinsicDeclaration::ProofMaximumLevel
-                            )
-                        )
+                            .find(|(definition_symbol, _)| *definition_symbol == symbol)
                     {
+                        let math_def = self.ast.root_mathematical_definition(math_handle);
+                        let has_requires = self
+                            .ast
+                            .items
+                            .capability_contracts(math_def.contracts)
+                            .iter()
+                            .any(|contract| {
+                                matches!(
+                                    contract.kind,
+                                    syntax_trees::item::CapabilityContractKind::Requires
+                                )
+                            });
+                        if has_requires {
+                            self.record_refusal(
+                                TypeRefusalKind::ContractMismatch,
+                                span,
+                                None,
+                                None,
+                            );
+                            None
+                        } else {
+                            Some(TypeId::BOOL)
+                        }
+                    } else if matches!(
+                        self.resolved.intrinsic(symbol.raw()),
+                        Some(
+                            IntrinsicDeclaration::Proposition
+                                | IntrinsicDeclaration::UniverseLevel
+                                | IntrinsicDeclaration::Strict
+                                | IntrinsicDeclaration::Identity
+                                | IntrinsicDeclaration::TypeWitness
+                                | IntrinsicDeclaration::ProofEmpty
+                                | IntrinsicDeclaration::ProofAbsurd
+                                | IntrinsicDeclaration::ProofBoxIntro
+                                | IntrinsicDeclaration::ProofUnbox
+                                | IntrinsicDeclaration::ProofOpenBox
+                                | IntrinsicDeclaration::ProofSquashIntro
+                                | IntrinsicDeclaration::ProofOpenSquash
+                                | IntrinsicDeclaration::ProofReflexivity
+                                | IntrinsicDeclaration::ProofEliminateIdentity
+                                | IntrinsicDeclaration::ProofMaximumLevel
+                        )
+                    ) {
                         Some(TypeId::BOOL)
                     } else if matches!(
                         name_text,

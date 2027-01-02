@@ -976,7 +976,8 @@ machine scan_without_services(
     let refinement: bool8 = context.owner in Owner::Refinement;
     let assembly: bool8 = context.owner in Owner::Assembly;
     let graph: bool8 = assembly && |facts|::assembly_clause(source, stream, cursor);
-    let end: bool8 = graph || code == |input|::PUNCT_LEFT_BRACE || code == |input|::PUNCT_SEMICOLON || (declaration.bodyless && cursor.pos == cursor.end);
+    let equation: bool8 = !assembly && !refinement && code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_EQUAL;
+    let end: bool8 = graph || equation || code == |input|::PUNCT_LEFT_BRACE || code == |input|::PUNCT_SEMICOLON || (declaration.bodyless && cursor.pos == cursor.end);
     let outcome: Result = match {
         first > index || (index as u64) > page.items.length -> Result::Incomplete,
         refinement && code != |input|::PUNCT_SEMICOLON && (end || cursor.pos == cursor.end || code == |input|::PUNCT_RIGHT_BRACE) ->
@@ -1160,7 +1161,8 @@ machine scan(
     // Route register bindings and retired clobber syntax to the assembly parser.
     let assembly: bool8 = context.owner in Owner::Assembly;
     let graph: bool8 = assembly && |facts|::assembly_clause(source, stream, cursor);
-    let end: bool8 = graph || code == |input|::PUNCT_LEFT_BRACE || code == |input|::PUNCT_SEMICOLON || (declaration.bodyless && cursor.pos == cursor.end);
+    let equation: bool8 = !assembly && !refinement && code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_EQUAL;
+    let end: bool8 = graph || equation || code == |input|::PUNCT_LEFT_BRACE || code == |input|::PUNCT_SEMICOLON || (declaration.bodyless && cursor.pos == cursor.end);
     let outcome: Result = match {
         first > index || (index as u64) > page.items.length -> Result::Incomplete,
         // Callable aliases are bodyless on entry. Trait methods validate

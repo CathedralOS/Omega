@@ -779,6 +779,19 @@ pub(super) fn resolve_all_bodies_pausable(
                 .bind_parameter_symbol(parameter.name.source_span(), symbol);
         }
         resolve_mathematical_type(ast, sink, symbols, scope, source_id, definition.result);
+        resolve_contracts(ast, sink, symbols, scope, source_id, definition.contracts);
+        for &subject in ast
+            .expressions
+            .expression_handles(definition.ranking_subjects)
+        {
+            resolve_expression(ast, sink, symbols, scope, source_id, subject, false);
+        }
+        for &arg in ast
+            .expressions
+            .expression_handles(definition.ranking_view_arguments)
+        {
+            resolve_expression(ast, sink, symbols, scope, source_id, arg, false);
+        }
         match definition.body {
             MathematicalDefinitionBody::Definition(expr) => {
                 resolve_expression(ast, sink, symbols, scope, source_id, expr, false);

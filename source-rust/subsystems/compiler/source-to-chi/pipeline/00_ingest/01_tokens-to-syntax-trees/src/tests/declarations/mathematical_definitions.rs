@@ -384,3 +384,123 @@ fn mathematical_identity_static_selection_parses_in_type_positions() {
         ));
     }
 }
+
+#[test]
+fn parses_transparent_machine_equations_with_clauses_and_dependent_types() {
+    let parsed = parse(
+        r#"
+        public machine square(value: u8) -> u16
+            ensures result <= 65025u16
+            reaches none
+        = (value as u16) * (value as u16);
+
+        machine get(bytes: @[u8], index: u64) -> u8
+            requires index < bytes.length
+        = bytes[index];
+
+        machine pi() -> core::Real = term;
+
+        machine compose<
+            u: |proof|::Level,
+            v: |proof|::Level,
+            w: |proof|::Level,
+            A: |proof|::Type<u>,
+            B: |proof|::Type<v>,
+            C: |proof|::Type<w>
+        >(outer: B -> C, inner: A -> B, value: A) -> C = outer(inner(value));
+
+        machine symmetry<u: |proof|::Level, T: |proof|::Type<u>>(
+            start: T, end: T, equality: |proof|::Identity::<T>(start, end)
+        ) -> |proof|::Identity::<T>(end, start) = equality;
+
+        machine countdown(n: u64) -> u64
+            terminates by n
+        = match n == 0u64 {
+            true -> 0u64,
+            false -> countdown(n - 1u64),
+        };
+
+        boundary machine family_axiom<A: |proof|::Type<0>, F: A -> |proof|::Type<0>>(
+            x: A
+        ) -> F(x);
+        "#,
+    );
+    let handles = parsed.root_mathematical_definition_handles();
+    assert_eq!(handles.len(), 7);
+    assert!(parsed.root_item_handles().is_empty());
+
+    let square = parsed.root_mathematical_definition(handles[0]);
+    assert!(square.is_public);
+    assert_eq!(square.name.as_str(&parsed), "square");
+    assert!(square.declares_reaches_none);
+    assert_eq!(parsed.items.capability_contracts(square.contracts).len(), 1);
+    assert!(matches!(
+        square.body,
+        MathematicalDefinitionBody::Definition(_)
+    ));
+
+    let get = parsed.root_mathematical_definition(handles[1]);
+    assert!(!get.is_public);
+    assert_eq!(get.name.as_str(&parsed), "get");
+    assert_eq!(parsed.items.capability_contracts(get.contracts).len(), 1);
+
+    let pi = parsed.root_mathematical_definition(handles[2]);
+    assert!(pi.parameters.is_empty());
+    assert_eq!(render_type(&parsed, pi.result), "core::Real");
+
+    let compose = parsed.root_mathematical_definition(handles[3]);
+    assert_eq!(
+        parsed.items.type_parameters(compose.type_parameters).len(),
+        6
+    );
+    assert_eq!(
+        parsed
+            .items
+            .mathematical_parameters(compose.parameters)
+            .len(),
+        3
+    );
+
+    let countdown = parsed.root_mathematical_definition(handles[5]);
+    assert!(!countdown.ranking_subjects.is_empty());
+
+    let axiom = parsed.root_mathematical_definition(handles[6]);
+    assert_eq!(axiom.name.as_str(&parsed), "family_axiom");
+    assert!(matches!(axiom.body, MathematicalDefinitionBody::Assumption));
+}
+
+#[test]
+fn rejects_invalid_transparent_machine_equations_and_parameterized_const() {
+    for (source, expected) in [
+        ("boundary machine f(x: u8) -> u8 = x;", "boundary machine"),
+        ("machine f(x: u8) = x;", "result type"),
+        ("machine f -> u8 = 1u8;", "parameter list"),
+        ("machine f(x: @mutable u8) -> u8 = 0u8;", "@mutable"),
+        ("machine f(x: u8) -> u8 reaches IO = x;", "empty reach"),
+        ("machine f(x: u8) -> u8 terminates? = x;", "terminates?"),
+        ("machine f(x: u8) -> u8 blocks? = x;", "blocks"),
+        ("machine f(x: u8) -> u8 suspends? = x;", "suspends"),
+        ("machine f(x: u8) -> u8 crashes? Trap = x;", "crashes"),
+        ("machine f(x: u8) -> u8 stack 32 bytes = x;", "stack"),
+        (
+            "machine f(x: u8) -> u8 requires x > 0u8, = x;",
+            "proof fact",
+        ),
+        ("machine f(x: u8) -> u8 requires; = x;", ""),
+        ("machine f(x: u8) -> u8 requires x > 0u8; = x;", ""),
+        (
+            "machine outer() { machine inner(x: u8) -> u8 = x; }",
+            "nested",
+        ),
+        ("const f(x: u8) -> u8 = x;", ""),
+    ] {
+        let error = crate::tests::parse_error(source);
+        if !expected.is_empty() {
+            assert!(
+                error.message.contains(expected),
+                "expected `{expected}` for `{source}`, got: {}",
+                error.message
+            );
+        }
+    }
+}
