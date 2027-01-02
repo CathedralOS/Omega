@@ -912,20 +912,36 @@ machine enter_named(
                         domain_target: position in TypePosition::DomainTarget,
                         checkpoint: checkpoint
                     };
-                    let first: u64 = tables.type_references.lifetime_count;
-                    begin_generic(
-                        source,
-                        stream,
-                        |input|::cursor_advance(stream, rest),
-                        name,
-                        first,
-                        start,
-                        @mutable tables.type_references,
-                        stack,
-                        allows_some,
-                        post_check,
-                        |tokens|::COMPACT_MAX_TOKENS
-                    )
+                    let scoped_selection: bool8 = !application && !(position in TypePosition::DomainTarget) && cursor.pos < cursor.end && match |input|::after_static_argument_list(
+                            stream,
+                            rest
+                        ) {
+                        |input|::StaticArgumentEnd::Closed { rest as after,.. } -> |input|::at_path_member(stream, after),
+                        _ -> false
+                    };
+                    match scoped_selection {
+                        true -> {
+                            stack.pending_selection_post_check = post_check;
+                            stack.pending_selection_position = |generic|::SelectionPosition::Type;
+                            Step::SelectionPending
+                        },
+                        false -> {
+                            let first: u64 = tables.type_references.lifetime_count;
+                            begin_generic(
+                                source,
+                                stream,
+                                |input|::cursor_advance(stream, rest),
+                                name,
+                                first,
+                                start,
+                                @mutable tables.type_references,
+                                stack,
+                                allows_some,
+                                post_check,
+                                |tokens|::COMPACT_MAX_TOKENS
+                            )
+                        }
+                    }
                 },
                 _ -> set_emit(stack, |types|::TypeReferenceNode::Named { name: name }, rest)
             }

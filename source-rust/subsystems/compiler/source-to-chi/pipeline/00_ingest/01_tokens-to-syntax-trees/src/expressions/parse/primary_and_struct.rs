@@ -411,18 +411,14 @@ impl Machine {
         }
         let name = input.identifier_at(source_span);
         if context.allows_type_expression()
-            && ((next_code == Some(LESS)
-                && crate::token_input::delimiters::closing_angle(
-                    after_first,
-                    if context.allows_struct_literal() {
-                        crate::token_input::delimiters::BraceRole::OperandGroup
-                    } else {
-                        crate::token_input::delimiters::BraceRole::BodyBoundary
-                    },
-                )
-                .is_some())
+            && (next_code == Some(LESS)
                 || (next_code == Some(CompactTokenKind::IDENTIFIER)
                     && after_first.first_spelling_bytes() == Some(b"in")))
+            && crate::expressions::primary::can_start_generic_type_operand(
+                after_first,
+                !context.allows_struct_literal(),
+                |after_type| self.is_equality_operand(after_type),
+            )
             && let Some((type_reference, after_type)) = try_generic_type_operand(
                 syntax_trees,
                 input,
@@ -525,17 +521,12 @@ impl Machine {
         })?;
 
         if context.allows_type_expression()
-            && ((input.at_punctuation(PunctuationKind::Less)
-                && crate::token_input::delimiters::closing_angle(
-                    input,
-                    if context.allows_struct_literal() {
-                        crate::token_input::delimiters::BraceRole::OperandGroup
-                    } else {
-                        crate::token_input::delimiters::BraceRole::BodyBoundary
-                    },
-                )
-                .is_some())
-                || input.at_contextual("in"))
+            && (input.at_punctuation(PunctuationKind::Less) || input.at_contextual("in"))
+            && crate::expressions::primary::can_start_generic_type_operand(
+                input,
+                !context.allows_struct_literal(),
+                |rest| self.is_equality_operand(rest),
+            )
             && let Some((type_reference, rest)) = try_generic_type_operand(
                 syntax_trees,
                 start,

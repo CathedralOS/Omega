@@ -641,6 +641,36 @@ fn application_starts_value(after: Input<'_, '_>) -> bool {
     }
 }
 
+fn after_argument_selection_chain<'tokens, 'source>(
+    mut rest: Input<'tokens, 'source>,
+) -> Option<Input<'tokens, 'source>> {
+    loop {
+        if rest.at_punctuation(PunctuationKind::Dot) {
+            let after_dot = rest.after_raw_prefix(1);
+            if after_dot
+                .first_compact_kind()
+                .is_some_and(|kind| kind.is_identifier_for_parser())
+            {
+                return Some(after_dot.after_raw_prefix(1));
+            }
+            return None;
+        }
+        let arguments_start = if rest.at_expression_arguments() {
+            rest.after_raw_prefix(1)
+        } else if rest.at_punctuation(PunctuationKind::Less) {
+            rest
+        } else {
+            return Some(rest);
+        };
+        let after_arguments = arguments_start.after_static_argument_list()?;
+        if !after_arguments.at_path_member() {
+            return Some(after_arguments);
+        }
+        let (_, after_member) = after_arguments.after_raw_prefix(1).after_static_path()?;
+        rest = after_member;
+    }
+}
+
 fn try_parse_static_argument<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
@@ -722,9 +752,24 @@ fn try_parse_static_argument<'tokens, 'source>(
         first_punct,
         Some(PunctuationKind::Less | PunctuationKind::Dot)
     ) {
-        // Continue to parse_measured_selection below.
+        // Inspect the token after the balanced selection chain before parsing so
+        // constrained types (`T<U>::M in D`) and arithmetic tails do not rewind.
     } else if rest.at_punctuation(PunctuationKind::LeftBracket) || rest.at_contextual("in") {
         return parse_static_type_argument(syntax_trees, input).map(Some);
+    } else {
+        return Ok(try_parse_static_value_argument(syntax_trees, input));
+    }
+    if let Some(after_selection) = after_argument_selection_chain(rest) {
+        if after_selection.at_punctuation(PunctuationKind::LeftBracket)
+            || after_selection.at_contextual("in")
+        {
+            return parse_static_type_argument(syntax_trees, input).map(Some);
+        }
+        if !(after_selection.at_punctuation(PunctuationKind::Comma)
+            || after_selection.at_punctuation(PunctuationKind::Greater))
+        {
+            return Ok(try_parse_static_value_argument(syntax_trees, input));
+        }
     } else {
         return Ok(try_parse_static_value_argument(syntax_trees, input));
     }

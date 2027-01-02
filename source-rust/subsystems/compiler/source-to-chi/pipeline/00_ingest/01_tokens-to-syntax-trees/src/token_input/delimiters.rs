@@ -14,6 +14,7 @@ pub(crate) const LEFT_BRACE: u8 = CompactTokenKind::encode_punctuation(Punctuati
 pub(crate) const RIGHT_BRACE: u8 =
     CompactTokenKind::encode_punctuation(PunctuationKind::RightBrace);
 
+#[derive(Clone, Copy)]
 pub(crate) enum BraceRole {
     OperandGroup,
     BodyBoundary,

@@ -320,22 +320,6 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
         self.advanced_range(self.start + count as u32, self.end)
     }
 
-    #[inline(always)]
-    pub(crate) fn with_start_and_state(
-        self,
-        start: u32,
-        depth: u16,
-        constant_position: bool,
-    ) -> Self {
-        debug_assert!(start <= self.end);
-        Self {
-            start,
-            depth,
-            constant_position,
-            ..self
-        }
-    }
-
     fn raw_span_before(self, end: u32) -> Span {
         debug_assert!(end >= self.start && end <= self.end);
         let starts = self.stream.starts();

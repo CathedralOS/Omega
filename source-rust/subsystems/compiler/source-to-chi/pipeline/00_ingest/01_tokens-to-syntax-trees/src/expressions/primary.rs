@@ -155,6 +155,83 @@ pub(crate) fn try_applied_requirement_head<'tokens, 'source>(
     accepted
 }
 
+/// Zero-allocation structural pre-check for `Name<...>` and `Name in D<...>` type
+/// operands. Confirms every `<...>` has a matching `>`, at least one generic or
+/// domain argument list is present, and the following token is an accepted
+/// equality-operand delimiter before entering `parse_type_reference_handle`.
+pub(crate) fn can_start_generic_type_operand<'tokens, 'source>(
+    after_head: Input<'tokens, 'source>,
+    allow_body_delimiter: bool,
+    is_equality_operand: impl FnOnce(Input<'tokens, 'source>) -> bool,
+) -> bool {
+    let braces = if allow_body_delimiter {
+        crate::token_input::delimiters::BraceRole::BodyBoundary
+    } else {
+        crate::token_input::delimiters::BraceRole::OperandGroup
+    };
+    let mut cursor = after_head;
+    let mut is_applied = false;
+
+    if cursor.at_punctuation(PunctuationKind::Less) {
+        let Some(closing) = crate::token_input::delimiters::closing_angle(cursor, braces) else {
+            return false;
+        };
+        cursor = cursor.after_raw_prefix(closing + 1);
+        if cursor.at_path_member() {
+            // `T<...>::M` parses as a `StaticSelection`, which `try_generic_type_operand`
+            // accepts only when wrapped in a domain suffix with applied arguments.
+            while cursor.at_path_member() {
+                let Some((_, after_member)) = cursor.after_raw_prefix(1).after_static_path() else {
+                    return false;
+                };
+                cursor = after_member;
+                if cursor.at_punctuation(PunctuationKind::Less) {
+                    let Some(member_closing) =
+                        crate::token_input::delimiters::closing_angle(cursor, braces)
+                    else {
+                        return false;
+                    };
+                    cursor = cursor.after_raw_prefix(member_closing + 1);
+                }
+            }
+            if !cursor.at_contextual("in") {
+                return false;
+            }
+        } else {
+            is_applied = true;
+        }
+    }
+
+    if cursor.at_contextual("in") {
+        cursor = cursor.after_raw_prefix(1);
+        let mut has_domain_arguments = false;
+        loop {
+            let Some((_, after_domain)) = cursor.after_static_path() else {
+                return false;
+            };
+            cursor = after_domain;
+            if cursor.at_punctuation(PunctuationKind::Less) {
+                let Some(closing) = crate::token_input::delimiters::closing_angle(cursor, braces)
+                else {
+                    return false;
+                };
+                cursor = cursor.after_raw_prefix(closing + 1);
+                has_domain_arguments = true;
+            }
+            if cursor.at_punctuation(PunctuationKind::Ampersand) {
+                cursor = cursor.after_raw_prefix(1);
+                continue;
+            }
+            break;
+        }
+        is_applied = has_domain_arguments;
+    }
+
+    is_applied
+        && accepts_generic_type_operand_delimiter(cursor, allow_body_delimiter)
+        && is_equality_operand(cursor)
+}
+
 pub(crate) fn try_generic_type_operand<'tokens, 'source>(
     syntax: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,

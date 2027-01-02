@@ -314,7 +314,6 @@ pub(crate) struct TypeParser {
     frames: Vec<TypeFrame>, // Explicit continuation stack; must be empty when returned to the pool.
     pending_arguments: Vec<TypeReferenceHandle>, // Shared scratch across nested generic/domain argument lists; each frame drains `argument_start..` on close.
     pending_constraints: Vec<DomainConstraint>, // Shared scratch for `in A & B` domain chains; each `NextDomainConstraint` drains `constraint_start..` on close.
-    pending_checkpoints: Vec<syntax_trees::SyntaxAppendCheckpoint>, // Side stack keeping large checkpoints out of `TypeFrame`.
 }
 
 impl TypeParser {
@@ -322,7 +321,6 @@ impl TypeParser {
         self.frames.clear();
         self.pending_arguments.clear();
         self.pending_constraints.clear();
-        self.pending_checkpoints.clear();
     }
 }
 
@@ -357,7 +355,6 @@ fn with_types<Output>(
             parser.frames.is_empty()
                 && parser.pending_arguments.is_empty()
                 && parser.pending_constraints.is_empty()
-                && parser.pending_checkpoints.is_empty()
         );
         result
     })
@@ -373,12 +370,6 @@ enum TypeFrame {
         access: language_core::ReferenceAccess,
     },
     BracketElement {
-        position: TypePosition,
-    },
-    NamedPostCheck {
-        authored_start: u32,
-        authored_depth: u16,
-        authored_constant: bool,
         position: TypePosition,
     },
     GenericArg {
@@ -583,7 +574,6 @@ fn parse_reference<'tokens, 'source>(
         frames,
         pending_arguments,
         pending_constraints,
-        pending_checkpoints,
     } = parser;
     loop {
         match step {
@@ -657,9 +647,6 @@ fn parse_reference<'tokens, 'source>(
                     _ => parse_static_name(input)?,
                 };
 
-                let authored_start = input.token_position();
-                let authored_depth = input.depth();
-                let authored_constant = input.constant_position();
                 let rest_code = rest.first_compact_kind().map(|kind| kind.0);
                 if rest_code == Some(LESS) {
                     frames.push(TypeFrame::RestoreDepth {
@@ -670,21 +657,38 @@ fn parse_reference<'tokens, 'source>(
                         .closing(rest)
                         .is_some_and(|closing| rest.after_raw_prefix(closing + 1).at_path_member())
                     {
-                        pending_checkpoints.push(syntax_trees.append_checkpoint());
-                        frames.push(TypeFrame::NamedPostCheck {
-                            authored_start,
-                            authored_depth,
-                            authored_constant,
+                        // An application followed by a member cannot be flattened into the
+                        // ordinary Generic node: Trait<T>::member and Trait::member<T>
+                        // apply different declarations. Parse the scoped selection directly
+                        // in one pass instead of parsing Generic and rewinding.
+                        let Some((selection, selection_rest)) =
+                            crate::expressions::postfix::parse_static_name_selection(
+                                syntax_trees,
+                                input,
+                            )?
+                        else {
+                            return Err(input.error_here("expected a scoped type selection"));
+                        };
+                        if !selection
+                            .application
+                            .as_ref()
+                            .is_some_and(|application| application.member.is_valid())
+                        {
+                            return Err(input.error_here("expected a scoped type selection"));
+                        }
+                        let reference = syntax_trees.type_references.insert(
+                            TypeReferenceNode::StaticSelection(std::sync::Arc::new(selection)),
+                        );
+                        (step, input) = finish_named_type(reference, selection_rest, position)?;
+                    } else {
+                        input = rest.after_raw_prefix(1);
+                        step = Step::NextGenericArg {
+                            base_name,
                             position,
-                        });
+                            lifetime_arguments: Vec::new(),
+                            argument_start: pending_arguments.len(),
+                        };
                     }
-                    input = rest.after_raw_prefix(1);
-                    step = Step::NextGenericArg {
-                        base_name,
-                        position,
-                        lifetime_arguments: Vec::new(),
-                        argument_start: pending_arguments.len(),
-                    };
                 } else {
                     let type_reference = syntax_trees.type_references.insert_named(base_name);
                     if rest_code == Some(LEFT_BRACKET) {
@@ -1019,50 +1023,6 @@ fn parse_reference<'tokens, 'source>(
                             break;
                         }
                         current = type_reference;
-                        continue;
-                    }
-                    TypeFrame::NamedPostCheck {
-                        authored_start,
-                        authored_depth,
-                        authored_constant,
-                        position,
-                    } => {
-                        let checkpoint = pending_checkpoints
-                            .pop()
-                            .expect("named post-check checkpoint");
-                        if !input.at_path_member() {
-                            continue;
-                        }
-                        // An application followed by a member cannot be flattened into the
-                        // ordinary Generic node: Trait<T>::member and Trait::member<T>
-                        // apply different declarations. Reuse the scoped selection syntax.
-                        syntax_trees.rewind_appended(checkpoint);
-                        let authored = input.with_start_and_state(
-                            authored_start,
-                            authored_depth,
-                            authored_constant,
-                        );
-                        let Some((selection, rest)) =
-                            crate::expressions::postfix::parse_static_name_selection(
-                                syntax_trees,
-                                authored,
-                            )?
-                        else {
-                            return Err(authored.error_here("expected a scoped type selection"));
-                        };
-                        let reference = syntax_trees.type_references.insert(
-                            TypeReferenceNode::StaticSelection(std::sync::Arc::new(selection)),
-                        );
-                        input = rest;
-                        if position != TypePosition::WithoutDomainSuffix
-                            && input.at_contextual("in")
-                        {
-                            step = Step::DomainSuffix {
-                                base_type: reference,
-                            };
-                            break;
-                        }
-                        current = reference;
                         continue;
                     }
                     TypeFrame::GenericArg {
