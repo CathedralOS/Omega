@@ -10,7 +10,6 @@ use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/declarations/structural_fields.omg as paths;
 use {psi_wire_structural_place_wire}/structural_place_wire.omg as operands;
 use {psi_wire_structural_result_wire}/structural_result_wire.omg as result_wire;
-use {psi_wire_block_wire}/block_wire.omg as blocks;
 use {psi_wire_call_operations}/call_operations.omg as register_ops;
 use {psi_wire_atomic_operations}/atomic_operations.omg as atomic_ops;
 use codecs/layout/native_record_places.omg as local_records;

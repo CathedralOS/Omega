@@ -27,7 +27,6 @@ use project_build/inputs/source_path.omg;
 use {backend_target}/target_profile.omg as targets;
 use {compiler_facade}/publication/inspection.omg as publication_api;
 use arguments/target.omg as target_option;
-use {cli_options}/subcommands.omg as tokens;
 use {cli_inspection}/inspection.omg;
 use {cli_inspection}/source_lines.omg;
 use {cli_inspection}/control_cycles.omg;

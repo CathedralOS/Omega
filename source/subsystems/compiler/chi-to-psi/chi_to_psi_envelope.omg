@@ -1,14 +1,11 @@
 // Root envelope for `compiler_chi_to_psi`: frontend-free Chi lowering, checking,
 // complexity extraction, and canonical Psi publication.
 
-use driver/complexity.omg;
 use driver/external_chi/compile_chi.omg as ext_compile;
 use driver/external_chi/mixed_composition.omg as ext_mixed;
 use driver/external_chi/origins.omg as ext_origins;
 use driver/extracted_handoff.omg;
 use driver/handoff_publication.omg;
-use driver/program_waves.omg;
-use driver/wave_publication.omg;
 use {chi_to_lowered_program}/chi_to_lowered.omg;
 use {compiler_chi}/admission/admission.omg as chi_admission;
 use {compiler_chi}/admission/environment.omg as chi_env;
