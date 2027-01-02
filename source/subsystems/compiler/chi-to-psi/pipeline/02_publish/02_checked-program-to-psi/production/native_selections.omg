@@ -91,7 +91,10 @@ machine project(
                         }
                     )
             };
-            recorded && project(rows, pool, machine_count, records, index + 1)
+            match recorded {
+                false -> false,
+                true -> project(rows, pool, machine_count, records, index + 1)
+            }
         }
     };
     ok

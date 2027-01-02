@@ -1450,7 +1450,10 @@ public machine capture_export_imports(
                     false -> false,
                     true -> {
                         let slot: u64 = |authored|::enqueue_local(@path[..path.length - 4], output);
-                        slot < output.local_count && collect(retained, rows, output, index + 1)
+                        match slot < output.local_count {
+                            false -> false,
+                            true -> collect(retained, rows, output, index + 1)
+                        }
                     }
                 }
             }
@@ -2263,7 +2266,10 @@ public machine request_exports(
                         true
                     }
                 };
-                requested && visit(retained, rows, pages, packages, additional, pool, resolved, index + 1)
+                match requested {
+                    false -> false,
+                    true -> visit(retained, rows, pages, packages, additional, pool, resolved, index + 1)
+                }
             }
         };
         ok
