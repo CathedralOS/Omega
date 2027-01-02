@@ -167,24 +167,23 @@ pub(super) fn is_direct_quotient_law(context: &SideTableContext<'_>, machine: &M
     {
         return false;
     }
-    let has_quotient_formal =
-        syntax
-            .items
-            .state_parameters(state.parameters)
-            .iter()
-            .any(|&param_h| {
-                let param = syntax.items.state_parameter(param_h);
-                data_symbol(context, param.type_reference)
-                    .is_some_and(|sym| symbol_contains_quotient(context, sym, &mut Vec::new()))
-            });
-    if has_quotient_formal {
+    let has_pass2_formal = syntax
+        .items
+        .state_parameters(state.parameters)
+        .iter()
+        .any(|&param_h| {
+            let param = syntax.items.state_parameter(param_h);
+            data_symbol(context, param.type_reference)
+                .is_some_and(|sym| requires_pass2_carrier(context, sym))
+        });
+    if has_pass2_formal {
         return true;
     }
     // Also claim representative-level and nullary theorems whose `ensures`
-    // clause targets a quotient (or record containing a quotient) with a
-    // non-directly-recursive carrier, or invokes a predicate on quotient-valued
-    // arguments (such as `|real|::Nonneg(...)` or `|real|::Le(...)`), which
-    // `law_carrier` declines.
+    // clause targets a quotient, a record containing a quotient, or a
+    // payload-recursive `PlainData` carrier with a non-directly-recursive
+    // carrier, or invokes a predicate on such arguments (such as
+    // `|real|::Nonneg(...)` or `|real|::Le(...)`), which `law_carrier` declines.
     facts.iter().any(|(kind, expression)| {
         if *kind != CapabilityContractKind::Ensures {
             return false;
@@ -199,7 +198,7 @@ pub(super) fn is_direct_quotient_law(context: &SideTableContext<'_>, machine: &M
                 if !is_recursive(context, row.1.raw()) {
                     return true;
                 }
-            } else if symbol_contains_quotient(context, sym, &mut Vec::new()) {
+            } else if requires_pass2_carrier(context, sym) {
                 return true;
             }
         }
@@ -212,7 +211,7 @@ pub(super) fn is_direct_quotient_law(context: &SideTableContext<'_>, machine: &M
                 .iter()
                 .any(|&arg_h| {
                     data_symbol_of_expression(context, arg_h)
-                        .is_some_and(|sym| symbol_contains_quotient(context, sym, &mut Vec::new()))
+                        .is_some_and(|sym| requires_pass2_carrier(context, sym))
                 });
         }
         false
@@ -348,16 +347,58 @@ fn is_quotient_symbol(context: &SideTableContext<'_>, sym: u32) -> bool {
     quotient_carrier_symbol(context, sym).is_some()
 }
 
-pub(super) fn contains_quotient(context: &SideTableContext<'_>, sym: u32) -> bool {
-    symbol_contains_quotient(context, sym, &mut Vec::new())
+pub(super) fn requires_pass2_carrier(context: &SideTableContext<'_>, sym: u32) -> bool {
+    symbol_requires_pass2_carrier(context, sym, &mut Vec::new())
 }
 
-fn symbol_contains_quotient(
+fn is_payload_recursive_data(context: &SideTableContext<'_>, sym: u32) -> bool {
+    if is_stored_integer_quotient_carrier(context, sym) || !is_recursive(context, sym) {
+        return false;
+    }
+    let Some(item_h) = context.item_for_symbol(sym) else {
+        return false;
+    };
+    let Item::Data(def) = context.syntax.items.item(item_h) else {
+        return false;
+    };
+    if !def.type_parameters.is_empty() || def.quotient.is_some() {
+        return false;
+    }
+    let members = context.syntax.items.data_members(def.members);
+    if members.is_empty() {
+        return false;
+    }
+    let mut has_payload_field = false;
+    for member in members {
+        let DataMember::Variant(variant) = member else {
+            return false;
+        };
+        if !variant.requires_facts.is_empty() {
+            return false;
+        }
+        for field in context.syntax.items.data_payload_fields(variant.payload) {
+            let field_sym = data_symbol(context, field.type_reference);
+            if field_sym != Some(sym) {
+                let is_callable = context
+                    .type_reference_type(field.type_reference)
+                    .and_then(|ty| context.callable_signature_for_type(ty))
+                    .is_some();
+                if field_sym.is_none() && !is_callable {
+                    return false;
+                }
+                has_payload_field = true;
+            }
+        }
+    }
+    has_payload_field
+}
+
+fn symbol_requires_pass2_carrier(
     context: &SideTableContext<'_>,
     sym: u32,
     active: &mut Vec<u32>,
 ) -> bool {
-    if is_quotient_symbol(context, sym) {
+    if is_quotient_symbol(context, sym) || is_payload_recursive_data(context, sym) {
         return true;
     }
     if active.contains(&sym) {
@@ -383,8 +424,9 @@ fn symbol_contains_quotient(
                 if field.relevance == language_core::BindingRelevance::Erased {
                     return false;
                 }
-                data_symbol(context, field.type_reference)
-                    .is_some_and(|field_sym| symbol_contains_quotient(context, field_sym, active))
+                data_symbol(context, field.type_reference).is_some_and(|field_sym| {
+                    symbol_requires_pass2_carrier(context, field_sym, active)
+                })
             }
             DataMember::Variant(variant) => context
                 .syntax
@@ -393,7 +435,7 @@ fn symbol_contains_quotient(
                 .iter()
                 .any(|field| {
                     data_symbol(context, field.type_reference).is_some_and(|field_sym| {
-                        symbol_contains_quotient(context, field_sym, active)
+                        symbol_requires_pass2_carrier(context, field_sym, active)
                     })
                 }),
             DataMember::Retired(_) => false,
@@ -1880,7 +1922,10 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
         if let Some(carrier_sym) = recursive_result(self.context, machine).or_else(|| {
             data_symbol(self.context, state.return_type)
                 .and_then(|s| nested_record_carrier(self.context, s, &mut Vec::new()))
-        }) && !contains_quotient(self.context, carrier_sym)
+        }) && !requires_pass2_carrier(self.context, carrier_sym)
+            && param_syms
+                .iter()
+                .all(|sym| sym.is_none_or(|s| !requires_pass2_carrier(self.context, s)))
             && let Some(inductive) = Inductive::declare(self.context, carrier_sym, self.signature)
             && let Some(decl) = declare_carrier_function(
                 self.context,
@@ -5500,7 +5545,7 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
         // helper proof machines first and then lower via `append_law`.
         if !has_inductive_record_formal
             && let Some(carrier_sym) = law_carrier(self.context, theorem_machine)
-            && !contains_quotient(self.context, carrier_sym)
+            && !requires_pass2_carrier(self.context, carrier_sym)
             && facts
                 .iter()
                 .all(|(_, expr)| match syntax.expressions.expression(*expr) {
@@ -5513,7 +5558,7 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
             && param_handles.iter().all(|&param_h| {
                 let param = syntax.items.state_parameter(param_h);
                 data_symbol(self.context, param.type_reference).is_some_and(|sym| {
-                    !contains_quotient(self.context, sym)
+                    !requires_pass2_carrier(self.context, sym)
                         && (sym == carrier_sym
                             || is_recursive(self.context, sym)
                             || nested_record_carrier(self.context, sym, &mut Vec::new())

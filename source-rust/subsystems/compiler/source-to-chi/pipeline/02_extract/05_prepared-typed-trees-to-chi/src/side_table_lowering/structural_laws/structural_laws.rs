@@ -984,7 +984,16 @@ pub(super) fn law_carrier(context: &SideTableContext<'_>, machine: &Machine) -> 
             })
         });
     if let Some(carrier) = recursive_carrier {
-        if quotient_induct::contains_quotient(context, carrier) {
+        if quotient_induct::requires_pass2_carrier(context, carrier)
+            || syntax
+                .items
+                .state_parameters(state.parameters)
+                .iter()
+                .any(|&handle| {
+                    data_symbol(context, syntax.items.state_parameter(handle).type_reference)
+                        .is_some_and(|sym| quotient_induct::requires_pass2_carrier(context, sym))
+                })
+        {
             return None;
         }
         return Some(carrier);
@@ -1336,7 +1345,20 @@ pub(super) fn lower<'syntax>(
                     .any(|(kind, _)| *kind == CapabilityContractKind::Ensures)
             })
         {
-            if quotient_induct::contains_quotient(context, symbol) {
+            if quotient_induct::requires_pass2_carrier(context, symbol)
+                || context
+                    .syntax
+                    .items
+                    .state_parameters(state.parameters)
+                    .iter()
+                    .any(|&handle| {
+                        data_symbol(
+                            context,
+                            context.syntax.items.state_parameter(handle).type_reference,
+                        )
+                        .is_some_and(|sym| quotient_induct::requires_pass2_carrier(context, sym))
+                    })
+            {
                 return Ok(true);
             }
             context.structural_laws.push((machine, owner, id, symbol));

@@ -1326,3 +1326,72 @@ public machine telescoping(seq: RealSeq, count: |nat|::Nat)
     );
     assert!(!accepted && report.contains("cannot prove"), "{report}");
 }
+
+#[test]
+fn payload_recursive_nat_list_induction_and_refusal() {
+    const VALID: &str = "\
+use {omega}/language/core/math/nat.omg as nat;
+use {omega}/language/core/proof/foundation.omg as proof;
+
+public data NatList {
+    case Empty;
+    case Cons(head: |nat|::Nat, tail: NatList);
+}
+
+public machine nat_list_append(left: NatList, right: NatList) -> NatList
+    terminates by left
+{
+    let outcome: NatList = match left {
+        NatList::Empty -> right,
+        NatList::Cons { head, tail } -> NatList::Cons { head: head, tail: nat_list_append(tail, right) }
+    };
+    outcome
+}
+
+public machine nat_list_sum(items: NatList) -> |nat|::Nat
+    terminates by items
+{
+    let outcome: |nat|::Nat = match items {
+        NatList::Empty -> |nat|::Nat::Zero,
+        NatList::Cons { head, tail } -> |nat|::add(head, nat_list_sum(tail))
+    };
+    outcome
+}
+
+public machine nat_list_sum_append(left: NatList, right: NatList)
+    terminates by left
+    ensures |proof|::Identity::<|nat|::Nat>(
+        nat_list_sum(nat_list_append(left, right)),
+        |nat|::add(nat_list_sum(left), nat_list_sum(right))
+    )
+{
+    transition left {
+        NatList::Empty -> empty_case(),
+        NatList::Cons { head, tail } -> cons_case(head, tail, right)
+    }
+
+    machine empty_case() {
+    }
+
+    machine cons_case(head: |nat|::Nat, tail: NatList, right: NatList) {
+        nat_list_sum_append(tail, right);
+        |nat|::add_assoc(head, nat_list_sum(tail), nat_list_sum(right));
+    }
+}
+";
+    let (accepted, report) = project::check(
+        "payload_recursive_nat_list_valid",
+        &[("main.omg", VALID)],
+        &["--check", "--verify", "main.omg"],
+    );
+    assert!(accepted, "{report}");
+
+    // Fail-closed: omitting the inductive hypothesis must be refused.
+    let missing_ih = VALID.replace("        nat_list_sum_append(tail, right);\n", "");
+    let (accepted, report) = project::check(
+        "payload_recursive_nat_list_missing_ih",
+        &[("main.omg", &missing_ih)],
+        &["--check", "--verify", "main.omg"],
+    );
+    assert!(!accepted && report.contains("cannot prove"), "{report}");
+}
