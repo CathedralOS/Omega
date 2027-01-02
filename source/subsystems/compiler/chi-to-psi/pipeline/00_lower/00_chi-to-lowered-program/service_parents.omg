@@ -2,11 +2,28 @@
 // Preserve closed subject declarations and the services referenced by
 // calls and contracts. A declaration alone does not imply reach.
 use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/page_run_pool.omg;
 use {compiler_chi_internal}/reach.omg;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {lowered_program_names}/lowered_types.omg as frozen;
 use {lowered_program_names}/publication_facts.omg as publication;
 use {system}/virtual_memory/virtual_memory.omg;
+
+public const SERVICE_PARENTS_PAGE_POOL_CAP_BYTES: u64 = 4194304u64;
+public const SERVICE_PARENTS_HIGH_WATER_TRIM_BYTES: u64 = 65536u64;
+
+machine recycle_or_trim_buffer<Item [copy]>(
+    pool: @mutable |page_run_pool|::PageRunPool,
+    buffer: |dynamic_buffer|::DynamicBuffer<Item>
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let backing_bytes: u64 = |dynamic_buffer|::capacity::<Item>(@buffer) *| size_of::<Item>();
+    match backing_bytes > SERVICE_PARENTS_HIGH_WATER_TRIM_BYTES {
+        true -> |dynamic_buffer|::release::<Item>(move buffer),
+        false -> |page_run_pool|::recycle_dynamic_buffer::<Item>(pool, move buffer)
+    };
+}
 
 data Graph [linear] {
     defs: |dynamic_buffer|::DynamicBuffer<|reach|::ServiceNodeDef>;
@@ -37,14 +54,15 @@ machine graph_create(
     outcome
 }
 
-machine graph_release(
+machine graph_release_pooled(
+    pool: @mutable |page_run_pool|::PageRunPool,
     graph: Graph
 )
     reaches |virtual_memory|::OsPageMemory
 {
     let { defs, parents } = move graph;
-    |dynamic_buffer|::release::<u64>(move parents);
-    |dynamic_buffer|::release::<|reach|::ServiceNodeDef>(move defs);
+    recycle_or_trim_buffer::<u64>(pool, move parents);
+    recycle_or_trim_buffer::<|reach|::ServiceNodeDef>(pool, move defs);
 }
 
 machine add(
@@ -393,7 +411,8 @@ machine close_with_graph(
     program: @mutable |lowered_program|::LoweredProgram,
     graph: @mutable Graph,
     machine_count: u64,
-    budget: u64
+    budget: u64,
+    pool: @mutable |page_run_pool|::PageRunPool
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
@@ -406,11 +425,11 @@ machine close_with_graph(
             false,
         !expand(graph, @program.types.publication, 0u64, budget) -> false,
         _ -> {
-            match |dynamic_buffer|::allocate_zeroed::<u64>(graph.defs.length) {
+            match |page_run_pool|::acquire_dynamic_buffer_zeroed::<u64>(pool, graph.defs.length) {
                 |dynamic_buffer|::CreateOutcome::Failed -> false,
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as created } -> {
                     mutable scratch: |dynamic_buffer|::DynamicBuffer<u64> = move created;
-                    let ok: bool8 = match |dynamic_buffer|::allocate_zeroed::<|reach|::ClosureSlot>(graph.defs.length) {
+                    let ok: bool8 = match |page_run_pool|::acquire_dynamic_buffer_zeroed::<|reach|::ClosureSlot>(pool, graph.defs.length) {
                         |dynamic_buffer|::CreateOutcome::Failed -> false,
                         |dynamic_buffer|::CreateOutcome::Ok { buffer as allocated } -> {
                             mutable work: |dynamic_buffer|::DynamicBuffer<|reach|::ClosureSlot> = move allocated;
@@ -426,11 +445,11 @@ machine close_with_graph(
                                 slots,
                                 program.requirement_count
                             ) && close_rows(graph, @mutable program.reach, symbols, slots, machine_count);
-                            |dynamic_buffer|::release::<|reach|::ClosureSlot>(move work);
+                            recycle_or_trim_buffer::<|reach|::ClosureSlot>(pool, move work);
                             closed
                         }
                     };
-                    |dynamic_buffer|::release::<u64>(move scratch);
+                    recycle_or_trim_buffer::<u64>(pool, move scratch);
                     ok
                 }
             }
@@ -445,6 +464,19 @@ public machine close_extracted(
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
+    mutable pool: |page_run_pool|::PageRunPool = |page_run_pool|::create(SERVICE_PARENTS_PAGE_POOL_CAP_BYTES);
+    let outcome: bool8 = close_extracted_pooled(roots, program, @mutable pool);
+    |page_run_pool|::release(move pool);
+    outcome
+}
+
+public machine close_extracted_pooled(
+    roots: ServiceRoots,
+    program: @mutable |lowered_program|::LoweredProgram,
+    pool: @mutable |page_run_pool|::PageRunPool
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
     let machine_count: u64 = program.machine_count as u64;
     let outcome: bool8 = match !program.type_catalog_ready {
         true -> false,
@@ -454,8 +486,8 @@ public machine close_extracted(
                 GraphCreateOutcome::Ok { graph as created } -> {
                     mutable graph: Graph = move created;
                     let budget: u64 = (program.types.publication.symbol_count as u64) +| 1u64;
-                    let close_with_graph_succeeded: bool8 = close_with_graph(roots, program, @mutable graph, machine_count, budget);
-                    graph_release(move graph);
+                    let close_with_graph_succeeded: bool8 = close_with_graph(roots, program, @mutable graph, machine_count, budget, pool);
+                    graph_release_pooled(pool, move graph);
                     close_with_graph_succeeded
                 }
             }

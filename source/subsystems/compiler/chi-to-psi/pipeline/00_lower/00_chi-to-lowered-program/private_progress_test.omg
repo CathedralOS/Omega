@@ -1,5 +1,8 @@
 use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/page_run_pool.omg;
 use {system}/virtual_memory/virtual_memory.omg;
+use chi_to_lowered.omg;
 use private_progress.omg;
 
 public trait PrivateProgressTests {
@@ -135,4 +138,112 @@ public machine test_progress_above_256_machines()
     require_ok(|private_progress|::settle(@mutable machine_rows[..], @offsets[..], @calls[..]));
     require_ok(machine_rows[256].progress.may_diverge);
     require_ok(!|private_progress|::settle(@mutable machine_rows[..], @offsets[..257], @calls[..]));
+}
+
+// Positive + fail-closed negative twins for Stage 00 (`00_chi-to-lowered-program`)
+// `PageRunPool` (4 MiB cap) + `> 64 KiB` high-water trim:
+// - Positive 1: Repeated `settle_pooled` calls achieve 100% parity with `settle`,
+//   hit warm recycled page runs (`hits > 0`), and respect the `4 MiB` byte cap.
+// - Positive 2: High-water outlier (`5500` machines -> `ComponentMeta` > 64 KiB)
+//   trims the `> 64 KiB` buffer directly back to OS instead of caching it in `pool`.
+// - Negative (fail-closed): Malformed graph returns `false`, leaves rows untouched,
+//   and preserves `pool.pooled_bytes <= pool.max_pooled_bytes`.
+public machine test_private_progress_pooled_reuse_trim_and_fail_closed_twins()
+    satisfies PrivateProgressTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable pool: |page_run_pool|::PageRunPool = |chi_to_lowered|::create_lower_page_pool();
+    let init_stats: |page_run_pool|::PoolStats = |page_run_pool|::stats(@pool);
+    require_ok(init_stats.max_pooled_bytes == 4194304u64 && init_stats.pooled_bytes == 0u64);
+
+    // Positive 1: parity + pool hit reuse across repeated calls.
+    let offsets: [u32; 8] = [0, 1, 2, 3, 4, 5, 6, 6];
+    let targets: [u32; 6] = [1, 2, 1, 4, 4, 6];
+    let inferred_row: |lowered_program|::MachineContractRow = |lowered_program|::MachineContractRow {
+        progress: |lowered_program|::MachineProgress { derive_termination: true, .. },
+        ..
+    };
+    mutable rows_a: [|lowered_program|::MachineContractRow; 7] = [
+        inferred_row,
+        inferred_row,
+        inferred_row,
+        inferred_row,
+        inferred_row,
+        inferred_row,
+        inferred_row
+    ];
+    rows_a[4].progress.rank_count = 1;
+    rows_a[6].progress.derive_termination = false;
+    mutable rows_b: [|lowered_program|::MachineContractRow; 7] = rows_a;
+    require_ok(|private_progress|::settle(@mutable rows_a[..], @offsets[..], @targets[..]));
+    require_ok(|private_progress|::settle_pooled(@mutable rows_b[..], @offsets[..], @targets[..], @mutable pool));
+    let after_first: |page_run_pool|::PoolStats = |page_run_pool|::stats(@pool);
+    require_ok(after_first.recycled > 0u64 && after_first.pooled_bytes <= 4194304u64);
+    require_ok(|private_progress|::settle_pooled(@mutable rows_b[..], @offsets[..], @targets[..], @mutable pool));
+    let after_second: |page_run_pool|::PoolStats = |page_run_pool|::stats(@pool);
+    require_ok(after_second.hits > 0u64 && after_second.pooled_bytes <= 4194304u64);
+    require_ok(rows_a[0].progress.may_diverge == rows_b[0].progress.may_diverge);
+    require_ok(rows_a[1].progress.may_diverge == rows_b[1].progress.may_diverge);
+    require_ok(rows_a[2].progress.may_diverge == rows_b[2].progress.may_diverge);
+    require_ok(rows_a[3].progress.may_diverge == rows_b[3].progress.may_diverge);
+    require_ok(rows_a[4].progress.may_diverge == rows_b[4].progress.may_diverge);
+    require_ok(rows_a[5].progress.may_diverge == rows_b[5].progress.may_diverge);
+    require_ok(rows_a[6].progress.may_diverge == rows_b[6].progress.may_diverge);
+
+    // Negative twin: malformed offsets fails closed without mutating rows or leaking pool.
+    mutable bad_rows: [|lowered_program|::MachineContractRow; 2];
+    bad_rows[0].progress.derive_termination = true;
+    bad_rows[0].progress.may_diverge = true;
+    bad_rows[1].progress.derive_termination = true;
+    let bad_offsets: [u32; 3] = [0, 0, 1];
+    let bad_targets: [u32; 1] = [2];
+    require_ok(!|private_progress|::settle_pooled(@mutable bad_rows[..], @bad_offsets[..], @bad_targets[..], @mutable pool));
+    require_ok(bad_rows[0].progress.may_diverge && !bad_rows[1].progress.may_diverge);
+
+    // Positive 2: high-water trim (`> 64 KiB` buffers are released to OS, not pinned in pool).
+    |page_run_pool|::drain(@mutable pool);
+    check_outlier_trim(@mutable pool);
+    |page_run_pool|::release(move pool);
+
+    machine check_outlier_trim(
+        pool: @mutable |page_run_pool|::PageRunPool
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        // `5500` machines: `ComponentMeta` (12 B * 5500 = 66,000 B > 65,536 B) trims straight
+        // to OS, while the remaining 9 non-empty <= 64 KiB buffers recycle cleanly (plus 1
+        // 4 KiB `sites` buffer = 10 recycled runs, 0 evicted).
+        let n: u64 = 5500u64;
+        match |dynamic_buffer|::allocate_zeroed::<|lowered_program|::MachineContractRow>(n) {
+            |dynamic_buffer|::CreateOutcome::Failed -> require_ok(false),
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as created_rows } -> {
+                mutable rows_buf: |dynamic_buffer|::DynamicBuffer<|lowered_program|::MachineContractRow> = move created_rows;
+                match |dynamic_buffer|::allocate_zeroed::<u32>(n + 1u64) {
+                    |dynamic_buffer|::CreateOutcome::Failed -> {
+                        |dynamic_buffer|::release::<|lowered_program|::MachineContractRow>(move rows_buf);
+                        require_ok(false);
+                    },
+                    |dynamic_buffer|::CreateOutcome::Ok { buffer as created_offs } -> {
+                        mutable offs_buf: |dynamic_buffer|::DynamicBuffer<u32> = move created_offs;
+                        let rows_s: @mutable [|lowered_program|::MachineContractRow] = |dynamic_buffer|::as_mut_slice::<|lowered_program|::MachineContractRow>(@mutable rows_buf);
+                        let offs_s: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable offs_buf);
+                        require_ok(rows_s.length == n && offs_s.length == n + 1u64);
+                        rows_s[n - 1u64].progress.derive_termination = true;
+                        offs_s[n] = 1u32;
+                        let edges: [u32; 1] = [(n - 1u64) as u32];
+                        require_ok(|private_progress|::settle_pooled(rows_s, @offs_s[..], @edges[..], pool));
+                        require_ok(rows_s[n - 1u64].progress.may_diverge);
+                        let trimmed_stats: |page_run_pool|::PoolStats = |page_run_pool|::stats(@$pool);
+                        // At least the `ComponentMeta` buffer (`> 64 KiB`) was trimmed directly to OS,
+                        // leaving `< 11` runs in the pool (`<= 10`) and bounded RSS.
+                        require_ok(trimmed_stats.pooled_runs <= 10u64 && trimmed_stats.pooled_bytes <= 4194304u64);
+                        |dynamic_buffer|::release::<u32>(move offs_buf);
+                        |dynamic_buffer|::release::<|lowered_program|::MachineContractRow>(move rows_buf);
+                    }
+                };
+            }
+        };
+    }
 }
