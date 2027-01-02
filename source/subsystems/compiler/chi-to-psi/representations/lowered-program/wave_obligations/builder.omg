@@ -161,6 +161,7 @@ data WaveScratchExtra [linear] {
     param_val_terms: |dynamic_buffer|::DynamicBuffer<u32>;
     param_place_from: |dynamic_buffer|::DynamicBuffer<u64>;
     param_place_to: |dynamic_buffer|::DynamicBuffer<u64>;
+    param_place_entry: |dynamic_buffer|::DynamicBuffer<u64>;
     local_val_terms: |dynamic_buffer|::DynamicBuffer<u32>;
     block_local_terms: |dynamic_buffer|::DynamicBuffer<u32>;
     loop_header_blocks: |dynamic_buffer|::DynamicBuffer<u32>;
@@ -168,6 +169,7 @@ data WaveScratchExtra [linear] {
     call_remap_to_terms: |dynamic_buffer|::DynamicBuffer<u32>;
     call_remap_from_places: |dynamic_buffer|::DynamicBuffer<u64>;
     call_remap_to_places: |dynamic_buffer|::DynamicBuffer<u64>;
+    call_remap_entry_places: |dynamic_buffer|::DynamicBuffer<u64>;
     local_is_mutable: |dynamic_buffer|::DynamicBuffer<u8>;
     mut_state: WaveScratchMut;
 }
@@ -458,53 +460,78 @@ machine alloc_wave_scratch_extra(
                             release_wave_quad::<u32, u32, u32, u32>(move qd);
                             WaveScratchExtraOutcome::Failed
                         },
-                        WaveScratchMutOutcome::Ok { mut_state } -> {
-                            let {
-                                first as inst_type_ids,
-                                second as inst_true_props,
-                                third as inst_false_props,
-                                fourth as published_guarantee_obls
-                            } = move qd;
-                            let {
-                                first as param_sym_ids,
-                                second as param_val_terms,
-                                third as param_place_from,
-                                fourth as param_place_to
-                            } = move qe;
-                            let {
-                                first as local_val_terms,
-                                second as block_local_terms,
-                                third as loop_header_blocks,
-                                fourth as call_remap_from_vals
-                            } = move qf;
-                            let {
-                                first as call_remap_to_terms,
-                                second as call_remap_from_places,
-                                third as call_remap_to_places,
-                                fourth as local_is_mutable
-                            } = move qg;
-                            WaveScratchExtraOutcome::Ok {
-                                extra: WaveScratchExtra {
-                                    inst_type_ids: move inst_type_ids,
-                                    inst_true_props: move inst_true_props,
-                                    inst_false_props: move inst_false_props,
-                                    published_guarantee_obls: move published_guarantee_obls,
-                                    param_sym_ids: move param_sym_ids,
-                                    param_val_terms: move param_val_terms,
-                                    param_place_from: move param_place_from,
-                                    param_place_to: move param_place_to,
-                                    local_val_terms: move local_val_terms,
-                                    block_local_terms: move block_local_terms,
-                                    loop_header_blocks: move loop_header_blocks,
-                                    call_remap_from_vals: move call_remap_from_vals,
-                                    call_remap_to_terms: move call_remap_to_terms,
-                                    call_remap_from_places: move call_remap_from_places,
-                                    call_remap_to_places: move call_remap_to_places,
-                                    local_is_mutable: move local_is_mutable,
-                                    mut_state: move mut_state
-                                }
+                        WaveScratchMutOutcome::Ok { mut_state } ->
+                            match |dynamic_buffer|::allocate::<u64>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::<u64>::Failed -> {
+                                    release_wave_scratch_mut(move mut_state);
+                                    release_wave_quad::<u32, u64, u64, u8>(move qg);
+                                    release_wave_quad::<u32, u32, u32, u32>(move qf);
+                                    release_wave_quad::<u32, u32, u64, u64>(move qe);
+                                    release_wave_quad::<u32, u32, u32, u32>(move qd);
+                                    WaveScratchExtraOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::<u64>::Ok { buffer as param_place_entry } ->
+                                    match |dynamic_buffer|::allocate::<u64>(0u64) {
+                                        |dynamic_buffer|::CreateOutcome::<u64>::Failed -> {
+                                            |dynamic_buffer|::release::<u64>(move param_place_entry);
+                                            release_wave_scratch_mut(move mut_state);
+                                            release_wave_quad::<u32, u64, u64, u8>(move qg);
+                                            release_wave_quad::<u32, u32, u32, u32>(move qf);
+                                            release_wave_quad::<u32, u32, u64, u64>(move qe);
+                                            release_wave_quad::<u32, u32, u32, u32>(move qd);
+                                            WaveScratchExtraOutcome::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::<u64>::Ok { buffer as call_remap_entry_places } -> {
+                                            let {
+                                                first as inst_type_ids,
+                                                second as inst_true_props,
+                                                third as inst_false_props,
+                                                fourth as published_guarantee_obls
+                                            } = move qd;
+                                            let {
+                                                first as param_sym_ids,
+                                                second as param_val_terms,
+                                                third as param_place_from,
+                                                fourth as param_place_to
+                                            } = move qe;
+                                            let {
+                                                first as local_val_terms,
+                                                second as block_local_terms,
+                                                third as loop_header_blocks,
+                                                fourth as call_remap_from_vals
+                                            } = move qf;
+                                            let {
+                                                first as call_remap_to_terms,
+                                                second as call_remap_from_places,
+                                                third as call_remap_to_places,
+                                                fourth as local_is_mutable
+                                            } = move qg;
+                                            WaveScratchExtraOutcome::Ok {
+                                                extra: WaveScratchExtra {
+                                                    inst_type_ids: move inst_type_ids,
+                                                    inst_true_props: move inst_true_props,
+                                                    inst_false_props: move inst_false_props,
+                                                    published_guarantee_obls: move published_guarantee_obls,
+                                                    param_sym_ids: move param_sym_ids,
+                                                    param_val_terms: move param_val_terms,
+                                                    param_place_from: move param_place_from,
+                                                    param_place_to: move param_place_to,
+                                                    param_place_entry: move param_place_entry,
+                                                    local_val_terms: move local_val_terms,
+                                                    block_local_terms: move block_local_terms,
+                                                    loop_header_blocks: move loop_header_blocks,
+                                                    call_remap_from_vals: move call_remap_from_vals,
+                                                    call_remap_to_terms: move call_remap_to_terms,
+                                                    call_remap_from_places: move call_remap_from_places,
+                                                    call_remap_to_places: move call_remap_to_places,
+                                                    call_remap_entry_places: move call_remap_entry_places,
+                                                    local_is_mutable: move local_is_mutable,
+                                                    mut_state: move mut_state
+                                                }
+                                            }
+                                        }
+                                    }
                             }
-                        }
                     }
                 }
             }
@@ -527,6 +554,7 @@ machine release_wave_scratch_extra(
         param_val_terms,
         param_place_from,
         param_place_to,
+        param_place_entry,
         local_val_terms,
         block_local_terms,
         loop_header_blocks,
@@ -534,11 +562,13 @@ machine release_wave_scratch_extra(
         call_remap_to_terms,
         call_remap_from_places,
         call_remap_to_places,
+        call_remap_entry_places,
         local_is_mutable,
         mut_state
     } = move extra;
     release_wave_scratch_mut(move mut_state);
     |dynamic_buffer|::release::<u8>(move local_is_mutable);
+    |dynamic_buffer|::release::<u64>(move call_remap_entry_places);
     |dynamic_buffer|::release::<u64>(move call_remap_to_places);
     |dynamic_buffer|::release::<u64>(move call_remap_from_places);
     |dynamic_buffer|::release::<u32>(move call_remap_to_terms);
@@ -546,6 +576,7 @@ machine release_wave_scratch_extra(
     |dynamic_buffer|::release::<u32>(move loop_header_blocks);
     |dynamic_buffer|::release::<u32>(move block_local_terms);
     |dynamic_buffer|::release::<u32>(move local_val_terms);
+    |dynamic_buffer|::release::<u64>(move param_place_entry);
     |dynamic_buffer|::release::<u64>(move param_place_to);
     |dynamic_buffer|::release::<u64>(move param_place_from);
     |dynamic_buffer|::release::<u32>(move param_val_terms);
@@ -687,6 +718,7 @@ machine wave_builder_scratch_reset_machine(
     |dynamic_buffer|::clear::<u32>(@mutable scratch.extra.param_val_terms);
     |dynamic_buffer|::clear::<u64>(@mutable scratch.extra.param_place_from);
     |dynamic_buffer|::clear::<u64>(@mutable scratch.extra.param_place_to);
+    |dynamic_buffer|::clear::<u64>(@mutable scratch.extra.param_place_entry);
     |dynamic_buffer|::clear::<u32>(@mutable scratch.extra.local_val_terms);
     |dynamic_buffer|::clear::<u32>(@mutable scratch.extra.block_local_terms);
     |dynamic_buffer|::clear::<u32>(@mutable scratch.extra.loop_header_blocks);
@@ -694,6 +726,7 @@ machine wave_builder_scratch_reset_machine(
     |dynamic_buffer|::clear::<u32>(@mutable scratch.extra.call_remap_to_terms);
     |dynamic_buffer|::clear::<u64>(@mutable scratch.extra.call_remap_from_places);
     |dynamic_buffer|::clear::<u64>(@mutable scratch.extra.call_remap_to_places);
+    |dynamic_buffer|::clear::<u64>(@mutable scratch.extra.call_remap_entry_places);
     |dynamic_buffer|::clear::<u8>(@mutable scratch.extra.local_is_mutable);
     |dynamic_buffer|::clear::<MutFieldKey>(@mutable scratch.extra.mut_state.mutated_fields);
     |dynamic_buffer|::clear::<MutIndexKey>(@mutable scratch.extra.mut_state.mutated_indices);
@@ -1281,11 +1314,14 @@ machine run_transplant_loop(
     remap_to_terms: @[u32],
     remap_from_places: @[u64],
     remap_to_places: @[u64],
+    remap_entry_places: @[u64],
     work: @mutable |dynamic_buffer|::DynamicBuffer<TransplantWork>,
     vals: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
     budget: u64
 ) -> bool8
-    requires remap_from_vals.length == remap_to_terms.length && remap_from_places.length == remap_to_places.length
+    requires remap_from_vals.length == remap_to_terms.length
+        && remap_from_places.length == remap_to_places.length
+        && (remap_entry_places.length == 0u64 || remap_entry_places.length == remap_from_places.length)
     reaches |virtual_memory|::OsPageMemory
     terminates by budget
 {
@@ -1693,11 +1729,20 @@ machine run_transplant_loop(
                                                     match ps <= segs_all.length && pl <= segs_all.length - ps && (!needs_int || dst_ity != |sa|::SYMBOLIC_NONE) {
                                                         false -> false,
                                                         true -> {
-                                                            let mroot: u64 = lookup_remap_place(remap_from_places, remap_to_places, crow.primary_id, 0u64);
+                                                            let resolve_entry_version: bool8 = crow.sub_tag == |st|::PLACE_VERSION_ENTRY && remap_entry_places.length == remap_from_places.length
+                                                                && remap_entry_places.length > 0u64;
+                                                            let mroot: u64 = match resolve_entry_version {
+                                                                true -> lookup_remap_place(remap_from_places, remap_entry_places, crow.primary_id, 0u64),
+                                                                false -> lookup_remap_place(remap_from_places, remap_to_places, crow.primary_id, 0u64)
+                                                            };
+                                                            let eff_sub_tag: u8 = match resolve_entry_version {
+                                                                true -> |st|::PLACE_VERSION_CURRENT,
+                                                                false -> crow.sub_tag
+                                                            };
                                                             let t: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
                                                                 dst,
                                                                 node.kind,
-                                                                crow.sub_tag,
+                                                                eff_sub_tag,
                                                                 crow.aux_tag,
                                                                 mroot,
                                                                 dst_ity,
@@ -2273,12 +2318,21 @@ machine run_transplant_loop(
                                                         @mutable s_buf
                                                     );
                                                     |dynamic_buffer|::truncate::<u32>(vals, base);
-                                                    let mroot: u64 = lookup_remap_place(remap_from_places, remap_to_places, crow.primary_id, 0u64);
+                                                    let resolve_sr_entry: bool8 = crow.sub_tag == |st|::PLACE_VERSION_ENTRY && remap_entry_places.length == remap_from_places.length
+                                                        && remap_entry_places.length > 0u64;
+                                                    let mroot: u64 = match resolve_sr_entry {
+                                                        true -> lookup_remap_place(remap_from_places, remap_entry_places, crow.primary_id, 0u64),
+                                                        false -> lookup_remap_place(remap_from_places, remap_to_places, crow.primary_id, 0u64)
+                                                    };
+                                                    let eff_sr_sub: u8 = match resolve_sr_entry {
+                                                        true -> |st|::PLACE_VERSION_CURRENT,
+                                                        false -> crow.sub_tag
+                                                    };
                                                     let t: u32 = match built {
                                                         true ->
                                                             |sa|::symbolic_arena_intern_scalar_structural_read(
                                                                 dst,
-                                                                crow.sub_tag,
+                                                                eff_sr_sub,
                                                                 mroot,
                                                                 item.id_b,
                                                                 |dynamic_buffer|::as_slice::<|sa|::ReadStepRow>(@s_buf)
@@ -2322,7 +2376,19 @@ machine run_transplant_loop(
                     match !step_ok {
                         true -> false,
                         false ->
-                            run_transplant_loop(pool, dst, src, remap_from_vals, remap_to_terms, remap_from_places, remap_to_places, work, vals, budget - 1u64)
+                            run_transplant_loop(
+                                pool,
+                                dst,
+                                src,
+                                remap_from_vals,
+                                remap_to_terms,
+                                remap_from_places,
+                                remap_to_places,
+                                remap_entry_places,
+                                work,
+                                vals,
+                                budget - 1u64
+                            )
                     }
                 }
             }
@@ -2330,7 +2396,7 @@ machine run_transplant_loop(
     outcome
 }
 
-machine transplant_prop_between_arenas(
+machine transplant_prop_between_arenas_with_entry(
     pool: @|lowered_types|::TypePool,
     dst: @mutable |sa|::SymbolicPropArena,
     src: @|sa|::SymbolicPropArena,
@@ -2338,9 +2404,12 @@ machine transplant_prop_between_arenas(
     remap_from_vals: @[u32],
     remap_to_terms: @[u32],
     remap_from_places: @[u64],
-    remap_to_places: @[u64]
+    remap_to_places: @[u64],
+    remap_entry_places: @[u64]
 ) -> u32
-    requires remap_from_vals.length == remap_to_terms.length && remap_from_places.length == remap_to_places.length
+    requires remap_from_vals.length == remap_to_terms.length
+        && remap_from_places.length == remap_to_places.length
+        && (remap_entry_places.length == 0u64 || remap_entry_places.length == remap_from_places.length)
     reaches |virtual_memory|::OsPageMemory
 {
     let outcome: u32 = match src_prop_id == |sa|::SYMBOLIC_NONE {
@@ -2377,6 +2446,7 @@ machine transplant_prop_between_arenas(
                                 remap_to_terms,
                                 remap_from_places,
                                 remap_to_places,
+                                remap_entry_places,
                                 @mutable work,
                                 @mutable vals,
                                 TRANSPLANT_ITER_BUDGET
@@ -2393,6 +2463,33 @@ machine transplant_prop_between_arenas(
             }
     };
     outcome
+}
+
+machine transplant_prop_between_arenas(
+    pool: @|lowered_types|::TypePool,
+    dst: @mutable |sa|::SymbolicPropArena,
+    src: @|sa|::SymbolicPropArena,
+    src_prop_id: u32,
+    remap_from_vals: @[u32],
+    remap_to_terms: @[u32],
+    remap_from_places: @[u64],
+    remap_to_places: @[u64]
+) -> u32
+    requires remap_from_vals.length == remap_to_terms.length && remap_from_places.length == remap_to_places.length
+    reaches |virtual_memory|::OsPageMemory
+{
+    let empty_entry_places: [u64; 0] = [];
+    transplant_prop_between_arenas_with_entry(
+        pool,
+        dst,
+        src,
+        src_prop_id,
+        remap_from_vals,
+        remap_to_terms,
+        remap_from_places,
+        remap_to_places,
+        @empty_entry_places[..]
+    )
 }
 
 machine transplant_scalar_between_arenas(
@@ -2434,6 +2531,7 @@ machine transplant_scalar_between_arenas(
                                     aux: 0u32
                                 }
                             );
+                            let empty_entry_places: [u64; 0] = [];
                             let ok: bool8 = pushed && run_transplant_loop(
                                 pool,
                                 dst,
@@ -2442,6 +2540,7 @@ machine transplant_scalar_between_arenas(
                                 remap_to_terms,
                                 remap_from_places,
                                 remap_to_places,
+                                @empty_entry_places[..],
                                 @mutable work,
                                 @mutable vals,
                                 TRANSPLANT_ITER_BUDGET
@@ -3231,6 +3330,15 @@ machine is_mut_or_write_ref_type(
         || |lowered_types|::type_data_b(pool, type_id) == |lowered_types|::REF_ACCESS_WRITE_ONLY)
 }
 
+machine is_write_only_ref_type(
+    pool: @|lowered_types|::TypePool,
+    type_id: u32
+) -> bool8
+    reaches none
+{
+    |lowered_types|::type_kind(pool, type_id) == |lowered_types|::TY_KIND_REFERENCE && |lowered_types|::type_data_b(pool, type_id) == |lowered_types|::REF_ACCESS_WRITE_ONLY
+}
+
 machine intern_field_scalar_term_for(
     pool: @|lowered_types|::TypePool,
     arena: @mutable |sa|::SymbolicPropArena,
@@ -3584,6 +3692,57 @@ machine callee_param_is_mut_ref(
             }
         };
         res
+    }
+}
+
+machine callee_param_is_write_only(
+    program: @|lowered_program|::LoweredProgram,
+    callee_slot: u64,
+    target_param_idx: u64,
+    fallback_arg_ty: u32
+) -> bool8
+    reaches none
+{
+    let outcome: bool8 = match callee_slot >= program.machines.length {
+        true -> is_write_only_ref_type(@program.types.pool, fallback_arg_ty),
+        false -> {
+            let callee_machine: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, callee_slot);
+            let local_start: u64 = callee_machine.local_start as u64;
+            let local_count: u64 = callee_machine.local_count as u64;
+            match local_start > program.locals.length || local_count > program.locals.length - local_start {
+                true -> is_write_only_ref_type(@program.types.pool, fallback_arg_ty),
+                false -> scan_write_only_params(program, local_start, local_count, 0u64, 0u64, target_param_idx, fallback_arg_ty)
+            }
+        }
+    };
+    outcome
+
+    machine scan_write_only_params(
+        program: @|lowered_program|::LoweredProgram,
+        local_start: u64,
+        local_count: u64,
+        local_offset: u64,
+        param_index: u64,
+        target_param_index: u64,
+        fallback_type: u32
+    ) -> bool8
+        requires local_offset <= local_count
+        reaches none
+        terminates by local_count - local_offset
+    {
+        let result: bool8 = match local_offset == local_count || (local_start +| local_offset) >= program.locals.length {
+            true -> is_write_only_ref_type(@program.types.pool, fallback_type),
+            false -> {
+                let local_row: |lowered_program|::LoweredLocal = |lowered_program|::locals_at(program, local_start +| local_offset);
+                match {
+                    !local_row.is_param ->
+                        scan_write_only_params(program, local_start, local_count, local_offset + 1u64, param_index, target_param_index, fallback_type),
+                    param_index == target_param_index -> is_write_only_ref_type(@program.types.pool, local_row.type_id),
+                    _ -> scan_write_only_params(program, local_start, local_count, local_offset + 1u64, param_index +| 1u64, target_param_index, fallback_type)
+                }
+            }
+        };
+        result
     }
 }
 
@@ -7261,7 +7420,8 @@ machine build_machine_with_scratch(
                                             @mutable scratch.extra.param_val_terms,
                                             p_term
                                         ) && |dynamic_buffer|::push_in_place::<u64>(@mutable scratch.extra.param_place_from, bind_key as u64)
-                                            && |dynamic_buffer|::push_in_place::<u64>(@mutable scratch.extra.param_place_to, exact_place as u64);
+                                            && |dynamic_buffer|::push_in_place::<u64>(@mutable scratch.extra.param_place_to, exact_place as u64)
+                                            && |dynamic_buffer|::push_in_place::<u64>(@mutable scratch.extra.param_place_entry, exact_place as u64);
                                         let fact_prop: u32 = |sa|::symbolic_arena_intern_atom(
                                             @mutable program.wave_tables.body_props,
                                             ((local_row.type_id as u64) << 32u64) | (val_id as u64)
@@ -7342,6 +7502,7 @@ machine build_machine_with_scratch(
                                             true ->
                                                 |dynamic_buffer|::push_in_place::<u64>(@mutable scratch.extra.param_place_from, pos_key as u64)
                                                     && |dynamic_buffer|::push_in_place::<u64>(@mutable scratch.extra.param_place_to, p_place as u64)
+                                                    && |dynamic_buffer|::push_in_place::<u64>(@mutable scratch.extra.param_place_entry, p_place as u64)
                                         }
                                     }
                                 };
@@ -7602,9 +7763,10 @@ machine build_machine_with_scratch(
                             let to_t: @[u32] = |dynamic_buffer|::as_slice::<u32>(@scratch.extra.param_val_terms);
                             let from_p: @[u64] = |dynamic_buffer|::as_slice::<u64>(@scratch.extra.param_place_from);
                             let to_p: @[u64] = |dynamic_buffer|::as_slice::<u64>(@scratch.extra.param_place_to);
-                            let transplanted: u32 = match from_v.length == to_t.length && from_p.length == to_p.length {
+                            let entry_p: @[u64] = |dynamic_buffer|::as_slice::<u64>(@scratch.extra.param_place_entry);
+                            let transplanted: u32 = match from_v.length == to_t.length && from_p.length == to_p.length && from_p.length == entry_p.length {
                                 true ->
-                                    transplant_prop_between_arenas(
+                                    transplant_prop_between_arenas_with_entry(
                                         @program.types.pool,
                                         @mutable program.wave_tables.body_props,
                                         @program.symbolic_catalog.contract_props,
@@ -7612,7 +7774,8 @@ machine build_machine_with_scratch(
                                         from_v,
                                         to_t,
                                         from_p,
-                                        to_p
+                                        to_p,
+                                        entry_p
                                     ),
                                 false -> |sa|::SYMBOLIC_NONE
                             };
@@ -8014,6 +8177,7 @@ machine build_machine_with_scratch(
         |dynamic_buffer|::clear::<u32>(@mutable scratch.extra.call_remap_to_terms);
         |dynamic_buffer|::clear::<u64>(@mutable scratch.extra.call_remap_from_places);
         |dynamic_buffer|::clear::<u64>(@mutable scratch.extra.call_remap_to_places);
+        |dynamic_buffer|::clear::<u64>(@mutable scratch.extra.call_remap_entry_places);
         let outcome: bool8 = match callee_slot >= program.machines.length || arg_count == 0u64 {
             true -> true,
             false -> {
@@ -8092,6 +8256,10 @@ machine build_machine_with_scratch(
                                                 true ->
                                                     |dynamic_buffer|::push_in_place::<u64>(@mutable scratch.extra.call_remap_from_places, from_key as u64)
                                                         && |dynamic_buffer|::push_in_place::<u64>(@mutable scratch.extra.call_remap_to_places, arg_place as u64)
+                                                        && |dynamic_buffer|::push_in_place::<u64>(
+                                                        @mutable scratch.extra.call_remap_entry_places,
+                                                        arg_place as u64
+                                                    )
                                             }
                                         }
                                     };
@@ -8213,9 +8381,10 @@ machine build_machine_with_scratch(
                         let to_t: @[u32] = |dynamic_buffer|::as_slice::<u32>(@scratch.extra.call_remap_to_terms);
                         let from_p: @[u64] = |dynamic_buffer|::as_slice::<u64>(@scratch.extra.call_remap_from_places);
                         let to_p: @[u64] = |dynamic_buffer|::as_slice::<u64>(@scratch.extra.call_remap_to_places);
-                        let transplanted: u32 = match from_v.length == to_t.length && from_p.length == to_p.length {
+                        let entry_p: @[u64] = |dynamic_buffer|::as_slice::<u64>(@scratch.extra.call_remap_entry_places);
+                        let transplanted: u32 = match from_v.length == to_t.length && from_p.length == to_p.length && from_p.length == entry_p.length {
                             true ->
-                                transplant_prop_between_arenas(
+                                transplant_prop_between_arenas_with_entry(
                                     @program.types.pool,
                                     @mutable program.wave_tables.body_props,
                                     @program.symbolic_catalog.contract_props,
@@ -8223,7 +8392,8 @@ machine build_machine_with_scratch(
                                     from_v,
                                     to_t,
                                     from_p,
-                                    to_p
+                                    to_p,
+                                    entry_p
                                 ),
                             false -> |sa|::SYMBOLIC_NONE
                         };
@@ -9742,7 +9912,10 @@ machine build_machine_with_scratch(
                         let bind_p_ok: bool8 = tail_res_place != 0u32 && |dynamic_buffer|::push_in_place::<u64>(
                             @mutable scratch.extra.call_remap_from_places,
                             CONTRACT_RESULT_PLACE_ID as u64
-                        ) && |dynamic_buffer|::push_in_place::<u64>(@mutable scratch.extra.call_remap_to_places, tail_res_place as u64);
+                        ) && |dynamic_buffer|::push_in_place::<u64>(@mutable scratch.extra.call_remap_to_places, tail_res_place as u64) && |dynamic_buffer|::push_in_place::<u64>(
+                            @mutable scratch.extra.call_remap_entry_places,
+                            tail_res_place as u64
+                        );
                         bind_p_ok && emit_callee_guarantees_loop(
                             program,
                             scratch,
@@ -12982,9 +13155,11 @@ machine build_machine_with_scratch(
         scratch: @mutable WaveBuilderScratch,
         callee_slot: u64,
         inst_id: u32,
+        call_op: u8,
         call_ret_type: u32,
         args_start: u64,
         arg_count: u64,
+        before: |lp_obl|::ProgramPoint,
         pt_after: |lp_obl|::ProgramPoint,
         offset: u64
     ) -> bool8
@@ -13113,7 +13288,17 @@ machine build_machine_with_scratch(
                                         };
                                         let ref_ty: u32 = |lowered_types|::type_data_a(@program.types.pool, arg_ty);
                                         let ref_kind_call: u8 = |lowered_types|::type_kind(@program.types.pool, ref_ty);
-                                        let ext_preserve_ok: bool8 = match post_place != 0u32 && eff_arg_p != 0u32 && post_place != eff_arg_p
+                                        let ref_nominal_sym: u32 = nominal_data_symbol_for_type(@program.types.pool, ref_ty);
+                                        let is_write_only_arg: bool8 = callee_param_is_write_only(@$program, callee_slot, offset, arg_ty);
+                                        // Soundness (dependent_values.md): a dirty `@mutable T` argument must
+                                        // re-establish `T`'s default domain BEFORE entering the callee (unlike
+                                        // `@write T`, which accepts unestablished output storage).
+                                        let pre_call_dom_ok: bool8 = match !is_write_only_arg && direct_arg_local != 0u32 && eff_arg_p != 0u32
+                                                && ref_nominal_sym != 0u32 && read_u8_map(@scratch.extra.mut_state.block_domain_dirty, direct_arg_local) != 0u8 {
+                                            false -> true,
+                                            true -> emit_data_invariants_for_type(program, inst_id, eff_arg_p, ref_ty, call_op, before, 0u64)
+                                        };
+                                        let ext_preserve_ok: bool8 = pre_call_dom_ok && match post_place != 0u32 && eff_arg_p != 0u32 && post_place != eff_arg_p
                                                 && (ref_kind_call == |lowered_types|::TY_KIND_SLICE || ref_kind_call == |lowered_types|::TY_KIND_ARRAY) {
                                             false -> true,
                                             true -> {
@@ -13168,31 +13353,41 @@ machine build_machine_with_scratch(
                                             pt_after
                                         );
                                         let ref_skind: u8 = classify_value_scalar_type(@program.types.pool, ref_ty);
-                                        let old_fact_ok: bool8 = rec_preserve_ok && match post_place != 0u32 && old_term != |sa|::SYMBOLIC_NONE
-                                                && ref_skind != |lp_val|::SCALAR_TYPE_NONE {
-                                            false -> true,
-                                            true -> {
+                                        let old_fact_ok: bool8 = rec_preserve_ok && match {
+                                            post_place == 0u32 -> true,
+                                            ref_skind != |lp_val|::SCALAR_TYPE_NONE && old_term != |sa|::SYMBOLIC_NONE && eff_arg_p != 0u32 -> {
                                                 let rseg: [|sa|::PathSegmentRow; 1] = [|sa|::PathSegmentRow { kind: |st|::PATH_SEG_REFERENT, payload: 0u64 }];
-                                                let entry_t: u32 = intern_path_scalar_term_for(
+                                                let pre_entry_t: u32 = intern_path_scalar_term_for(
                                                     @program.types.pool,
                                                     @mutable program.wave_tables.body_props,
-                                                    post_place,
-                                                    |st|::PLACE_VERSION_ENTRY,
+                                                    eff_arg_p,
+                                                    |st|::PLACE_VERSION_CURRENT,
                                                     @rseg[..],
                                                     ref_ty
                                                 );
-                                                let eq_old: u32 = intern_value_eq_for_type(
-                                                    @program.types.pool,
-                                                    @mutable program.wave_tables.body_props,
-                                                    ref_ty,
-                                                    entry_t,
-                                                    old_term
-                                                );
-                                                match eq_old == |sa|::SYMBOLIC_NONE {
+                                                let eq_pre: u32 = match pre_entry_t != |sa|::SYMBOLIC_NONE && pre_entry_t != old_term {
+                                                    true ->
+                                                        intern_value_eq_for_type(
+                                                            @program.types.pool,
+                                                            @mutable program.wave_tables.body_props,
+                                                            ref_ty,
+                                                            pre_entry_t,
+                                                            old_term
+                                                        ),
+                                                    false -> |sa|::SYMBOLIC_NONE
+                                                };
+                                                match eq_pre == |sa|::SYMBOLIC_NONE {
                                                     true -> true,
-                                                    false -> emit_op_semantics_fact(program, @$scratch, inst_id, pt_after, eq_old)
+                                                    false -> emit_op_semantics_fact(program, @$scratch, inst_id, pt_after, eq_pre)
                                                 }
-                                            }
+                                            },
+                                            _ -> true
+                                        };
+                                        // Callees taking `@mutable T` / `@write T` restore `T`'s standing default
+                                        // domain before returning, so re-assume it on `post_place` at `pt_after`.
+                                        let post_call_inv_ok: bool8 = match old_fact_ok && post_place != 0u32 && ref_nominal_sym != 0u32 {
+                                            false -> old_fact_ok,
+                                            true -> assume_data_invariants_at_point(program, pt_after, post_place, ref_ty, 0u64)
                                         };
                                         let next_blk_term: u32 = match post_place != 0u32 && ref_skind != |lp_val|::SCALAR_TYPE_NONE {
                                             true -> {
@@ -13208,8 +13403,8 @@ machine build_machine_with_scratch(
                                             },
                                             false -> |sa|::SYMBOLIC_NONE
                                         };
-                                        let upd_arg_ok: bool8 = match old_fact_ok && arg_local != 0u32 {
-                                            false -> old_fact_ok,
+                                        let upd_arg_ok: bool8 = match post_call_inv_ok && arg_local != 0u32 {
+                                            false -> post_call_inv_ok,
                                             true ->
                                                 write_u32_map(@mutable scratch.extra.block_local_terms, arg_local, next_blk_term) && write_u32_map(
                                                     @mutable scratch.extra.mut_state.block_local_place,
@@ -13514,7 +13709,20 @@ machine build_machine_with_scratch(
                 };
                 match !step_ok {
                     true -> false,
-                    false -> invalidate_call_mutable_args(program, scratch, callee_slot, inst_id, call_ret_type, args_start, arg_count, pt_after, offset + 1u64)
+                    false ->
+                        invalidate_call_mutable_args(
+                            program,
+                            scratch,
+                            callee_slot,
+                            inst_id,
+                            call_op,
+                            call_ret_type,
+                            args_start,
+                            arg_count,
+                            before,
+                            pt_after,
+                            offset + 1u64
+                        )
                 }
             }
         };
@@ -18140,9 +18348,11 @@ machine build_machine_with_scratch(
                                     scratch,
                                     callee_slot,
                                     inst_id,
+                                    op,
                                     inst.type_id,
                                     inst.arg_b as u64,
                                     inst.imm_u64,
+                                    before,
                                     pt_after,
                                     0u64
                                 )
@@ -18160,7 +18370,10 @@ machine build_machine_with_scratch(
                             false -> true
                         };
                         v_ok && |dynamic_buffer|::push_in_place::<u64>(@mutable scratch.extra.call_remap_from_places, CONTRACT_RESULT_PLACE_ID as u64)
-                            && |dynamic_buffer|::push_in_place::<u64>(@mutable scratch.extra.call_remap_to_places, call_res_place as u64)
+                            && |dynamic_buffer|::push_in_place::<u64>(@mutable scratch.extra.call_remap_to_places, call_res_place as u64) && |dynamic_buffer|::push_in_place::<u64>(
+                            @mutable scratch.extra.call_remap_entry_places,
+                            call_res_place as u64
+                        )
                     }
                 };
                 let call_guar_ok: bool8 = match res_bind_ok && callee_span.found && callee_span.span.ensures_len > 0u32 {
