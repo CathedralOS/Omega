@@ -2198,7 +2198,13 @@ synchronous invocations, suspension/blocking and termination guarantees, and
 termination premises with their subjects, projections and establishment routes.
 A method's ordered parameter type identities are followed by the 32-byte
 commitment to its complete declared type signature. Counts use `u32`; identity
-references and strings use their ordinary encodings.
+references and strings use their ordinary encodings, with one local reference:
+inside the published schema, a zero-length method owner means the nonempty
+text at the surface’s `trait_name` slot. A different owner is written literally;
+a literal equal to that slot is noncanonical. The method package tag and digest
+remain independent even when the names match. The checked input surface and
+logical declaration commitment use the full owner text. A reader that copies
+the referenced text charges those bytes to the load account before copying.
 
 A program entry row carries target text, the actual entry machine id, schema
 declaration/application indices, and the established 32-byte physical-source

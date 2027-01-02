@@ -10,6 +10,8 @@ public data Decoded [copy] {
     status: u8;
     offset: u64;
     header: |header|::Decoded;
+    owner: |method|::OwnerScope;
+    owner_bytes_saved: u64;
     root_application: |wire|::ByteSpan;
     first_requirement: |wire|::ByteSpan;
     second_requirement: |wire|::ByteSpan;
@@ -25,19 +27,27 @@ public machine decode(
     identities: @mutable [|wire|::ByteSpan]
 ) -> Decoded {
     let head: |header|::Decoded = |header|::decode(input, offset, identities);
-    read_body(input, offset, head, @identities[..])
+    read_body(input, offset, head, @identities[..], true)
 }
 
 machine read_body(
     input: @[u8],
     offset: u64,
     head: |header|::Decoded,
-    identities: @[|wire|::ByteSpan]
+    identities: @[|wire|::ByteSpan],
+    published: bool8
 ) -> Decoded {
+    let trait_slot: u64 = head.value.trait_name as u64;
     let count: u64 = head.value.receiver_count as u64;
     let outcome: Decoded = match {
         head.code != |wire|::OK -> Decoded {
                 status: |method|::service_wire_status(head.code),
+                offset: offset,
+                ..
+            },
+        trait_slot == 0 || trait_slot >(head.identity_count as u64) || trait_slot > identities.length || identities[trait_slot - 1].len == 0 ->
+            Decoded {
+                status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                 offset: offset,
                 ..
             },
@@ -47,6 +57,7 @@ machine read_body(
                 status: |codec|::CODEC_OK,
                 offset: head.offset,
                 header: head,
+                owner: |method|::OwnerScope { name: identities[trait_slot - 1], published: published },
                 ..
             };
             let status: u8 = read_receivers(input, identities, count, @mutable row);
@@ -156,10 +167,17 @@ machine read_methods(
     let outcome: u8 = match remaining == 0 {
         true -> |codec|::CODEC_OK,
         false -> {
-            let item: |method|::Decoded = |method|::decode(input, row.offset);
-            match item.status == |codec|::CODEC_OK {
-                false -> item.status,
-                true -> {
+            let item: |method|::Decoded = |method|::decode_member(input, row.offset, row.owner);
+            match {
+                item.status != |codec|::CODEC_OK -> item.status,
+                item.header.requirement_owner.len > 18446744073709551615u64 - row.owner_bytes_saved -> |codec|::CODEC_ERR_COLLECTION_TOO_LONG,
+                _ -> {
+                    match item.shares_owner && !row.owner.published {
+                        true -> {
+                            row.owner_bytes_saved = row.owner_bytes_saved + item.header.requirement_owner.len;
+                        },
+                        false -> {}
+                    };
                     let needed: u64 = item.header.parameter_types.count as u64;
                     match needed > row.required_indices {
                         true -> {
@@ -214,7 +232,7 @@ public machine encode_surface(
             let end: u64 = start + surface.len;
             let input: @[u8] = @text[..end];
             let head: |header|::Decoded = |header|::decode_surface(input, start, declaration, application, identities);
-            let row: Decoded = read_body(input, start, head, @identities[..]);
+            let row: Decoded = read_body(input, start, head, @identities[..], false);
             match {
                 row.status != |codec|::CODEC_OK -> |method|::Written { status: row.status, offset: destination, .. },
                 row.offset != end || row.root_application.len != application_name.len -> bad,
@@ -249,7 +267,7 @@ machine write_row(
                 offset: destination,
                 ..
             },
-        row.offset < source || row.offset > input.length || destination > output.length || prefix > output.length - destination || row.offset - source > output.length - destination - prefix ->
+        row.offset < source || row.offset > input.length || destination > output.length || prefix > output.length - destination || row.owner_bytes_saved > row.offset - source || row.offset - source - row.owner_bytes_saved > output.length - destination - prefix ->
             |method|::Written {
                 status: |codec|::CODEC_ERR_UNEXPECTED_END,
                 offset: destination,
@@ -270,7 +288,7 @@ machine write_row(
                     cursor.source_end = row.first_method;
                     cursor.offset = wrote.offset;
                     cursor.status = |method|::service_wire_status(wrote.code);
-                    write_methods(output, input, indices, row.method_count, @mutable cursor);
+                    write_methods(output, input, indices, row.owner, row.method_count, @mutable cursor);
                     match cursor.status == |codec|::CODEC_OK {
                         true -> cursor,
                         false -> |method|::Written { status: cursor.status, offset: destination, .. }
@@ -324,6 +342,7 @@ machine write_methods(
     output: @mutable [u8],
     input: @[u8],
     ids: @mutable [u32],
+    owner: |method|::OwnerScope,
     remaining: u32,
     cursor: @mutable |method|::Written
 )
@@ -332,11 +351,11 @@ machine write_methods(
     match remaining > 0 && cursor.status == |codec|::CODEC_OK {
         false -> {},
         true -> {
-            let next: |method|::Written = |method|::reencode(output, cursor.offset, input, cursor.source_end, ids);
+            let next: |method|::Written = |method|::reencode_member(output, cursor.offset, input, cursor.source_end, ids, owner);
             cursor.offset = next.offset;
             cursor.source_end = next.source_end;
             cursor.status = next.status;
-            write_methods(output, input, ids, remaining - 1, cursor)
+            write_methods(output, input, ids, owner, remaining - 1, cursor)
         }
     };
 }

@@ -102,6 +102,13 @@ fn machine_names(module: &TerminalModule) -> Result<Vec<bool>, CodecError> {
 }
 
 macro_rules! proof_field {
+    ($writer:ident, $names:ident, service_schemas, $value:ident, $codec:ty) => {
+        <$codec>::write(
+            $writer,
+            $value,
+            crate::service_schema_wire::Layout::Commitment,
+        )?
+    };
     ($writer:ident, $names:ident, identities, $value:ident, $codec:ty) => {{
         $writer.len("identity", $names.len())?;
         for (name, local) in $value.entries().iter().zip(&$names) {
@@ -120,9 +127,16 @@ macro_rules! proof_field {
     };
 }
 
-// Identity columns alone restore package coordinates under the load account.
+// Charge package and method owner expansion to the same load account.
 // Keep the column list authoritative for both machine representations.
 macro_rules! write_column_field {
+    (service_schemas, $writer:expr, $value:ident, $codec:ty, $module:ident) => {
+        <$codec>::write(
+            $writer,
+            $value,
+            crate::service_schema_wire::Layout::Artifact,
+        )
+    };
     (scalar_applications, $writer:expr, $value:ident, $codec:ty, $module:ident) => {
         scalar_application_wire::encode_with_names(
             $writer,
@@ -138,6 +152,9 @@ macro_rules! write_column_field {
     };
 }
 macro_rules! read_column_field {
+    (service_schemas, $reader:expr, $account:ident, $codec:ty, $names:ident) => {
+        <$codec>::read($reader, $account)
+    };
     (scalar_applications, $reader:expr, $account:ident, $codec:ty, $names:ident) => {
         scalar_application_wire::decode($reader, &$names, $account)
     };
@@ -408,7 +425,7 @@ module_wire_record! {
     DECLARATIONS calling_signatures: List<calling_signature_wire::Declaration>,
     DECLARATIONS calling_abi_signatures: List<calling_signature_wire::AbiDeclaration>,
     DECLARATIONS calling_policy_requests: List<calling_signature_wire::PolicyRequest>,
-    DECLARATIONS service_schemas: List<crate::service_schema_wire::Schema>,
+    DECLARATIONS service_schemas: crate::service_schema_wire::Schemas,
     DECLARATIONS program_entry_contracts: List<crate::service_schema_wire::EntryContract>,
     DECLARATIONS provider_selections: List<crate::service_schema_wire::ProviderSelection>,
     DECLARATIONS provider_exports: List<crate::service_schema_wire::ProviderExport>,

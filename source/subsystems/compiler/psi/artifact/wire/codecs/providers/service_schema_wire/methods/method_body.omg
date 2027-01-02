@@ -11,7 +11,15 @@ public data ListView [copy] {
     end: u64;
 }
 
+// The checked surface spells its owners in full. Only a published row
+// can refer to its enclosing name, and its package is always independent.
+public data OwnerScope [copy] {
+    name: |schema_wire|::ByteSpan;
+    published: bool8;
+}
+
 public data Decoded [copy] {
+    shares_owner: bool8;
     status: u8;
     offset: u64;
     header: |method|::DecodedHeader;
@@ -55,24 +63,66 @@ public machine decode(
     input: @[u8],
     offset: u64
 ) -> Decoded {
-    let header: |method|::DecodedHeader = |method|::decode_header(input, offset);
-    let outcome: Decoded = match header.code == |schema_wire|::OK {
-        false -> Decoded { status: service_wire_status(header.code), offset: offset, .. },
-        true -> {
-            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: header.offset };
-            mutable row: Decoded = Decoded { header: header, .. };
-            let status: u8 = read_fields(@mutable reader, input, @mutable row);
-            match status == |codec|::CODEC_OK {
-                false -> Decoded { status: status, offset: offset, .. },
+    decode_member(input, offset, OwnerScope { .. })
+}
+
+public machine decode_member(
+    input: @[u8],
+    offset: u64,
+    scope: OwnerScope
+) -> Decoded {
+    mutable header: |method|::DecodedHeader = |method|::decode_header(input, offset);
+    let name: |schema_wire|::ByteSpan = scope.name;
+    let literal: |schema_wire|::ByteSpan = header.requirement_owner;
+    let outcome: Decoded = match {
+        header.code != |schema_wire|::OK -> Decoded { status: service_wire_status(header.code), offset: offset, .. },
+        name.start > input.length || name.len > input.length - name.start || (scope.published && name.len == 0) ->
+            Decoded {
+                status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                offset: offset,
+                ..
+            },
+        literal.len == 0 && !scope.published -> Decoded {
+                status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                offset: offset,
+                ..
+            },
+        _ -> {
+            let repeated: bool8 = literal.len == name.len && |schema_wire|::spans_equal_loop(input, literal.start, name.start, name.len);
+            match literal.len == 0 {
                 true -> {
-                    row.offset = reader.offset;
-                    row.status = status;
-                    row
-                }
+                    header.requirement_owner = name;
+                },
+                false -> {}
+            };
+            match scope.published && repeated {
+                true -> Decoded {
+                        status: |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
+                        offset: offset,
+                        ..
+                    },
+                false -> decode_payload(input, offset, header, repeated || literal.len == 0)
             }
         }
     };
     outcome
+}
+
+machine decode_payload(
+    input: @[u8],
+    offset: u64,
+    header: |method|::DecodedHeader,
+    shares_owner: bool8
+) -> Decoded {
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: header.offset };
+    mutable row: Decoded = Decoded { header: header, shares_owner: shares_owner, .. };
+    let status: u8 = read_fields(@mutable reader, input, @mutable row);
+    row.offset = reader.offset;
+    row.status = status;
+    transition status == |codec|::CODEC_OK {
+        true -> row,
+        false -> Decoded { status: status, offset: offset, .. }
+    }
 }
 
 machine read_fields(
@@ -600,7 +650,22 @@ public machine reencode(
     source: u64,
     parameters: @mutable [u32]
 ) -> Written {
-    let row: Decoded = decode(input, source);
+    reencode_member(output, destination, input, source, parameters, OwnerScope { .. })
+}
+
+public machine reencode_member(
+    output: @mutable [u8],
+    destination: u64,
+    input: @[u8],
+    source: u64,
+    parameters: @mutable [u32],
+    scope: OwnerScope
+) -> Written {
+    let row: Decoded = decode_member(input, source, scope);
+    let saved: u64 = match row.shares_owner && !scope.published {
+        true -> row.header.requirement_owner.len,
+        false -> 0
+    };
     let count: u64 = row.header.parameter_types.count as u64;
     let outcome: Written = match {
         row.status != |codec|::CODEC_OK -> Written { status: row.status, offset: destination, .. },
@@ -609,7 +674,7 @@ public machine reencode(
                 offset: destination,
                 ..
             },
-        source > row.offset || row.offset > input.length || destination > output.length || row.offset - source > output.length - destination ->
+        source > row.offset || row.offset > input.length || destination > output.length || saved > row.offset - source || row.offset - source - saved > output.length - destination ->
             Written {
                 status: |codec|::CODEC_ERR_UNEXPECTED_END,
                 offset: destination,
@@ -620,7 +685,7 @@ public machine reencode(
             match status == |codec|::CODEC_OK {
                 false -> Written { status: status, offset: destination, .. },
                 true -> {
-                    let header: Written = write_header(output, destination, input, @row.header, @parameters[..count]);
+                    let header: Written = write_header(output, destination, input, @row.header, row.shares_owner, @parameters[..count]);
                     match header.status == |codec|::CODEC_OK {
                         false -> header,
                         true -> {
@@ -646,12 +711,16 @@ machine write_header(
     destination: u64,
     input: @[u8],
     header: @|method|::DecodedHeader,
+    shares_owner: bool8,
     parameters: @[u32]
 ) -> Written {
     let name: u64 = header.name.start;
     let size: u64 = header.name.len;
     let owner: u64 = header.requirement_owner.start;
-    let length: u64 = header.requirement_owner.len;
+    let length: u64 = match shares_owner {
+        true -> 0,
+        false -> header.requirement_owner.len
+    };
     let outcome: Written = match name <= input.length && size <= input.length - name && name <= 18446744073709551615u64 - size && owner <= input.length
             && length <= input.length - owner && owner <= 18446744073709551615u64 - length {
         false -> Written {

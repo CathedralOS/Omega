@@ -88,7 +88,7 @@ machine write_sample_service_schema_row(
     |support|::put_u32(writer, target, 1u32);
     |support|::put_u8(writer, target, 0u8); // Completion::NormalReturn
     |support|::put_string(writer, target, "exchange");
-    |support|::put_string(writer, target, "Service");
+    |support|::put_u32(writer, target, 0u32); // enclosing name, independent package
     |support|::put_optional_filled_digest(writer, target, false, 0u8);
     |support|::put_u32(writer, target, 3u32); // requirement_identity
     |support|::put_u32(writer, target, 1u32); // parameter_count
