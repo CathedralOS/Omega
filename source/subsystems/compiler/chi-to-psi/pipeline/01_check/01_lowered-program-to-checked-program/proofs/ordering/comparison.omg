@@ -34,6 +34,8 @@ public const CMP_RULE_UNSIGNED_DIFF: u8 = 9u8;
 public const CMP_RULE_SIDES_INTERVAL: u8 = 10u8;
 public const CMP_RULE_DELEGATED_ORDER: u8 = 11u8;
 public const CMP_RULE_COMPOUND_ORDER: u8 = 12u8;
+public const CMP_RULE_CORRELATED_SUBTRACT: u8 = 13u8;
+public const CMP_RULE_LIFTED_SCALAR_MATH: u8 = 14u8;
 
 public const REL_STEP_DIRECT_FACT: u8 = 1u8;
 public const REL_STEP_EQUALITY: u8 = 2u8;
@@ -451,29 +453,36 @@ public machine relation_bfs(
                             }
                         }
                     },
-                    is_unsigned && (node.kind == |st|::SCALAR_KIND_EXACT_REMAINDER || node.kind == |st|::SCALAR_KIND_WRAPPING_REMAINDER || node.kind == |st|::SCALAR_KIND_SATURATING_REMAINDER) -> {
-                        let d_iv: |ord|::ExactInterval = |ord|::scalar_term_interval(arena, facts, node.b, @mutable scratch.order_scratch);
-                        match d_iv.has_lower && d_iv.lower > 0i128 {
+                    node.kind == |st|::SCALAR_KIND_EXACT_REMAINDER || node.kind == |st|::SCALAR_KIND_WRAPPING_REMAINDER || node.kind == |st|::SCALAR_KIND_SATURATING_REMAINDER -> {
+                        let divisor_interval: |ord|::ExactInterval = |ord|::scalar_term_interval(arena, facts, node.b, @mutable scratch.order_scratch);
+                        let dividend_nonnegative: bool8 = match is_unsigned {
+                            true -> true,
+                            false -> {
+                                let dividend_interval: |ord|::ExactInterval = |ord|::scalar_term_interval(arena, facts, node.a, @mutable scratch.order_scratch);
+                                dividend_interval.has_lower && dividend_interval.lower >= 0i128
+                            }
+                        };
+                        match divisor_interval.has_lower && divisor_interval.lower > 0i128 && dividend_nonnegative {
                             true -> {
-                                let hit_d: ComparisonOutcome = try_enqueue_edge(
+                                let hit_divisor: ComparisonOutcome = try_enqueue_edge(
                                     scratch,
                                     node.b,
                                     true,
                                     REL_STEP_UNSIGNED_IMAGE,
-                                    d_iv.lower_source,
+                                    divisor_interval.lower_source,
                                     parent_idx,
                                     to_term,
                                     need_strict
                                 );
-                                match hit_d.proved {
-                                    true -> hit_d,
+                                match hit_divisor.proved {
+                                    true -> hit_divisor,
                                     false ->
                                         try_enqueue_edge(
                                             scratch,
                                             node.a,
                                             at_strict,
                                             REL_STEP_UNSIGNED_IMAGE,
-                                            d_iv.lower_source,
+                                            divisor_interval.lower_source,
                                             parent_idx,
                                             to_term,
                                             need_strict
@@ -1017,9 +1026,21 @@ public machine remainder_below_divisor(
         true -> cmp_outcome_unproved(),
         false -> {
             let ty_lookup: |sa|::IntTypeLookup = |ord|::scalar_int_type_row(arena, expr_id);
-            let div_iv: |ord|::ExactInterval = |ord|::scalar_term_interval(arena, facts, right_term, order_scratch);
-            match ty_lookup.found && ty_lookup.row.sign == |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED && div_iv.has_lower && div_iv.lower > 0i128 {
-                true -> cmp_outcome_proved(CMP_RULE_REMAINDER_DIVISOR, 1u32, div_iv.lower_source, left_def.source_id),
+            let divisor_interval: |ord|::ExactInterval = |ord|::scalar_term_interval(arena, facts, right_term, order_scratch);
+            let sign_admitted: bool8 = match ty_lookup.found {
+                false -> false,
+                true ->
+                    match {
+                        ty_lookup.row.sign == |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED -> true,
+                        ty_lookup.row.sign == |lp_val|::SYMBOLIC_INT_SIGN_SIGNED -> {
+                            let dividend_interval: |ord|::ExactInterval = |ord|::scalar_term_interval(arena, facts, expr_looked.node.a, order_scratch);
+                            dividend_interval.has_lower && dividend_interval.lower >= 0i128
+                        },
+                        _ -> false
+                    }
+            };
+            match sign_admitted && divisor_interval.has_lower && divisor_interval.lower > 0i128 {
+                true -> cmp_outcome_proved(CMP_RULE_REMAINDER_DIVISOR, 1u32, divisor_interval.lower_source, left_def.source_id),
                 false -> cmp_outcome_unproved()
             }
         }
@@ -1160,7 +1181,82 @@ public machine compare_goal(
                     let ord_res: |ord|::OrderProofOutcome = |ord|::prove_order_goal(arena, facts, goal_prop_id, @mutable scratch.order_scratch);
                     match ord_res.proved {
                         true -> cmp_outcome_proved(CMP_RULE_DELEGATED_ORDER, 1u32, ord_res.primary_source, ord_res.secondary_source),
-                        false -> cmp_outcome_unproved()
+                        false -> {
+                            let strict: bool8 = pnode.kind == |sa|::PROP_NODE_MATH_LESS_THAN;
+                            // 1:1 port of `structural.rs::lifted_scalar_math_relation`:
+                            // same-carrier `embed(left) <=/< embed(right)` delegates to full scalar comparison.
+                            let lifted_left: u32 = |ord|::math_operand_to_scalar(arena, facts, pnode.a);
+                            let lifted_right: u32 = |ord|::math_operand_to_scalar(arena, facts, pnode.b);
+                            let lifted_res: ComparisonOutcome = match lifted_left != 0u32 && lifted_right != 0u32 {
+                                false -> cmp_outcome_unproved(),
+                                true -> {
+                                    let lifted_left_ty: |sa|::IntTypeLookup = |ord|::scalar_int_type_row(arena, lifted_left);
+                                    let lifted_right_ty: |sa|::IntTypeLookup = |ord|::scalar_int_type_row(arena, lifted_right);
+                                    match lifted_left_ty.found && lifted_right_ty.found && |ord|::int_types_equal(lifted_left_ty.row, lifted_right_ty.row) {
+                                        true -> compare_integer_terms(arena, facts, 0u32, lifted_left, lifted_right, strict, scratch),
+                                        false -> cmp_outcome_unproved()
+                                    }
+                                }
+                            };
+                            match lifted_res.proved {
+                                true ->
+                                    cmp_outcome_proved(
+                                        CMP_RULE_LIFTED_SCALAR_MATH,
+                                        lifted_res.step_count,
+                                        lifted_res.primary_source,
+                                        lifted_res.secondary_source
+                                    ),
+                                false -> {
+                                    // 1:1 port of `arithmetic_images.rs::correlated_subtract`:
+                                    // `0 <= embed(minuend) - embed(subtrahend)` iff `subtrahend <= minuend`
+                                    // (and `<` iff `subtrahend < minuend`), enabling `remainder_below_divisor`
+                                    // and `relation_bfs` on unsigned subtraction safety obligations.
+                                    let left_literal: |ord|::OptI128 = |ord|::math_literal_i128(arena, pnode.a);
+                                    let right_math: |sa|::MathNodeLookup = |sa|::symbolic_arena_get_math(arena, pnode.b);
+                                    match !left_literal.present || left_literal.value != 0i128 || !right_math.found || right_math.node.kind != |st|::MATH_KIND_SUBTRACT {
+                                        true -> cmp_outcome_unproved(),
+                                        false -> {
+                                            let minuend_scalar: u32 = |ord|::math_operand_to_scalar(arena, facts, right_math.node.a);
+                                            let subtrahend_scalar: u32 = |ord|::math_operand_to_scalar(arena, facts, right_math.node.b);
+                                            match minuend_scalar == 0u32 || subtrahend_scalar == 0u32 {
+                                                true -> cmp_outcome_unproved(),
+                                                false -> {
+                                                    let minuend_ty: |sa|::IntTypeLookup = |ord|::scalar_int_type_row(arena, minuend_scalar);
+                                                    let subtrahend_ty: |sa|::IntTypeLookup = |ord|::scalar_int_type_row(arena, subtrahend_scalar);
+                                                    match !minuend_ty.found || !subtrahend_ty.found || !|ord|::int_types_equal(
+                                                            subtrahend_ty.row,
+                                                            minuend_ty.row
+                                                        ) {
+                                                        true -> cmp_outcome_unproved(),
+                                                        false -> {
+                                                            let sub_res: ComparisonOutcome = compare_integer_terms(
+                                                                arena,
+                                                                facts,
+                                                                0u32,
+                                                                subtrahend_scalar,
+                                                                minuend_scalar,
+                                                                strict,
+                                                                scratch
+                                                            );
+                                                            match sub_res.proved {
+                                                                true ->
+                                                                    cmp_outcome_proved(
+                                                                        CMP_RULE_CORRELATED_SUBTRACT,
+                                                                        sub_res.step_count,
+                                                                        sub_res.primary_source,
+                                                                        sub_res.secondary_source
+                                                                    ),
+                                                                false -> cmp_outcome_unproved()
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 },
                 pnode.kind == |sa|::PROP_NODE_LESS_THAN || pnode.kind == |sa|::PROP_NODE_LESS_OR_EQUAL -> {

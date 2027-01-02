@@ -40,6 +40,7 @@ public const ORDER_RULE_UNFOLDED_ARITHMETIC: u8 = 15u8;
 public const ORDER_RULE_SUMMAND_PRODUCT: u8 = 16u8;
 public const ORDER_RULE_PRODUCT_PREMISE: u8 = 17u8;
 public const ORDER_RULE_TRANSLATED_EXACT: u8 = 18u8;
+public const ORDER_RULE_CORRELATED_SUBTRACT: u8 = 19u8;
 
 public const ORDER_EVAL_NODE_BUDGET: u32 = 256u32;
 
@@ -2482,7 +2483,7 @@ public machine math_term_interval(
 // 1. `carrier_order`: lift same-carrier scalar order into `MathLessOrEqual`/`MathLessThan`.
 // ---------------------------------------------------------------------------
 
-machine math_operand_to_scalar(
+public machine math_operand_to_scalar(
     arena: @|sa|::SymbolicPropArena,
     facts: @IndexedFacts,
     math_id: u32
@@ -4434,6 +4435,46 @@ public machine translated_exact_math_order(
     outcome
 }
 
+// 1:1 port of `source-rust/.../proofs/prove/arithmetic/arithmetic_images.rs::correlated_subtract`:
+// Over mathematical integers, `0 <= first - second` holds iff `second <= first`,
+// and `0 < first - second` holds iff `second < first`.
+public machine correlated_subtract_order(
+    arena: @|sa|::SymbolicPropArena,
+    facts: @IndexedFacts,
+    goal_prop_id: u32,
+    scratch: @mutable OrderScratch
+) -> OrderProofOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let goal_looked: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, goal_prop_id);
+    let outcome: OrderProofOutcome = match !goal_looked.found {
+        true -> order_outcome_unproved(),
+        false -> {
+            let prop_node: |sa|::PropositionNode = goal_looked.node;
+            let is_math_order: bool8 = prop_node.kind == |sa|::PROP_NODE_MATH_LESS_OR_EQUAL || prop_node.kind == |sa|::PROP_NODE_MATH_LESS_THAN;
+            match !is_math_order {
+                true -> order_outcome_unproved(),
+                false -> {
+                    let left_literal: OptI128 = math_literal_i128(arena, prop_node.a);
+                    let right_looked: |sa|::MathNodeLookup = |sa|::symbolic_arena_get_math(arena, prop_node.b);
+                    match !left_literal.present || left_literal.value != 0i128 || !right_looked.found || right_looked.node.kind != |st|::MATH_KIND_SUBTRACT {
+                        true -> order_outcome_unproved(),
+                        false -> {
+                            let strict: bool8 = prop_node.kind == |sa|::PROP_NODE_MATH_LESS_THAN;
+                            let sub_source: u32 = prove_math_subgoal_order(arena, facts, right_looked.node.b, right_looked.node.a, strict, scratch);
+                            match sub_source != 0u32 {
+                                true -> order_outcome_proved(ORDER_RULE_CORRELATED_SUBTRACT, sub_source, 0u32),
+                                false -> order_outcome_unproved()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
 public machine prove_order_goal(
     arena: @|sa|::SymbolicPropArena,
     facts: @IndexedFacts,
@@ -4475,54 +4516,70 @@ public machine prove_order_goal(
                                                             match step3.proved {
                                                                 true -> step3,
                                                                 false -> {
-                                                                    let step4: OrderProofOutcome = bounded_addend_order(arena, facts, goal_prop_id, scratch);
-                                                                    match step4.proved {
-                                                                        true -> step4,
+                                                                    let step_csub: OrderProofOutcome = correlated_subtract_order(
+                                                                        arena,
+                                                                        facts,
+                                                                        goal_prop_id,
+                                                                        scratch
+                                                                    );
+                                                                    match step_csub.proved {
+                                                                        true -> step_csub,
                                                                         false -> {
-                                                                            let step5: OrderProofOutcome = bounded_product_order(
+                                                                            let step4: OrderProofOutcome = bounded_addend_order(
                                                                                 arena,
                                                                                 facts,
                                                                                 goal_prop_id,
                                                                                 scratch
                                                                             );
-                                                                            match step5.proved {
-                                                                                true -> step5,
+                                                                            match step4.proved {
+                                                                                true -> step4,
                                                                                 false -> {
-                                                                                    let step_sp: OrderProofOutcome = summand_product_order(
+                                                                                    let step5: OrderProofOutcome = bounded_product_order(
                                                                                         arena,
                                                                                         facts,
                                                                                         goal_prop_id,
                                                                                         scratch
                                                                                     );
-                                                                                    match step_sp.proved {
-                                                                                        true -> step_sp,
+                                                                                    match step5.proved {
+                                                                                        true -> step5,
                                                                                         false -> {
-                                                                                            let step_pp: OrderProofOutcome = product_premise_order(
+                                                                                            let step_sp: OrderProofOutcome = summand_product_order(
                                                                                                 arena,
                                                                                                 facts,
                                                                                                 goal_prop_id,
                                                                                                 scratch
                                                                                             );
-                                                                                            match step_pp.proved {
-                                                                                                true -> step_pp,
+                                                                                            match step_sp.proved {
+                                                                                                true -> step_sp,
                                                                                                 false -> {
-                                                                                                    let step6: OrderProofOutcome = strict_sum_bound_with_mode(
+                                                                                                    let step_pp: OrderProofOutcome = product_premise_order(
                                                                                                         arena,
                                                                                                         facts,
-                                                                                                        pnode.a,
-                                                                                                        pnode.b,
-                                                                                                        pnode.kind == |sa|::PROP_NODE_MATH_LESS_THAN,
+                                                                                                        goal_prop_id,
                                                                                                         scratch
                                                                                                     );
-                                                                                                    match step6.proved {
-                                                                                                        true -> step6,
-                                                                                                        false ->
-                                                                                                            mathematical_bound_order(
+                                                                                                    match step_pp.proved {
+                                                                                                        true -> step_pp,
+                                                                                                        false -> {
+                                                                                                            let step6: OrderProofOutcome = strict_sum_bound_with_mode(
                                                                                                                 arena,
                                                                                                                 facts,
-                                                                                                                goal_prop_id,
+                                                                                                                pnode.a,
+                                                                                                                pnode.b,
+                                                                                                                pnode.kind == |sa|::PROP_NODE_MATH_LESS_THAN,
                                                                                                                 scratch
-                                                                                                            )
+                                                                                                            );
+                                                                                                            match step6.proved {
+                                                                                                                true -> step6,
+                                                                                                                false ->
+                                                                                                                    mathematical_bound_order(
+                                                                                                                        arena,
+                                                                                                                        facts,
+                                                                                                                        goal_prop_id,
+                                                                                                                        scratch
+                                                                                                                    )
+                                                                                                            }
+                                                                                                        }
                                                                                                     }
                                                                                                 }
                                                                                             }
