@@ -983,3 +983,157 @@ public machine bad_divides_self(value: |nat|::Nat)
     );
     assert!(!accepted && report.contains(UNPROVED), "{report}");
 }
+
+#[test]
+fn quotient_plain_data_recursion_and_structural_induction_and_refusals() {
+    const VALID: &str = "\
+use {omega}/language/core/math/nat.omg as nat;
+use {omega}/language/core/math/real.omg as real;
+use {omega}/language/core/proof/foundation.omg as proof;
+
+public data RealList {
+    case Empty;
+    case Cons(head: |real|::Real, tail: RealList);
+}
+
+public machine sum_list(items: RealList) -> |real|::Real
+    terminates by items
+{
+    let outcome: |real|::Real = match items {
+        RealList::Empty -> |real|::zero(),
+        RealList::Cons { head, tail } -> |real|::add(head, sum_list(tail))
+    };
+    outcome
+}
+
+public machine sum_abs(items: RealList) -> |real|::Real
+    terminates by items
+{
+    let outcome: |real|::Real = match items {
+        RealList::Empty -> |real|::zero(),
+        RealList::Cons { head, tail } -> |real|::add(|real|::abs(head), sum_abs(tail))
+    };
+    outcome
+}
+
+public machine scale_list(factor: |real|::Real, items: RealList) -> RealList
+    terminates by items
+{
+    let outcome: RealList = match items {
+        RealList::Empty -> RealList::Empty,
+        RealList::Cons { head, tail } -> RealList::Cons {
+            head: |real|::multiply(factor, head),
+            tail: scale_list(factor, tail)
+        }
+    };
+    outcome
+}
+
+public machine sum_scale(factor: |real|::Real, items: RealList)
+    terminates by items
+    ensures |proof|::Identity::<|real|::Real>(
+        sum_list(scale_list(factor, items)),
+        |real|::multiply(factor, sum_list(items))
+    )
+{
+    transition items {
+        RealList::Empty -> empty_case(factor),
+        RealList::Cons { head, tail } -> cons_case(factor, head, tail)
+    }
+
+    machine empty_case(factor: |real|::Real) {
+        |real|::mul_zero_right(factor);
+    }
+
+    machine cons_case(factor: |real|::Real, head: |real|::Real, tail: RealList) {
+        sum_scale(factor, tail);
+        |real|::mul_add_left(factor, head, sum_list(tail));
+    }
+}
+
+public machine abs_sum_le_sum_abs(items: RealList)
+    terminates by items
+    ensures |real|::Le(|real|::abs(sum_list(items)), sum_abs(items))
+{
+    transition items {
+        RealList::Empty -> empty_case(),
+        RealList::Cons { head, tail } -> cons_case(head, tail)
+    }
+
+    machine empty_case() {
+        |real|::abs_zero();
+        |real|::le_refl(|real|::zero());
+    }
+
+    machine cons_case(head: |real|::Real, tail: RealList) {
+        abs_sum_le_sum_abs(tail);
+        |real|::abs_add_le(head, sum_list(tail));
+        |real|::add_le_add_left(|real|::abs(sum_list(tail)), sum_abs(tail), |real|::abs(head));
+        |real|::le_trans(
+            |real|::abs(|real|::add(head, sum_list(tail))),
+            |real|::add(|real|::abs(head), |real|::abs(sum_list(tail))),
+            |real|::add(|real|::abs(head), sum_abs(tail))
+        );
+    }
+}
+
+public machine pow_real(base: |real|::Real, exponent: |nat|::Nat) -> |real|::Real
+    terminates by exponent
+{
+    let outcome: |real|::Real = match exponent {
+        |nat|::Nat::Zero -> |real|::one(),
+        |nat|::Nat::Succ { prev } -> |real|::multiply(base, pow_real(base, prev))
+    };
+    outcome
+}
+
+public machine pow_real_add(base: |real|::Real, left: |nat|::Nat, right: |nat|::Nat)
+    terminates by left
+    ensures |proof|::Identity::<|real|::Real>(
+        pow_real(base, |nat|::add(left, right)),
+        |real|::multiply(pow_real(base, left), pow_real(base, right))
+    )
+{
+    transition left {
+        |nat|::Nat::Zero -> zero_case(base, right),
+        |nat|::Nat::Succ { prev } -> succ_case(base, prev, right)
+    }
+
+    machine zero_case(base: |real|::Real, right: |nat|::Nat) {
+        |real|::mul_one_left(pow_real(base, right));
+    }
+
+    machine succ_case(base: |real|::Real, prev: |nat|::Nat, right: |nat|::Nat) {
+        pow_real_add(base, prev, right);
+        |real|::mul_assoc(base, pow_real(base, prev), pow_real(base, right));
+    }
+}
+";
+    let (accepted, report) = project::check(
+        "quotient_plain_data_induction_valid",
+        &[("main.omg", VALID)],
+        &["--check", "--verify", "main.omg"],
+    );
+    assert!(accepted, "{report}");
+
+    // Fail-closed 1: omitting the inductive hypothesis must be refused.
+    let missing_ih = VALID.replace("        abs_sum_le_sum_abs(tail);\n", "");
+    let (accepted, report) = project::check(
+        "quotient_plain_data_induction_missing_ih",
+        &[("main.omg", &missing_ih)],
+        &["--check", "--verify", "main.omg"],
+    );
+    assert!(!accepted && report.contains("cannot prove"), "{report}");
+
+    // Fail-closed 2: false scaling identity must be refused.
+    let false_scale = VALID.replace(
+        "|real|::multiply(factor, sum_list(items))",
+        "sum_list(items)",
+    );
+    let (accepted, report) = project::check(
+        "quotient_plain_data_induction_false_scale",
+        &[("main.omg", &false_scale)],
+        &["--check", "--verify", "main.omg"],
+    );
+    assert!(!accepted && report.contains("cannot prove"), "{report}");
+}

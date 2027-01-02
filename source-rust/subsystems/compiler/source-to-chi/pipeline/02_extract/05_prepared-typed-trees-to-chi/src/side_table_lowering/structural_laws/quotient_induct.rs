@@ -142,17 +142,19 @@ pub(super) fn contains_quotient_induct_call(
 /// dropped citations nor bogus representative theorems can silently bypass
 /// Stage 06 verification).
 pub(super) fn is_direct_quotient_law(context: &SideTableContext<'_>, machine: &Machine) -> bool {
-    if !has_proof_signature(machine)
-        || machine.boundary
-        || machine.bodyless
-        || !machine.nested_machines.is_empty()
-    {
+    if !has_proof_signature(machine) || machine.boundary || machine.bodyless {
         return false;
     }
     let syntax = context.syntax;
     let Some(state) = entry(syntax, machine) else {
         return false;
     };
+    if !machine.nested_machines.is_empty()
+        && !terminal_dispatch_selection(syntax, syntax.items.statements(state.statements))
+            .is_some_and(|selection| selection.subject.is_some() && !selection.arms.is_empty())
+    {
+        return false;
+    }
     if !returns_unit(syntax, state) {
         return false;
     }
@@ -346,6 +348,10 @@ fn is_quotient_symbol(context: &SideTableContext<'_>, sym: u32) -> bool {
     quotient_carrier_symbol(context, sym).is_some()
 }
 
+pub(super) fn contains_quotient(context: &SideTableContext<'_>, sym: u32) -> bool {
+    symbol_contains_quotient(context, sym, &mut Vec::new())
+}
+
 fn symbol_contains_quotient(
     context: &SideTableContext<'_>,
     sym: u32,
@@ -372,15 +378,25 @@ fn symbol_contains_quotient(
         .items
         .data_members(def.members)
         .iter()
-        .any(|member| {
-            let DataMember::Field(field) = member else {
-                return false;
-            };
-            if field.relevance == language_core::BindingRelevance::Erased {
-                return false;
+        .any(|member| match member {
+            DataMember::Field(field) => {
+                if field.relevance == language_core::BindingRelevance::Erased {
+                    return false;
+                }
+                data_symbol(context, field.type_reference)
+                    .is_some_and(|field_sym| symbol_contains_quotient(context, field_sym, active))
             }
-            data_symbol(context, field.type_reference)
-                .is_some_and(|field_sym| symbol_contains_quotient(context, field_sym, active))
+            DataMember::Variant(variant) => context
+                .syntax
+                .items
+                .data_payload_fields(variant.payload)
+                .iter()
+                .any(|field| {
+                    data_symbol(context, field.type_reference).is_some_and(|field_sym| {
+                        symbol_contains_quotient(context, field_sym, active)
+                    })
+                }),
+            DataMember::Retired(_) => false,
         });
     active.pop();
     found
@@ -634,6 +650,21 @@ pub(super) struct LiftParamSpec {
     pub(super) domain: TermHandle,
 }
 
+#[derive(Clone)]
+struct ActiveRecursion {
+    machine_sym: u32,
+    subject_param: usize,
+    param_count: usize,
+    recursive_fields: Vec<(TermHandle, TermHandle)>,
+}
+
+struct SelfInduction<'a> {
+    theorem_sym: u32,
+    subject_idx: usize,
+    param_count: usize,
+    recursive_field_vars: &'a [(TermHandle, u32)],
+}
+
 struct Lowerer<'a, 'syntax> {
     context: &'a SideTableContext<'syntax>,
     signature: &'a mut MathematicalSignature,
@@ -646,6 +677,8 @@ struct Lowerer<'a, 'syntax> {
     active_theorems: Vec<u32>,
     licensed_function_count: usize,
     pending_record_proofs: Vec<TermHandle>,
+    active_recursion: Option<ActiveRecursion>,
+    saved_fields: Vec<(&'syntax str, TermHandle)>,
 }
 
 impl<'a, 'syntax> Lowerer<'a, 'syntax> {
@@ -666,6 +699,8 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
             active_theorems: Vec::new(),
             licensed_function_count: 0,
             pending_record_proofs: Vec::new(),
+            active_recursion: None,
+            saved_fields: Vec::new(),
         }
     }
 
@@ -983,60 +1018,92 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
                 }
             }
             let members = self.context.syntax.items.data_members(def.members);
-            let all_unit_variants = !members.is_empty()
+            let is_plain_variant_sum = def.type_parameters.is_empty()
+                && def.quotient.is_none()
+                && !members.is_empty()
                 && members.iter().all(|member| {
-                    if let DataMember::Variant(variant) = member {
-                        variant.requires_facts.is_empty()
-                            && self
-                                .context
-                                .syntax
-                                .items
-                                .data_payload_fields(variant.payload)
-                                .is_empty()
-                    } else {
-                        false
-                    }
-                });
-            if all_unit_variants
-                && let Some(shape) = PlainData::new(vec![Vec::new(); members.len()])
-            {
-                let data = self.signature.declarations.len() as u32;
-                let decls = shape.declarations(&mut self.signature.arena, data);
-                for declaration in decls {
-                    let pos = self.signature.declarations.len() as u32;
-                    let (kind, label) = if pos == data {
-                        (
-                            SignatureEntryKind::Data {
-                                declaration: SymbolHandle::from_parts(sym, 1),
-                                shape: shape.clone(),
-                                type_identity: Box::from(name),
-                            },
-                            Box::from(name),
-                        )
-                    } else if let Some(case_idx) = (0..members.len())
-                        .find(|&case_idx| shape.constructor_entry(data, case_idx) == pos)
-                    {
-                        let case_name = if let DataMember::Variant(v) = &members[case_idx] {
-                            v.name.as_str(self.context.syntax)
-                        } else {
-                            "case"
-                        };
-                        (
-                            SignatureEntryKind::Constructor {
-                                data,
-                                case: case_idx as u32,
-                            },
-                            Box::from(case_name),
-                        )
-                    } else {
-                        (SignatureEntryKind::Encoding { data }, Box::from(name))
+                    matches!(
+                        member,
+                        DataMember::Variant(variant) if variant.requires_facts.is_empty()
+                    )
+                })
+                && !self.active_records.contains(&sym);
+            if is_plain_variant_sum {
+                self.active_records.push(sym);
+                let mut variant_fields: Vec<Vec<PlainField>> = Vec::with_capacity(members.len());
+                let mut all_variants_ok = true;
+                for member in members {
+                    let DataMember::Variant(variant) = member else {
+                        all_variants_ok = false;
+                        break;
                     };
-                    self.signature
-                        .entries
-                        .push(SignatureEntry { kind, name: label });
-                    self.signature.declarations.push(declaration);
+                    let payload = self
+                        .context
+                        .syntax
+                        .items
+                        .data_payload_fields(variant.payload);
+                    let mut case_fields = Vec::with_capacity(payload.len());
+                    for field in payload {
+                        if data_symbol(self.context, field.type_reference) == Some(sym) {
+                            case_fields.push(PlainField::Recursive);
+                        } else if let Some(field_info) =
+                            self.lower_type_ref(field.type_reference)?
+                        {
+                            let field_ty = field_info.term(&mut self.signature.arena);
+                            case_fields.push(PlainField::Payload(field_ty));
+                        } else {
+                            all_variants_ok = false;
+                            break;
+                        }
+                    }
+                    if !all_variants_ok {
+                        break;
+                    }
+                    variant_fields.push(case_fields);
                 }
-                return Ok(Some(TypeInfo::PlainData { decl: data, shape }));
+                self.active_records.pop();
+                if all_variants_ok && let Some(shape) = PlainData::new(variant_fields) {
+                    let data = self.signature.declarations.len() as u32;
+                    let decls = shape.declarations(&mut self.signature.arena, data);
+                    for declaration in decls {
+                        let pos = self.signature.declarations.len() as u32;
+                        let (kind, label) = if pos == data {
+                            (
+                                SignatureEntryKind::Data {
+                                    declaration: SymbolHandle::from_parts(sym, 1),
+                                    shape: shape.clone(),
+                                    type_identity: Box::from(name),
+                                },
+                                Box::from(name),
+                            )
+                        } else if let Some(case_idx) = (0..members.len())
+                            .find(|&case_idx| shape.constructor_entry(data, case_idx) == pos)
+                        {
+                            let case_name = if let DataMember::Variant(v) = &members[case_idx] {
+                                v.name.as_str(self.context.syntax)
+                            } else {
+                                "case"
+                            };
+                            (
+                                SignatureEntryKind::Constructor {
+                                    data,
+                                    case: case_idx as u32,
+                                },
+                                format!("{name}::{case_name}").into_boxed_str(),
+                            )
+                        } else {
+                            (
+                                SignatureEntryKind::Encoding { data },
+                                format!("{name} induction").into_boxed_str(),
+                            )
+                        };
+                        self.signature
+                            .entries
+                            .push(SignatureEntry { kind, name: label });
+                        self.signature.declarations.push(declaration);
+                    }
+                    return Ok(Some(TypeInfo::PlainData { decl: data, shape }));
+                }
             }
             // Non-generic field record whose non-erased fields all lower cleanly
             // (including plain records like `Complex { re: Real; im: Real; }` and
@@ -1725,6 +1792,8 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
             return Ok(None);
         };
         let param_handles = syntax.items.state_parameters(state.parameters);
+        let mut param_infos = Vec::with_capacity(param_handles.len());
+        let mut param_syms = Vec::with_capacity(param_handles.len());
         let mut param_domains = Vec::with_capacity(param_handles.len());
         let mut param_names = Vec::with_capacity(param_handles.len());
         for &param_h in param_handles {
@@ -1733,9 +1802,12 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
                 return Ok(None);
             };
             param_domains.push(p_info.term(&mut self.signature.arena));
+            param_infos.push(p_info);
+            param_syms.push(data_symbol(self.context, param.type_reference));
             param_names.push(param.name.as_str(syntax));
         }
-        let mut fn_ty = ret_info.term(&mut self.signature.arena);
+        let ret_ty = ret_info.term(&mut self.signature.arena);
+        let mut fn_ty = ret_ty;
         for &domain in param_domains.iter().rev() {
             fn_ty = self.signature.arena.insert(Term::Pi {
                 domain,
@@ -1760,6 +1832,44 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
             self.functions.push((sym, decl));
             return Ok(Some(decl));
         }
+        let saved_rec = self.active_recursion.take();
+        let saved_fields = std::mem::take(&mut self.saved_fields);
+        let result = self.ensure_function_body(
+            sym,
+            handle,
+            machine,
+            state,
+            lifted_call,
+            &ret_info,
+            ret_ty,
+            fn_ty,
+            &param_infos,
+            &param_syms,
+            &param_domains,
+            &param_names,
+        );
+        self.active_recursion = saved_rec;
+        self.saved_fields = saved_fields;
+        result
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn ensure_function_body(
+        &mut self,
+        sym: u32,
+        handle: SymbolHandle,
+        machine: &'syntax Machine,
+        state: &'syntax State,
+        lifted_call: Option<(u32, u32, Vec<ExpressionHandle>)>,
+        ret_info: &TypeInfo,
+        ret_ty: TermHandle,
+        fn_ty: TermHandle,
+        param_infos: &[TypeInfo],
+        param_syms: &[Option<u32>],
+        param_domains: &[TermHandle],
+        param_names: &[&'syntax str],
+    ) -> Checked<Option<u32>> {
+        let syntax = self.context.syntax;
         if let Some((op_sym, respects_sym, call_args)) = lifted_call {
             return self.ensure_lifted_function(sym, machine, op_sym, respects_sym, &call_args);
         }
@@ -1770,7 +1880,8 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
         if let Some(carrier_sym) = recursive_result(self.context, machine).or_else(|| {
             data_symbol(self.context, state.return_type)
                 .and_then(|s| nested_record_carrier(self.context, s, &mut Vec::new()))
-        }) && let Some(inductive) = Inductive::declare(self.context, carrier_sym, self.signature)
+        }) && !contains_quotient(self.context, carrier_sym)
+            && let Some(inductive) = Inductive::declare(self.context, carrier_sym, self.signature)
             && let Some(decl) = declare_carrier_function(
                 self.context,
                 &inductive,
@@ -1785,6 +1896,29 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
                 .get(decl as usize)
                 .is_some_and(|existing| self.signature.arena.structurally_equal(existing.ty, fn_ty))
         {
+            self.functions.push((sym, decl));
+            return Ok(Some(decl));
+        }
+        if let Some((full_term, cases)) = self.lower_plain_data_recursive_function(
+            sym,
+            state,
+            param_infos,
+            param_syms,
+            param_domains,
+            param_names,
+            ret_ty,
+        )? {
+            let decl = self.signature.declarations.len() as u32;
+            self.signature.entries.push(SignatureEntry {
+                kind: SignatureEntryKind::Function {
+                    machine: handle,
+                    cases: Some(cases),
+                },
+                name: Box::from(machine.name.as_str(syntax)),
+            });
+            self.signature
+                .declarations
+                .push(Declaration::definition(0, fn_ty, full_term));
             self.functions.push((sym, decl));
             return Ok(Some(decl));
         }
@@ -1835,7 +1969,7 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
                     TypeInfo::Record {
                         strict_conditions,
                         ..
-                    } if strict_conditions > 0
+                    } if *strict_conditions > 0
                 );
                 let count = param_names.len();
                 let mut env: Vec<(&str, TermHandle)> = param_names
@@ -1934,6 +2068,212 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
         self.signature.declarations.push(declaration);
         self.functions.push((sym, decl));
         Ok(Some(decl))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn lower_plain_data_recursive_function(
+        &mut self,
+        sym: u32,
+        state: &'syntax State,
+        param_infos: &[TypeInfo],
+        param_syms: &[Option<u32>],
+        param_domains: &[TermHandle],
+        param_names: &[&'syntax str],
+        ret_ty: TermHandle,
+    ) -> Checked<Option<(TermHandle, FunctionCases)>> {
+        let syntax = self.context.syntax;
+        let stmts = syntax.items.statements(state.statements);
+        let Some(selection) = terminal_dispatch_selection(syntax, stmts) else {
+            return Ok(None);
+        };
+        if selection.leading_count != 0 {
+            return Ok(None);
+        }
+        let Some(subject_expr) = selection.subject else {
+            return Ok(None);
+        };
+        let ExpressionNode::Name { members, .. } = syntax.expressions.expression(subject_expr)
+        else {
+            return Ok(None);
+        };
+        let [subject_ident] = syntax.expressions.identifier_path_members(*members) else {
+            return Ok(None);
+        };
+        let subject_name = subject_ident.as_str(syntax);
+        let Some(subject) = param_names.iter().position(|&name| name == subject_name) else {
+            return Ok(None);
+        };
+        let TypeInfo::PlainData {
+            decl: data_decl,
+            shape,
+        } = &param_infos[subject]
+        else {
+            return Ok(None);
+        };
+        let data_decl = *data_decl;
+        let shape = shape.clone();
+        let Some(subject_sym) = param_syms[subject] else {
+            return Ok(None);
+        };
+        let Some(item_h) = self.context.item_for_symbol(subject_sym) else {
+            return Ok(None);
+        };
+        let Item::Data(data_def) = syntax.items.item(item_h) else {
+            return Ok(None);
+        };
+        let variants: Vec<_> = syntax
+            .items
+            .data_members(data_def.members)
+            .iter()
+            .filter_map(|member| match member {
+                DataMember::Variant(variant) => Some(variant),
+                DataMember::Field(_) | DataMember::Retired(_) => None,
+            })
+            .collect();
+        if variants.len() != shape.cases() {
+            return Ok(None);
+        }
+        let count = param_names.len();
+        let others: Vec<usize> = (0..count).filter(|&index| index != subject).collect();
+        let rest = others.len() as u32;
+        let mut landing = ret_ty;
+        for &other_index in others.iter().rev() {
+            landing = self.signature.arena.insert(Term::Pi {
+                domain: param_domains[other_index],
+                codomain: landing,
+            });
+        }
+        let motive = self.signature.arena.insert(Term::Lambda {
+            domain: param_domains[subject],
+            body: landing,
+        });
+        let mut branches = Vec::with_capacity(shape.cases());
+        for (case_index, variant) in variants.iter().enumerate() {
+            let expected_variant = (subject_sym, case_index as u32);
+            let Some(arm) = find_variant_arm(self.context, &selection.arms, expected_variant)
+            else {
+                return Ok(None);
+            };
+            let Some(target_expr) = arm.value else {
+                return Ok(None);
+            };
+            let payload_fields = syntax.items.data_payload_fields(variant.payload);
+            if payload_fields.len() != shape.arity(case_index) as usize {
+                return Ok(None);
+            }
+            let case_value =
+                shape.case_value(&mut self.signature.arena, data_decl, case_index, rest);
+            let mut branch_env: Vec<(&'syntax str, TermHandle)> =
+                Vec::with_capacity(count + payload_fields.len());
+            branch_env.push((param_names[subject], case_value));
+            for (pos, &other_index) in others.iter().enumerate() {
+                branch_env.push((
+                    param_names[other_index],
+                    self.var_term(others.len() - 1 - pos),
+                ));
+            }
+            let mut recursive_fields = Vec::new();
+            let mut case_saved_fields = Vec::with_capacity(payload_fields.len());
+            for (field_idx, payload_field) in payload_fields.iter().enumerate() {
+                let field_term = shape.field(
+                    &mut self.signature.arena,
+                    case_index,
+                    field_idx as u32,
+                    rest,
+                );
+                case_saved_fields.push((payload_field.name.as_str(syntax), field_term));
+                if let Some(ih_term) = shape.hypothesis(
+                    &mut self.signature.arena,
+                    case_index,
+                    field_idx as u32,
+                    rest,
+                ) {
+                    recursive_fields.push((field_term, ih_term));
+                }
+            }
+            if let MatchPattern::Destructure(destructure) = &arm.pattern {
+                for (pos, field_pattern) in syntax
+                    .expressions
+                    .match_fields(destructure.fields)
+                    .iter()
+                    .enumerate()
+                {
+                    let field_name = field_pattern.member.as_str(syntax);
+                    let field_idx = if field_name.is_empty() {
+                        if pos < payload_fields.len() {
+                            pos
+                        } else {
+                            return Ok(None);
+                        }
+                    } else if let Some(found) = payload_fields
+                        .iter()
+                        .position(|field| field.name.as_str(syntax) == field_name)
+                    {
+                        found
+                    } else {
+                        return Ok(None);
+                    };
+                    if let MatchFieldAction::Bind(ident) = &field_pattern.action {
+                        branch_env.push((ident.as_str(syntax), case_saved_fields[field_idx].1));
+                    }
+                }
+            }
+            let prev_rec = self.active_recursion.replace(ActiveRecursion {
+                machine_sym: sym,
+                subject_param: subject,
+                param_count: count,
+                recursive_fields,
+            });
+            let prev_saved = std::mem::replace(&mut self.saved_fields, case_saved_fields);
+            let lowered_branch = self.lower_expr(target_expr, &branch_env);
+            self.active_recursion = prev_rec;
+            self.saved_fields = prev_saved;
+            let Some(mut branch_body) = lowered_branch? else {
+                return Ok(None);
+            };
+            for &other_index in others.iter().rev() {
+                branch_body = self.signature.arena.insert(Term::Lambda {
+                    domain: param_domains[other_index],
+                    body: branch_body,
+                });
+            }
+            branches.push(shape.branch(
+                &mut self.signature.arena,
+                data_decl,
+                motive,
+                case_index,
+                branch_body,
+            ));
+        }
+        let subject_var = self.var_term(count - 1 - subject);
+        let induction = shape.induct(
+            &mut self.signature.arena,
+            data_decl,
+            motive,
+            &branches,
+            subject_var,
+        );
+        let other_vars: Vec<TermHandle> = others
+            .iter()
+            .map(|&other_index| self.var_term(count - 1 - other_index))
+            .collect();
+        let mut full_term = self.signature.arena.apply_arguments(induction, &other_vars);
+        for &domain in param_domains.iter().rev() {
+            full_term = self.signature.arena.insert(Term::Lambda {
+                domain,
+                body: full_term,
+            });
+        }
+        Ok(Some((
+            full_term,
+            FunctionCases {
+                data: data_decl,
+                subject: subject as u32,
+                arity: count as u32,
+                motive,
+                branches,
+            },
+        )))
     }
 
     /// Lowers a $k$-ary `Quotient::define` / `Quotient::lift` machine into a
@@ -3730,6 +4070,40 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
                     return Ok(None);
                 };
                 let call_args = syntax.expressions.expression_handles(call.arguments);
+                if let Some(rec) = self
+                    .active_recursion
+                    .as_ref()
+                    .filter(|rec| rec.machine_sym == callee_sym)
+                    .cloned()
+                {
+                    if call_args.len() != rec.param_count {
+                        return Ok(None);
+                    }
+                    let Some(subject_arg) = self.lower_expr(call_args[rec.subject_param], env)?
+                    else {
+                        return Ok(None);
+                    };
+                    let Some(&(_, ih_term)) = rec
+                        .recursive_fields
+                        .iter()
+                        .find(|&&(field_term, _)| field_term == subject_arg)
+                    else {
+                        return Ok(None);
+                    };
+                    let mut other_args = Vec::with_capacity(call_args.len().saturating_sub(1));
+                    for (arg_idx, &arg_h) in call_args.iter().enumerate() {
+                        if arg_idx == rec.subject_param {
+                            continue;
+                        }
+                        let Some(arg_term) = self.lower_expr(arg_h, env)? else {
+                            return Ok(None);
+                        };
+                        other_args.push(arg_term);
+                    }
+                    return Ok(Some(
+                        self.signature.arena.apply_arguments(ih_term, &other_args),
+                    ));
+                }
                 // Bundled `core/math/cauchy.omg` sequence primitives:
                 // `sample(s, n) = s n`, `apply(f, n) = f n`,
                 // `pack::<RationalFunction, apply>(from_function(f)) = f`.
@@ -4063,6 +4437,20 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
             }
             ExpressionNode::Member(member_h) => {
                 let member_expr = syntax.expressions.member(*member_h);
+                if matches!(
+                    syntax.expressions.expression(member_expr.receiver),
+                    ExpressionNode::SavedSubject(_)
+                ) {
+                    let member_name = member_expr.member.as_str(syntax);
+                    if let Some(&(_, term)) = self
+                        .saved_fields
+                        .iter()
+                        .rev()
+                        .find(|(k, _)| *k == member_name)
+                    {
+                        return Ok(Some(term));
+                    }
+                }
                 if let Some(recv_sym) =
                     data_symbol_of_expression(self.context, member_expr.receiver)
                     && let Some(recv_info) = self.lower_data_symbol(recv_sym)?
@@ -4160,8 +4548,31 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
                 }
                 Ok(None)
             }
+            ExpressionNode::Block(block) => {
+                if !block.tail.is_valid() {
+                    return Ok(None);
+                }
+                let mut block_env: Vec<(&str, TermHandle)> = env.to_vec();
+                for &stmt_h in syntax.statements.block_statements(block.statements) {
+                    let StatementNode::LocalData(local_h) = syntax.statements.statement(stmt_h)
+                    else {
+                        return Ok(None);
+                    };
+                    let local = syntax.statements.local_data(*local_h);
+                    if !local.initial_value.is_valid() {
+                        return Ok(None);
+                    }
+                    let local_name = local.name.as_str(syntax);
+                    let Some(val) = self.lower_expr(local.initial_value, &block_env)? else {
+                        return Ok(None);
+                    };
+                    if local_name != "_" {
+                        block_env.push((local_name, val));
+                    }
+                }
+                self.lower_expr(block.tail, &block_env)
+            }
             ExpressionNode::Match(_)
-            | ExpressionNode::Block(_)
             | ExpressionNode::SavedSubject(_)
             | ExpressionNode::ArrayLiteral(_)
             | ExpressionNode::Atomic(_)
@@ -4739,14 +5150,17 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
         matches.into_iter().map(|(_, stmt)| stmt).collect()
     }
 
-    /// Lowers a single proof-citation call expression inside a representative or
-    /// direct quotient theorem body into checked `Citation`s (one per ensures
-    /// clause of the callee). Fails closed if the callee cannot be verified as
-    /// a checked theorem in `self.signature`.
-    fn lower_body_citation_call(
+    /// Lowers a single proof-citation call expression inside a representative,
+    /// direct, or structurally inductive quotient theorem body into checked
+    /// `Citation`s (one per ensures clause of the callee, or
+    /// `Evidence::Hypothesis` for a direct recursive call on a constructor
+    /// field). Fails closed if the callee cannot be verified as a checked
+    /// theorem in `self.signature`.
+    fn lower_body_citation_call_with_self(
         &mut self,
         expr: ExpressionHandle,
         env: &[(&str, TermHandle)],
+        self_ind: Option<&SelfInduction<'_>>,
     ) -> Checked<Vec<Citation>> {
         let syntax = self.context.syntax;
         let call = syntax
@@ -4755,10 +5169,49 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
             .ok_or_else(|| self.fail("unsupported statement in quotient theorem body"))?;
         let callee_sym = call_target_machine_symbol(self.context, expr, call)
             .ok_or_else(|| self.fail("unresolved citation in quotient theorem body"))?;
+        let call_args = syntax.expressions.expression_handles(call.arguments);
+        if let Some(ind) = self_ind
+            && callee_sym == ind.theorem_sym
+        {
+            if call_args.len() != ind.param_count {
+                return Err(self.fail(
+                    "recursive theorem citation argument count does not match theorem formals",
+                ));
+            }
+            let mut lowered_args = Vec::with_capacity(call_args.len());
+            for &arg_h in call_args {
+                let lowered = self.lower_expr(arg_h, env)?.ok_or_else(|| {
+                    self.fail("unsupported recursive citation argument in quotient theorem body")
+                })?;
+                lowered_args.push(lowered);
+            }
+            let subject_arg = lowered_args[ind.subject_idx];
+            let Some(&(_, field_idx)) = ind
+                .recursive_field_vars
+                .iter()
+                .find(|&&(field_var, _)| field_var == subject_arg)
+            else {
+                return Err(self.fail(
+                    "recursive theorem citation in quotient induction must pass a direct recursive field",
+                ));
+            };
+            let other_args: Vec<TermHandle> = lowered_args
+                .into_iter()
+                .enumerate()
+                .filter_map(|(idx, arg)| (idx != ind.subject_idx).then_some(arg))
+                .collect();
+            return Ok(vec![Citation {
+                evidence: Evidence::Hypothesis {
+                    field: field_idx,
+                    at: None,
+                },
+                arguments: other_args,
+                descent: None,
+            }]);
+        }
         let callee_stmts = self
             .ensure_cited_theorem(callee_sym)?
             .ok_or_else(|| self.fail("quotient theorem cites an unverified machine"))?;
-        let call_args = syntax.expressions.expression_handles(call.arguments);
         let mut arguments = Vec::with_capacity(call_args.len());
         for &arg_h in call_args {
             let lowered = self.lower_expr(arg_h, env)?.ok_or_else(|| {
@@ -4801,6 +5254,15 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
         theorem_state: &'syntax State,
         formal_env: &[(&'syntax str, TermHandle)],
     ) -> Checked<(Vec<Citation>, Option<TermHandle>)> {
+        self.lower_theorem_body_citations_with_self(theorem_state, formal_env, None)
+    }
+
+    fn lower_theorem_body_citations_with_self(
+        &mut self,
+        theorem_state: &'syntax State,
+        formal_env: &[(&'syntax str, TermHandle)],
+        self_ind: Option<&SelfInduction<'_>>,
+    ) -> Checked<(Vec<Citation>, Option<TermHandle>)> {
         let syntax = self.context.syntax;
         let unit_return = returns_unit(syntax, theorem_state);
         let statements = syntax.items.statements(theorem_state.statements);
@@ -4817,8 +5279,11 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
                     }
                     let local_name = local.name.as_str(syntax);
                     if self.is_proof_machine_call(local.initial_value) {
-                        citations
-                            .extend(self.lower_body_citation_call(local.initial_value, &body_env)?);
+                        citations.extend(self.lower_body_citation_call_with_self(
+                            local.initial_value,
+                            &body_env,
+                            self_ind,
+                        )?);
                     }
                     if local_name != "_"
                         && let Some(val) = self.lower_expr(local.initial_value, &body_env)?
@@ -4827,12 +5292,17 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
                     }
                 }
                 StatementNode::Call(call_stmt) => {
-                    citations
-                        .extend(self.lower_body_citation_call(call_stmt.expression, &body_env)?);
+                    citations.extend(self.lower_body_citation_call_with_self(
+                        call_stmt.expression,
+                        &body_env,
+                        self_ind,
+                    )?);
                 }
                 StatementNode::Expression(expr) => {
                     if self.is_proof_machine_call(*expr) {
-                        citations.extend(self.lower_body_citation_call(*expr, &body_env)?);
+                        citations.extend(
+                            self.lower_body_citation_call_with_self(*expr, &body_env, self_ind)?,
+                        );
                         if !unit_return && is_last {
                             return_value = self.lower_expr(*expr, &body_env)?;
                         }
@@ -4842,14 +5312,24 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
                         })?;
                         return_value = Some(lowered);
                     } else {
-                        citations.extend(self.lower_body_citation_call(*expr, &body_env)?);
+                        citations.extend(
+                            self.lower_body_citation_call_with_self(*expr, &body_env, self_ind)?,
+                        );
                     }
                 }
                 StatementNode::Assignment(assign) => {
-                    citations.extend(self.lower_body_citation_call(assign.value, &body_env)?);
+                    citations.extend(self.lower_body_citation_call_with_self(
+                        assign.value,
+                        &body_env,
+                        self_ind,
+                    )?);
                 }
                 StatementNode::ProofOutputBindingStatement(binding) => {
-                    citations.extend(self.lower_body_citation_call(binding.call, &body_env)?);
+                    citations.extend(self.lower_body_citation_call_with_self(
+                        binding.call,
+                        &body_env,
+                        self_ind,
+                    )?);
                 }
                 StatementNode::Transition(trans_h) if !unit_return && is_last => {
                     let trans = syntax.statements.transition(*trans_h);
@@ -4864,7 +5344,9 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
                     .flatten()
                     .ok_or_else(|| self.fail("unsupported statement in quotient theorem body"))?;
                     if self.is_proof_machine_call(ret_expr) {
-                        citations.extend(self.lower_body_citation_call(ret_expr, &body_env)?);
+                        citations.extend(
+                            self.lower_body_citation_call_with_self(ret_expr, &body_env, self_ind)?,
+                        );
                     }
                     let lowered = self.lower_expr(ret_expr, &body_env)?.ok_or_else(|| {
                         self.fail("unsupported return expression in quotient theorem body")
@@ -4883,7 +5365,9 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
                     }
                     .ok_or_else(|| self.fail("unsupported statement in quotient theorem body"))?;
                     if self.is_proof_machine_call(ret_expr) {
-                        citations.extend(self.lower_body_citation_call(ret_expr, &body_env)?);
+                        citations.extend(
+                            self.lower_body_citation_call_with_self(ret_expr, &body_env, self_ind)?,
+                        );
                     }
                     let lowered = self.lower_expr(ret_expr, &body_env)?.ok_or_else(|| {
                         self.fail("unsupported return expression in quotient theorem body")
@@ -5101,6 +5585,8 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
         let theorem_origin = crate::SourceOrigin::of(theorem_machine.name.source_span());
         let n = param_handles.len();
         let mut formals = Vec::with_capacity(n);
+        let mut formal_infos = Vec::with_capacity(n);
+        let mut formal_syms = Vec::with_capacity(n);
         let mut formal_names = Vec::with_capacity(n);
         let mut env: Vec<(&'syntax str, TermHandle)> = Vec::with_capacity(n);
         for (idx, &param_h) in param_handles.iter().enumerate() {
@@ -5119,6 +5605,8 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
                 ));
             };
             formals.push(info.term(&mut self.signature.arena));
+            formal_infos.push(info);
+            formal_syms.push(data_symbol(self.context, param.type_reference));
             let name = param.name.as_str(syntax);
             formal_names.push(Box::from(name));
             env.push((name, self.var_term(n - 1 - idx)));
@@ -5126,7 +5614,8 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
 
         // Lower `requires` premises first (they cannot reference `result`),
         // then lower the body to obtain both citations and any pure `result`
-        // term, and finally lower all `ensures` conclusions with `result` bound.
+        // term (or structural induction cases), and finally lower all `ensures`
+        // conclusions with `result` bound.
         let mut premises = Vec::new();
         let mut ensures_exprs = Vec::new();
         for &(ref kind, expr) in &facts {
@@ -5162,10 +5651,36 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
 
         // Lower every body citation BEFORE emitting `stmt_decl` so every cited
         // helper theorem precedes this theorem in `self.signature`.
+        let saved_fields = std::mem::take(&mut self.saved_fields);
         self.active_theorems.push(theorem_sym);
-        let body_result = self.lower_theorem_body_citations(theorem_state, &env);
-        self.active_theorems.pop();
-        let (base_citations, return_value) = body_result?;
+        let inductive_cases_result = self.lower_theorem_inductive_cases(
+            theorem_sym,
+            theorem_machine,
+            theorem_state,
+            &formal_infos,
+            &formal_syms,
+            &formal_names,
+            &env,
+        );
+        let (inductive_cases, base_citations, return_value) = match inductive_cases_result {
+            Ok(Some(cases_spec)) => {
+                self.active_theorems.pop();
+                self.saved_fields = saved_fields;
+                (Some(cases_spec), Vec::new(), None)
+            }
+            Ok(None) => {
+                let body_result = self.lower_theorem_body_citations(theorem_state, &env);
+                self.active_theorems.pop();
+                self.saved_fields = saved_fields;
+                let (citations, ret) = body_result?;
+                (None, citations, ret)
+            }
+            Err(err) => {
+                self.active_theorems.pop();
+                self.saved_fields = saved_fields;
+                return Err(err);
+            }
+        };
 
         let mut ensures_env = env;
         if let Some(ret_term) = return_value {
@@ -5195,55 +5710,70 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
         let name: Box<str> = Box::from(theorem_machine.name.as_str(syntax));
         let mut emitted_stmts = Vec::with_capacity(goals.len());
         for (clause_idx, (goal, goal_expr)) in goals.into_iter().enumerate() {
-            let mut citations = base_citations.clone();
-            // Pointwise citation lifting: if a theorem cites a premise-free law at
-            // trailing formal parameter(s) that do not appear in its own premises
-            // or goal (for example `sum_commutes(left, right, index)` citing
-            // `sum_swap_at(left, right, index)` for a `Pointwise` goal), also supply
-            // the partial application `callee(fixed_args...)` so Stage 06 can match
-            // the universally quantified `Pi` goal directly.
-            let mut pointwise_citations = Vec::new();
-            for citation in &citations {
-                let Evidence::Statement(cited_stmt) = citation.evidence else {
-                    continue;
-                };
-                let cited_has_premises = self
-                    .signature
-                    .laws
-                    .iter()
-                    .find(|law| law.statement == cited_stmt)
-                    .is_none_or(|law| !law.premises.is_empty());
-                if cited_has_premises || citation.arguments.is_empty() {
-                    continue;
+            let proof = if let Some((formal, data, ref cases)) = inductive_cases {
+                LawProof::Cases {
+                    formal,
+                    data,
+                    cases: cases.clone(),
+                    mutual: Vec::new(),
                 }
-                let mut trailing = 0usize;
-                let mut seen_vars = Vec::new();
-                for &arg in citation.arguments.iter().rev() {
-                    let Term::Variable(var_idx) = self.signature.arena.get(arg) else {
-                        break;
+            } else {
+                let mut citations = base_citations.clone();
+                // Pointwise citation lifting: if a theorem cites a premise-free law at
+                // trailing formal parameter(s) that do not appear in its own premises
+                // or goal (for example `sum_commutes(left, right, index)` citing
+                // `sum_swap_at(left, right, index)` for a `Pointwise` goal), also supply
+                // the partial application `callee(fixed_args...)` so Stage 06 can match
+                // the universally quantified `Pi` goal directly.
+                let mut pointwise_citations = Vec::new();
+                for citation in &citations {
+                    let Evidence::Statement(cited_stmt) = citation.evidence else {
+                        continue;
                     };
-                    if (var_idx as usize) >= n
-                        || seen_vars.contains(&var_idx)
-                        || self.signature.arena.contains_free_variable(goal, var_idx)
-                        || premises
-                            .iter()
-                            .any(|&p| self.signature.arena.contains_free_variable(p, var_idx))
-                    {
-                        break;
+                    let cited_has_premises = self
+                        .signature
+                        .laws
+                        .iter()
+                        .find(|law| law.statement == cited_stmt)
+                        .is_none_or(|law| !law.premises.is_empty());
+                    if cited_has_premises || citation.arguments.is_empty() {
+                        continue;
                     }
-                    seen_vars.push(var_idx);
-                    trailing += 1;
+                    let mut trailing = 0usize;
+                    let mut seen_vars = Vec::new();
+                    for &arg in citation.arguments.iter().rev() {
+                        let Term::Variable(var_idx) = self.signature.arena.get(arg) else {
+                            break;
+                        };
+                        if (var_idx as usize) >= n
+                            || seen_vars.contains(&var_idx)
+                            || self.signature.arena.contains_free_variable(goal, var_idx)
+                            || premises
+                                .iter()
+                                .any(|&p| self.signature.arena.contains_free_variable(p, var_idx))
+                        {
+                            break;
+                        }
+                        seen_vars.push(var_idx);
+                        trailing += 1;
+                    }
+                    if trailing > 0 {
+                        pointwise_citations.push(Citation {
+                            evidence: citation.evidence,
+                            arguments: citation.arguments[..citation.arguments.len() - trailing]
+                                .to_vec(),
+                            descent: None,
+                        });
+                    }
                 }
-                if trailing > 0 {
-                    pointwise_citations.push(Citation {
-                        evidence: citation.evidence,
-                        arguments: citation.arguments[..citation.arguments.len() - trailing]
-                            .to_vec(),
-                        descent: None,
-                    });
-                }
-            }
-            citations.extend(pointwise_citations);
+                citations.extend(pointwise_citations);
+                LawProof::Direct(LawCase {
+                    citations,
+                    field_names: Vec::new(),
+                    source: Some(theorem_machine.name.source_span()),
+                    split: None,
+                })
+            };
 
             let stmt_ty = statement(self.signature, &formals, &premises, goal);
             let stmt_decl = self.signature.declarations.len() as u32;
@@ -5264,12 +5794,7 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
                 premises: premises.clone(),
                 goal,
                 declared: None,
-                proof: LawProof::Direct(LawCase {
-                    citations,
-                    field_names: Vec::new(),
-                    source: Some(theorem_machine.name.source_span()),
-                    split: None,
-                }),
+                proof,
                 formal_names: formal_names.clone(),
                 machine_name: name.clone(),
                 text: render_expr_text(syntax, goal_expr).into_boxed_str(),
@@ -5280,6 +5805,297 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
         self.theorem_statements
             .push((theorem_sym, emitted_stmts.clone()));
         Ok(Some(emitted_stmts))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn lower_theorem_inductive_cases(
+        &mut self,
+        theorem_sym: u32,
+        theorem_machine: &'syntax Machine,
+        theorem_state: &'syntax State,
+        formal_infos: &[TypeInfo],
+        formal_syms: &[Option<u32>],
+        formal_names: &[Box<str>],
+        outer_env: &[(&'syntax str, TermHandle)],
+    ) -> Checked<Option<(u32, u32, Vec<LawCase>)>> {
+        let syntax = self.context.syntax;
+        if !returns_unit(syntax, theorem_state) {
+            return Ok(None);
+        }
+        let stmts = syntax.items.statements(theorem_state.statements);
+        let Some(selection) = terminal_dispatch_selection(syntax, stmts) else {
+            return Ok(None);
+        };
+        let Some(subject_expr) = selection.subject else {
+            return Ok(None);
+        };
+        let ExpressionNode::Name { members, .. } = syntax.expressions.expression(subject_expr)
+        else {
+            return Ok(None);
+        };
+        let [subject_ident] = syntax.expressions.identifier_path_members(*members) else {
+            return Ok(None);
+        };
+        let subject_name = subject_ident.as_str(syntax);
+        let Some(subject_idx) = formal_names
+            .iter()
+            .position(|name| name.as_ref() == subject_name)
+        else {
+            return Ok(None);
+        };
+        let TypeInfo::PlainData {
+            decl: data_decl,
+            shape,
+        } = &formal_infos[subject_idx]
+        else {
+            return Ok(None);
+        };
+        let data_decl = *data_decl;
+        let shape = shape.clone();
+        let Some(subject_sym) = formal_syms[subject_idx] else {
+            return Ok(None);
+        };
+        let Some(item_h) = self.context.item_for_symbol(subject_sym) else {
+            return Ok(None);
+        };
+        let Item::Data(data_def) = syntax.items.item(item_h) else {
+            return Ok(None);
+        };
+        let variants: Vec<_> = syntax
+            .items
+            .data_members(data_def.members)
+            .iter()
+            .filter_map(|member| match member {
+                DataMember::Variant(variant) => Some(variant),
+                DataMember::Field(_) | DataMember::Retired(_) => None,
+            })
+            .collect();
+        if variants.len() != shape.cases() {
+            return Ok(None);
+        }
+        let n = formal_names.len();
+        let mut leading_env: Vec<(&'syntax str, TermHandle)> = outer_env.to_vec();
+        let mut leading_locals: Vec<(&'syntax str, TermHandle)> = Vec::new();
+        let mut leading_citations: Vec<Citation> = Vec::new();
+        for &stmt_h in &stmts[..selection.leading_count] {
+            match syntax.statements.statement(stmt_h) {
+                StatementNode::LocalData(local_h) => {
+                    let local = syntax.statements.local_data(*local_h);
+                    if !local.initial_value.is_valid() {
+                        continue;
+                    }
+                    let local_name = local.name.as_str(syntax);
+                    if self.is_proof_machine_call(local.initial_value) {
+                        leading_citations.extend(self.lower_body_citation_call_with_self(
+                            local.initial_value,
+                            &leading_env,
+                            None,
+                        )?);
+                    }
+                    if local_name != "_"
+                        && let Some(val) = self.lower_expr(local.initial_value, &leading_env)?
+                    {
+                        leading_env.push((local_name, val));
+                        leading_locals.push((local_name, val));
+                    }
+                }
+                StatementNode::Call(call_stmt) => {
+                    leading_citations.extend(self.lower_body_citation_call_with_self(
+                        call_stmt.expression,
+                        &leading_env,
+                        None,
+                    )?);
+                }
+                _ => {
+                    return Err(
+                        self.fail("unsupported leading statement before quotient induction")
+                    );
+                }
+            }
+        }
+        let mut cases = Vec::with_capacity(shape.cases());
+        for (case_index, variant) in variants.iter().enumerate() {
+            let expected_variant = (subject_sym, case_index as u32);
+            let arm = find_variant_arm(self.context, &selection.arms, expected_variant)
+                .ok_or_else(|| {
+                    self.fail("missing variant case in quotient structural induction")
+                })?;
+            let payload_fields = syntax.items.data_payload_fields(variant.payload);
+            let arity = shape.arity(case_index) as usize;
+            if payload_fields.len() != arity {
+                return Err(self.fail("mismatched variant arity in quotient structural induction"));
+            }
+            let mut case_env: Vec<(&'syntax str, TermHandle)> =
+                Vec::with_capacity(n + leading_locals.len() + arity);
+            for (idx, &(fname, _)) in outer_env.iter().enumerate() {
+                case_env.push((fname, self.var_term(n + arity - 1 - idx)));
+            }
+            for &(lname, lval) in &leading_locals {
+                let shifted = if arity == 0 {
+                    lval
+                } else {
+                    shift(&mut self.signature.arena, lval, 0, arity as u32)
+                };
+                case_env.push((lname, shifted));
+            }
+            let mut case_saved_fields = Vec::with_capacity(arity);
+            let mut recursive_field_vars = Vec::new();
+            let mut field_names: Vec<Box<str>> = Vec::with_capacity(arity);
+            for (field_idx, payload_field) in payload_fields.iter().enumerate() {
+                let field_var = self.var_term(arity - 1 - field_idx);
+                let field_name = payload_field.name.as_str(syntax);
+                case_saved_fields.push((field_name, field_var));
+                field_names.push(Box::from(field_name));
+                if shape
+                    .hypothesis(&mut self.signature.arena, case_index, field_idx as u32, 0)
+                    .is_some()
+                {
+                    recursive_field_vars.push((field_var, field_idx as u32));
+                }
+            }
+            if let MatchPattern::Destructure(destructure) = &arm.pattern {
+                for (pos, field_pattern) in syntax
+                    .expressions
+                    .match_fields(destructure.fields)
+                    .iter()
+                    .enumerate()
+                {
+                    let field_name = field_pattern.member.as_str(syntax);
+                    let field_idx = if field_name.is_empty() {
+                        if pos < arity {
+                            pos
+                        } else {
+                            return Err(self.fail(
+                                "invalid positional pattern field in quotient structural induction",
+                            ));
+                        }
+                    } else if let Some(found) = payload_fields
+                        .iter()
+                        .position(|field| field.name.as_str(syntax) == field_name)
+                    {
+                        found
+                    } else {
+                        return Err(
+                            self.fail("unknown pattern field in quotient structural induction")
+                        );
+                    };
+                    if let MatchFieldAction::Bind(ident) = &field_pattern.action {
+                        let bound_name = ident.as_str(syntax);
+                        case_env.push((bound_name, case_saved_fields[field_idx].1));
+                        field_names[field_idx] = Box::from(bound_name);
+                    }
+                }
+            }
+            let mut case_citations: Vec<Citation> = leading_citations
+                .iter()
+                .map(|citation| Citation {
+                    evidence: citation.evidence,
+                    arguments: citation
+                        .arguments
+                        .iter()
+                        .map(|&arg| {
+                            if arity == 0 {
+                                arg
+                            } else {
+                                shift(&mut self.signature.arena, arg, 0, arity as u32)
+                            }
+                        })
+                        .collect(),
+                    descent: citation.descent,
+                })
+                .collect();
+            let self_ind = SelfInduction {
+                theorem_sym,
+                subject_idx,
+                param_count: n,
+                recursive_field_vars: &recursive_field_vars,
+            };
+            let prev_saved = std::mem::replace(&mut self.saved_fields, case_saved_fields);
+            let arm_result: Checked<Vec<Citation>> = match arm.value {
+                None => Ok(Vec::new()),
+                Some(arm_expr) => {
+                    if let ExpressionNode::Call(call) = syntax.expressions.expression(arm_expr) {
+                        let callee_name = if !call.target.as_str(syntax).is_empty() {
+                            call.target.as_str(syntax)
+                        } else if call.callee.is_valid()
+                            && let ExpressionNode::Name { members, .. } =
+                                syntax.expressions.expression(call.callee)
+                            && let [ident] = syntax.expressions.identifier_path_members(*members)
+                        {
+                            ident.as_str(syntax)
+                        } else {
+                            ""
+                        };
+                        if !callee_name.is_empty()
+                            && let Some(nested) = theorem_machine
+                                .nested_machines
+                                .handles()
+                                .filter_map(|item_handle| match syntax.items.item(item_handle) {
+                                    Item::Machine(nested_machine) => Some(nested_machine),
+                                    _ => None,
+                                })
+                                .find(|nested| nested.name.as_str(syntax) == callee_name)
+                            && let Some(nested_state) = entry(syntax, nested)
+                        {
+                            let arg_handles = syntax.expressions.expression_handles(call.arguments);
+                            let nested_params =
+                                syntax.items.state_parameters(nested_state.parameters);
+                            if nested_params.len() != arg_handles.len() {
+                                Err(self.fail(
+                                    "nested induction case argument count does not match parameters",
+                                ))
+                            } else {
+                                let mut nested_env: Vec<(&'syntax str, TermHandle)> =
+                                    Vec::with_capacity(nested_params.len());
+                                let mut args_ok = true;
+                                for (&param_h, &arg_h) in
+                                    nested_params.iter().zip(arg_handles.iter())
+                                {
+                                    let param = syntax.items.state_parameter(param_h);
+                                    if let Some(val) = self.lower_expr(arg_h, &case_env)? {
+                                        nested_env.push((param.name.as_str(syntax), val));
+                                    } else {
+                                        args_ok = false;
+                                        break;
+                                    }
+                                }
+                                if args_ok {
+                                    let (nested_citations, _) = self
+                                        .lower_theorem_body_citations_with_self(
+                                            nested_state,
+                                            &nested_env,
+                                            Some(&self_ind),
+                                        )?;
+                                    Ok(nested_citations)
+                                } else {
+                                    Err(self.fail(
+                                        "unsupported nested induction case argument in quotient theorem",
+                                    ))
+                                }
+                            }
+                        } else {
+                            self.lower_body_citation_call_with_self(
+                                arm_expr,
+                                &case_env,
+                                Some(&self_ind),
+                            )
+                        }
+                    } else {
+                        Err(self
+                            .fail("unsupported transition arm in quotient structural induction"))
+                    }
+                }
+            };
+            self.saved_fields = prev_saved;
+            case_citations.extend(arm_result?);
+            cases.push(LawCase {
+                citations: case_citations,
+                field_names,
+                source: Some(arm.source_span),
+                split: None,
+            });
+        }
+        Ok(Some((subject_idx as u32, data_decl, cases)))
     }
 }
 
