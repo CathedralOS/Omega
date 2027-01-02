@@ -739,3 +739,145 @@ public machine test_unit_variant_const_generic_argument_retention_and_refusals(
     |typing|::typed_syntax_side_table_release(move typed);
     |trees|::syntax_tree_tables_release(move tables);
 }
+
+// Data fields can carry constrained types (e.g. `Header in Valid`) and slices (`[u8]`).
+public machine test_field_identity_encodes_constrained_and_slice_field_types(
+    product: @mutable |symbols|::ResolvedSyntaxSideTable
+)
+    satisfies QueryIdentityTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let pool: @[u8] = "/p/packet.omgpublic data Packet { hdr: Header in Valid; bytes: [u8]; }";
+    check(pool.length == 70u64);
+    mutable file: |custody|::SourceFile;
+    file.origin = |custody|::SOURCE_ORIGIN_USER;
+    file.dependency_scope = |provenance|::DEP_SCOPE_PRODUCT;
+    file.source_id.index = 4;
+    file.has_package_identity = true;
+    file.package_identity.digest[0] = 1;
+    file.source = |custody|::TextSpan { start: 13, len: 57 };
+    file.path = |custody|::TextSpan { start: 0, len: 13 };
+    file.package_root = |custody|::TextSpan { start: 0, len: 2 };
+
+    mutable tables: |trees|::SyntaxTreeTables = create_tables();
+    |trees|::clear(@mutable tables);
+    _ = |retained|::owner_retain(@mutable tables.text, 7, 0, 57);
+    let span1: |syntax|::PageHandleSpan = |syntax|::PageHandleSpan {
+        start: |syntax|::PageHandle { arena_index: 1, generation: 7 },
+        count: 1
+    };
+    let span2: |syntax|::PageHandleSpan = |syntax|::PageHandleSpan {
+        start: |syntax|::PageHandle { arena_index: 2, generation: 7 },
+        count: 1
+    };
+    let span3: |syntax|::PageHandleSpan = |syntax|::PageHandleSpan {
+        start: |syntax|::PageHandle { arena_index: 3, generation: 7 },
+        count: 1
+    };
+    let two_members: |syntax|::PageHandleSpan = |syntax|::PageHandleSpan {
+        start: |syntax|::PageHandle { arena_index: 1, generation: 7 },
+        count: 2
+    };
+    let definition: |declarations|::DataDefinition = |declarations|::DataDefinition { is_public: true, name: name(12, 18), members: two_members, .. };
+    tables.type_references.used = 3;
+    |types|::tref_names_set(@mutable tables.type_references, 0, name(26, 32));
+    |types|::tref_names_set(@mutable tables.type_references, 1, name(36, 41));
+    |types|::tref_names_set(@mutable tables.type_references, 2, name(51, 53));
+    tables.type_references.constraint_count = 1;
+    |types|::tref_constraints_set(@mutable tables.type_references, 0, |types|::DomainConstraint { name: |types|::StaticName { path: span2,.. },.. });
+    let header_ref: |syntax|::PageHandle = |types|::insert(
+        @mutable tables.type_references,
+        7,
+        |types|::TypeReferenceNode::Named { name: |types|::StaticName { path: span1,.. } }
+    );
+    let constrained_ref: |syntax|::PageHandle = |types|::insert(
+        @mutable tables.type_references,
+        7,
+        |types|::TypeReferenceNode::Constrained { base_type: header_ref, constraints: span1 }
+    );
+    let u8_ref: |syntax|::PageHandle = |types|::insert(
+        @mutable tables.type_references,
+        7,
+        |types|::TypeReferenceNode::Named { name: |types|::StaticName { path: span3,.. } }
+    );
+    let slice_ref: |syntax|::PageHandle = |types|::insert(@mutable tables.type_references, 7, |types|::TypeReferenceNode::Slice { element_type: u8_ref });
+    tables.data_member_count = 2;
+    |trees|::tables_data_members_set(
+        @mutable tables,
+        0,
+        |declarations|::DataMember::Field {
+            value: |declarations|::DataField { name: name(21, 24), type_reference: constrained_ref, .. }
+        }
+    );
+    |trees|::tables_data_members_set(
+        @mutable tables,
+        1,
+        |declarations|::DataMember::Field {
+            value: |declarations|::DataField { name: name(43, 48), type_reference: slice_ref, .. }
+        }
+    );
+
+    let owner: u32 = insert(product, "Packet", |symbols|::ROOT_SYMBOL, |symbols|::KIND_DATA, 0, 12);
+    let field_hdr: u32 = insert(product, "hdr", owner, |symbols|::KIND_FIELD, 0, 21);
+    let field_bytes: u32 = insert(product, "bytes", owner, |symbols|::KIND_FIELD, 1, 43);
+    let header_sym: u32 = insert(product, "Header", |symbols|::ROOT_SYMBOL, |symbols|::KIND_DATA, 1, 26);
+    let valid_sym: u32 = insert(product, "Header::Valid", |symbols|::ROOT_SYMBOL, |symbols|::KIND_DOMAIN, 2, 36);
+    let u8_id: u32 = |symbols|::find_child_by_name_and_kind(
+        product,
+        |symbols|::ROOT_SYMBOL,
+        |symbols|::lookup_name_id(@product.names, "u8"),
+        |symbols|::KIND_BUILTIN_TYPE
+    );
+    check(owner > 0 && field_hdr > 0 && field_bytes > 0 && header_sym > 0 && valid_sym > 0 && u8_id > 0);
+    product.active_module = |symbols|::ROOT_SYMBOL;
+    product.has_file_selection = true;
+    |symbols|::module_filename_set(product, 0, |symbols|::intern_name(@mutable product.names, "packet.omg"));
+    check(|symbols|::domain_push(
+        product,
+        |symbols|::MembershipDomain {
+            symbol: valid_sym,
+            owner_name: |symbols|::lookup_name_id(@product.names, "Header"),
+            owner_scope: |symbols|::ROOT_SYMBOL,
+            leaf_name: |symbols|::intern_name(@mutable product.names, "Valid"),
+            ..
+        }
+    ));
+
+    mutable typed: |typing|::TypedSyntaxSideTable = create_typed();
+    |typing|::init_typed_side_table(@mutable typed);
+    check(|symbols|::ensure_type_sym_len(product, 4u64));
+    check(|typing|::ensure_type_ref_len(@mutable typed, 4u64));
+    let header_ty: u32 = |typing|::intern_type(@mutable typed.pool, |typing|::TY_KIND_DATA, header_sym, 0, 0);
+    let slice_ty: u32 = |typing|::intern_type(@mutable typed.pool, |typing|::TY_KIND_SLICE, |typing|::TYPE_U8, 0, 0);
+    |symbols|::type_syms_set(product, 0, header_sym);
+    |symbols|::type_syms_set(product, 2, u8_id);
+    |typing|::sym_types_set(@mutable typed, (u8_id - 1) as u64, |typing|::TYPE_U8);
+    |typing|::sym_types_set(@mutable typed, (header_sym - 1) as u64, header_ty);
+    |typing|::sym_types_set(@mutable typed, (owner - 1) as u64, |typing|::intern_type(@mutable typed.pool, |typing|::TY_KIND_DATA, owner, 0, 0));
+    |typing|::sym_types_set(@mutable typed, (field_hdr - 1) as u64, header_ty);
+    |typing|::sym_types_set(@mutable typed, (field_bytes - 1) as u64, slice_ty);
+    |typing|::type_ref_types_set(@mutable typed, 0, header_ty);
+    |typing|::type_ref_types_set(@mutable typed, 1, header_ty);
+    |typing|::type_ref_types_set(@mutable typed, 2, |typing|::TYPE_U8);
+    |typing|::type_ref_types_set(@mutable typed, 3, slice_ty);
+
+    mutable rows: [|answers|::Declaration; 3];
+    mutable arena: [u8; 2048];
+    check(|identities|::prepare_member(@file, pool, product, @typed, @tables, definition, field_hdr, @mutable rows[..], @mutable arena[..]) == 2);
+    check(equal(
+        @arena[..],
+        rows[1].qualified_type,
+        "constrained(named(name(nominal\\(package-owner\\(32:0100000000000000000000000000000000000000000000000000000000000000\\)\\,path\\(packet.omg::Header\\)\\))),declared-domain(name(declared-domain\\(name\\(nominal\\\\\\(package-owner\\\\\\(32:0100000000000000000000000000000000000000000000000000000000000000\\\\\\)\\\\\\,path\\\\\\(packet.omg::Header::Valid\\\\\\)\\\\\\)\\)\\))))"
+    ));
+
+    check(|identities|::prepare_member(@file, pool, product, @typed, @tables, definition, field_bytes, @mutable rows[..], @mutable arena[..]) == 2);
+    check(equal(@arena[..], rows[1].qualified_type, "slice(named(name(compiler-type\\(atom\\(u8\\)\\))))"));
+
+    // Negative twin: unresolved domain attachment on constrained field fails closed.
+    |symbols|::symbol_parent_set(product, (valid_sym - 1) as u64, owner);
+    check(|identities|::prepare_member(@file, pool, product, @typed, @tables, definition, field_hdr, @mutable rows[..], @mutable arena[..]) == 0);
+
+    |typing|::typed_syntax_side_table_release(move typed);
+    |trees|::syntax_tree_tables_release(move tables);
+}

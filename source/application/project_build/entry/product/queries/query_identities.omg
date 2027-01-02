@@ -1,8 +1,10 @@
+use {system}/virtual_memory/virtual_memory.omg;
 // reflection/construction.rs and typed_trees_methods.rs. A local Product
 // declaration has a package identity and a file-relative declaration path.
 // The owner application is a separate normalized type. The host cannot
 // substitute its Build import alias for either spelling.
 use product/queries/query_answers.omg as answers;
+use product/queries/query_applications.omg as applications;
 use product/queries/query_nominal.omg as nominal_type;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {compiler_foundation}/semantic-records/source/source_records.omg as records;
@@ -112,6 +114,7 @@ public machine prepare(
     rows: @mutable [|answers|::Declaration],
     identities: @mutable [u8]
 ) -> bool8
+    reaches |virtual_memory|::OsPageMemory
     requires 2 <= rows.length
 {
     rows[0] = |answers|::Declaration { .. };
@@ -205,7 +208,9 @@ machine field(
     child: @mutable |answers|::Declaration,
     identities: @mutable [u8],
     writer: @mutable |encoding|::Writer
-) -> bool8 {
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
     let outcome: bool8 = match {
         slot >= |symbols|::SYMBOL_HANDLE_LIMIT || slot >= typed.sym_types.length || |symbols|::symbol_kind_get(product, slot) != |symbols|::KIND_FIELD -> false,
         !authored(value.name, file, source, generation, @product.names, |symbols|::symbol_name_get(product, slot)) -> false,
@@ -214,8 +219,9 @@ machine field(
             child.has_stable_number = value.identity.some;
             child.stable_number = value.identity.value;
             child.is_erased = value.is_erased == true;
-            child.qualified_type = |nominal_type|::parameter(
+            child.qualified_type = |applications|::parameter(
                 file,
+                source,
                 value.type_reference,
                 generation,
                 true,
@@ -245,6 +251,7 @@ public machine prepare_member(
     rows: @mutable [|answers|::Declaration],
     identities: @mutable [u8]
 ) -> u64
+    reaches |virtual_memory|::OsPageMemory
     requires 3 <= rows.length
 {
     rows[0] = |answers|::Declaration { .. };
@@ -310,6 +317,7 @@ machine payload_field(
     rows: @mutable [|answers|::Declaration],
     identities: @mutable [u8]
 ) -> u64
+    reaches |virtual_memory|::OsPageMemory
     requires 3 <= rows.length
 {
     let slot: u64 = (selected as u64) -| 1;

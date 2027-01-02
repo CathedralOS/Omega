@@ -8,11 +8,159 @@ use {compiler_foundation}/semantic-records/source/source_records.omg as records;
 use {psi_application_identity}/encoding.omg;
 use {source_admission}/custody.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {syntax_trees_text}/declarations.omg;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 use {syntax_trees_text}/storage/relocation.omg as syntax;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/types/types.omg;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typing;
+
+public const REGION_BINDER_LIMIT: u64 = 32u64;
+
+// Per-parameter first-seen schema region table mirroring Rust
+// `member_types.rs::Encoder::region_ordinal`. Each slot records the
+// validated source span of a lifetime argument or binder.
+public data RegionTable [copy] {
+    spans: [|syntax|::SyntaxSpan; REGION_BINDER_LIMIT];
+    count: u64;
+}
+
+public data RegionOrdinal [copy] {
+    valid: bool8;
+    ordinal: u64;
+}
+
+public machine region_table_empty(
+) -> RegionTable {
+    RegionTable { .. }
+}
+
+machine lifetime_source_span(
+    identifier: |ids|::Identifier,
+    file: @|custody|::SourceFile,
+    source: @[u8],
+    generation: u32
+) -> |syntax|::SyntaxSpan {
+    let span: |syntax|::SyntaxSpan = identifier.source_span.span;
+    transition {
+        identifier.kind != |ids|::IDENT_KIND_SOURCE_BACKED || generation == 0u32 || identifier.source_gen != generation || identifier.source_span.source_id != file.source_id.index ->
+            |syntax|::SyntaxSpan { .. },
+        span.start >= span.end || (span.end as u64) > source.length -> |syntax|::SyntaxSpan { .. },
+        _ -> span
+    }
+}
+
+machine lifetime_is_declared(
+    file: @|custody|::SourceFile,
+    source: @[u8],
+    generation: u32,
+    tables: @|trees|::SyntaxTreeTables,
+    declared_lifetimes: |syntax|::PageHandleSpan,
+    target: |syntax|::SyntaxSpan
+) -> bool8 {
+    let start: u64 = (declared_lifetimes.start.arena_index as u64) -| 1u64;
+    let end: u64 = start + (declared_lifetimes.count as u64);
+    let outcome: bool8 = match {
+        declared_lifetimes.count == 0u32 || declared_lifetimes.start.arena_index == 0u32 || generation == 0u32 || declared_lifetimes.start.generation != generation ->
+            false,
+        end >(tables.generics.lifetime_count as u64) || end > tables.generics.lifetimes.length -> false,
+        target.start >= target.end || (target.end as u64) > source.length -> false,
+        _ -> scan_declared(file, source, generation, @tables.generics, @source[target.start..target.end], start, end)
+    };
+    outcome
+
+    machine scan_declared(
+        file: @|custody|::SourceFile,
+        source: @[u8],
+        generation: u32,
+        generics: @|declarations|::GenericParameterPage,
+        target_bytes: @[u8],
+        index: u64,
+        end: u64
+    ) -> bool8
+        requires index <= end && end <= generics.lifetimes.length
+        terminates by end - index
+    {
+        let outcome: bool8 = match index >= end {
+            true -> false,
+            false -> {
+                let decl_span: |syntax|::SyntaxSpan = lifetime_source_span(|declarations|::gen_lifetimes_get(generics, index), file, source, generation);
+                match {
+                    decl_span.start < decl_span.end && (decl_span.end as u64) <= source.length && |bytes|::bytes_equal(@source[decl_span.start..decl_span.end], target_bytes) ->
+                        true,
+                    _ -> scan_declared(file, source, generation, generics, target_bytes, index + 1u64, end)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+public machine resolve_region_ordinal(
+    file: @|custody|::SourceFile,
+    source: @[u8],
+    generation: u32,
+    tables: @|trees|::SyntaxTreeTables,
+    enforce_declared: bool8,
+    declared_lifetimes: |syntax|::PageHandleSpan,
+    lifetime: |ids|::Identifier,
+    regions: @mutable RegionTable
+) -> RegionOrdinal {
+    let invalid: RegionOrdinal = RegionOrdinal { valid: false, ordinal: 0u64 };
+    let target: |syntax|::SyntaxSpan = lifetime_source_span(lifetime, file, source, generation);
+    let outcome: RegionOrdinal = match {
+        target.start >= target.end || (target.end as u64) > source.length -> invalid,
+        enforce_declared && !lifetime_is_declared(file, source, generation, tables, declared_lifetimes, target) -> invalid,
+        regions.count > REGION_BINDER_LIMIT -> invalid,
+        _ -> lookup_or_insert(source, target, regions, 0u64)
+    };
+    outcome
+
+    machine lookup_or_insert(
+        source: @[u8],
+        target: |syntax|::SyntaxSpan,
+        regions: @mutable RegionTable,
+        index: u64
+    ) -> RegionOrdinal
+        requires target.start < target.end && (target.end as u64) <= source.length && regions.count <= REGION_BINDER_LIMIT && index <= regions.count
+        terminates by regions.count - index
+    {
+        let outcome: RegionOrdinal = match index == regions.count {
+            true ->
+                match regions.count >= REGION_BINDER_LIMIT {
+                    true -> RegionOrdinal { valid: false, ordinal: 0u64 },
+                    false -> {
+                        let ordinal: u64 = regions.count;
+                        regions.spans[ordinal] = target;
+                        regions.count = ordinal + 1u64;
+                        RegionOrdinal { valid: true, ordinal: ordinal }
+                    }
+                },
+            false -> {
+                let existing: |syntax|::SyntaxSpan = regions.spans[index];
+                match existing.start < existing.end && (existing.end as u64) <= source.length && |bytes|::bytes_equal(
+                        @source[existing.start..existing.end],
+                        @source[target.start..target.end]
+                    ) {
+                    true -> RegionOrdinal { valid: true, ordinal: index },
+                    false -> lookup_or_insert(source, target, regions, index + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+public machine append_schema_region(
+    output: @mutable [u8],
+    writer: @mutable |encoding|::Writer,
+    ordinal: u64
+) -> bool8 {
+    |encoding|::append(output, writer, "region(owner(schema),ordinal(");
+    |encoding|::decimal(output, writer, ordinal);
+    |encoding|::append(output, writer, "))");
+    writer.ok
+}
 
 public machine named(
     output: @mutable [u8],
@@ -121,7 +269,7 @@ machine filename(
         |symbols|::module_contract_get(product, slot) || |symbols|::module_is_foundation_get(product, slot) || |symbols|::module_in_build_scope_get(product, slot) ->
             0,
         scope == active -> |symbols|::module_filename_get(product, slot),
-        |symbols|::symbol_kind_get(product, slot) != |symbols|::KIND_MODULE || count > product.file_aliases.length -> 0,
+        (scope != |symbols|::ROOT_SYMBOL && |symbols|::symbol_kind_get(product, slot) != |symbols|::KIND_MODULE) || count > product.file_aliases.length -> 0,
         !imported(@|symbols|::file_aliases_slice(product)[..count], file.source_id.index, scope, 0) -> 0,
         _ -> |symbols|::module_filename_get(product, slot)
     };
@@ -166,7 +314,8 @@ public machine parameter_reason(
     let index: u64 = (reference.arena_index as u64) -| 1;
     let kind: u8 = |typing|::type_kind(@typed.pool, expected);
     transition {
-        kind == |typing|::TY_KIND_ARRAY -> fixed_array(file, reference, generation, qualified, tables, product, typed, expected, output, writer),
+        kind == |typing|::TY_KIND_ARRAY || kind == |typing|::TY_KIND_SLICE ->
+            sequence_parameter(file, reference, generation, qualified, tables, product, typed, expected, output, writer),
         _ -> non_array_parameter(file, reference, generation, qualified, tables, product, typed, expected, output, writer)
     }
 }
@@ -187,6 +336,26 @@ machine non_array_parameter(
     let index: u64 = (reference.arena_index as u64) -| 1;
     let kind: u8 = |typing|::type_kind(@typed.pool, expected);
     let outcome: ParamResult = match {
+        kind == |typing|::TY_KIND_UNIT -> {
+            match {
+                expected != |typing|::TYPE_UNIT -> ParamResult { span: empty, err: 4u8 },
+                reference.arena_index == 0 || generation == 0 || reference.generation != generation || index >= tables.type_references.count || index >= tables.type_references.nodes.length ->
+                    ParamResult { span: empty, err: 2u8 },
+                !(|types|::tref_nodes_get(@tables.type_references, index) in |types|::TypeReferenceNode::Unit) -> ParamResult { span: empty, err: 3u8 },
+                index >= typed.type_ref_types.length || |typing|::type_ref_types_get(typed, index) != expected -> ParamResult { span: empty, err: 4u8 },
+                _ -> {
+                    let start: u64 = writer.length;
+                    |encoding|::append(output, writer, "unit");
+                    match writer.ok {
+                        true -> ParamResult {
+                                span: |records|::ByteSpan { start: start, len: writer.length -| start },
+                                err: 0u8
+                            },
+                        false -> ParamResult { span: empty, err: 9u8 }
+                    }
+                }
+            }
+        },
         kind != |typing|::TY_KIND_DATA -> {
             let buffer: |records|::ByteSpan = builtin_type(reference, generation, qualified, tables, product, typed, expected, output, writer);
             match buffer.len == 0 {
@@ -233,7 +402,15 @@ machine non_array_parameter(
     outcome
 }
 
-machine fixed_array(
+const SEQUENCE_KIND_ARRAY: u8 = 1u8;
+const SEQUENCE_KIND_SLICE: u8 = 2u8;
+
+data SequenceLayer [copy] {
+    kind: u8;
+    length: u64;
+}
+
+machine sequence_parameter(
     file: @|custody|::SourceFile,
     reference: |syntax|::PageHandle,
     generation: u32,
@@ -245,11 +422,11 @@ machine fixed_array(
     output: @mutable [u8],
     writer: @mutable |encoding|::Writer
 ) -> ParamResult {
-    mutable lengths: [u64; 16];
+    mutable layers: [SequenceLayer; 16];
     let start: u64 = writer.length;
-    unwrap_array(file, reference, generation, qualified, tables, product, typed, expected, output, writer, @mutable lengths[..], 0, start)
+    unwrap_sequence(file, reference, generation, qualified, tables, product, typed, expected, output, writer, @mutable layers[..], 0, start)
 
-    machine finish_array_leaf(
+    machine finish_sequence_leaf(
         file: @|custody|::SourceFile,
         element_type: |syntax|::PageHandle,
         generation: u32,
@@ -260,15 +437,15 @@ machine fixed_array(
         elem_ty: u32,
         output: @mutable [u8],
         writer: @mutable |encoding|::Writer,
-        lengths: @[u64],
+        layers: @[SequenceLayer],
         depth: u64,
         start: u64
     ) -> ParamResult
-        requires depth < lengths.length
+        requires depth < layers.length
     {
         let empty: |records|::ByteSpan = |records|::ByteSpan { .. };
         let element: ParamResult = non_array_parameter(file, element_type, generation, qualified, tables, product, typed, elem_ty, output, writer);
-        close_arrays(output, writer, @lengths[..depth + 1], depth + 1);
+        close_sequence(output, writer, @layers[..depth + 1], depth + 1);
         transition element.span.len == 0 || !writer.ok {
             true -> ParamResult { span: empty, err: element.err },
             false -> ParamResult {
@@ -278,7 +455,7 @@ machine fixed_array(
         }
     }
 
-    machine unwrap_array(
+    machine unwrap_sequence(
         file: @|custody|::SourceFile,
         reference: |syntax|::PageHandle,
         generation: u32,
@@ -289,15 +466,16 @@ machine fixed_array(
         expected: u32,
         output: @mutable [u8],
         writer: @mutable |encoding|::Writer,
-        lengths: @mutable [u64],
+        layers: @mutable [SequenceLayer],
         depth: u64,
         start: u64
     ) -> ParamResult
-        requires lengths.length >= 16 && depth <= 16
+        requires layers.length >= 16 && depth <= 16
         terminates by 16 - depth
     {
         let empty: |records|::ByteSpan = |records|::ByteSpan { .. };
         let index: u64 = (reference.arena_index as u64) -| 1;
+        let kind: u8 = |typing|::type_kind(@typed.pool, expected);
         let outcome: ParamResult = match {
             depth == 16 || reference.arena_index == 0 || generation == 0 || reference.generation != generation || index >= tables.type_references.count || index >= tables.type_references.nodes.length ->
                 ParamResult { span: empty, err: 2u8 },
@@ -315,15 +493,16 @@ machine fixed_array(
                             _ -> false
                         };
                         match {
-                            !is_literal -> ParamResult { span: empty, err: 3u8 },
+                            kind != |typing|::TY_KIND_ARRAY || !is_literal -> ParamResult { span: empty, err: 3u8 },
                             !matches_length -> ParamResult { span: empty, err: 4u8 },
                             _ -> {
                                 let elem_ty: u32 = |typing|::type_data_a(@typed.pool, expected);
-                                lengths[depth] = literal_length;
+                                let elem_kind: u8 = |typing|::type_kind(@typed.pool, elem_ty);
+                                layers[depth] = SequenceLayer { kind: SEQUENCE_KIND_ARRAY, length: literal_length };
                                 |encoding|::append(output, writer, "array(");
-                                match |typing|::type_kind(@typed.pool, elem_ty) == |typing|::TY_KIND_ARRAY {
+                                match elem_kind == |typing|::TY_KIND_ARRAY || elem_kind == |typing|::TY_KIND_SLICE {
                                     true ->
-                                        unwrap_array(
+                                        unwrap_sequence(
                                             file,
                                             element_type,
                                             generation,
@@ -334,12 +513,12 @@ machine fixed_array(
                                             elem_ty,
                                             output,
                                             writer,
-                                            lengths,
+                                            layers,
                                             depth + 1,
                                             start
                                         ),
                                     false ->
-                                        finish_array_leaf(
+                                        finish_sequence_leaf(
                                             file,
                                             element_type,
                                             generation,
@@ -350,7 +529,54 @@ machine fixed_array(
                                             elem_ty,
                                             output,
                                             writer,
-                                            @lengths[..],
+                                            @layers[..],
+                                            depth,
+                                            start
+                                        )
+                                }
+                            }
+                        }
+                    },
+                    |types|::TypeReferenceNode::Slice { element_type } -> {
+                        match {
+                            kind != |typing|::TY_KIND_SLICE -> ParamResult { span: empty, err: 3u8 },
+                            |typing|::type_data_b(@typed.pool, expected) != 0u32 || |typing|::type_data_c(@typed.pool, expected) != 0u32 ->
+                                ParamResult { span: empty, err: 4u8 },
+                            _ -> {
+                                let elem_ty: u32 = |typing|::type_data_a(@typed.pool, expected);
+                                let elem_kind: u8 = |typing|::type_kind(@typed.pool, elem_ty);
+                                layers[depth] = SequenceLayer { kind: SEQUENCE_KIND_SLICE, length: 0u64 };
+                                |encoding|::append(output, writer, "slice(");
+                                match elem_kind == |typing|::TY_KIND_ARRAY || elem_kind == |typing|::TY_KIND_SLICE {
+                                    true ->
+                                        unwrap_sequence(
+                                            file,
+                                            element_type,
+                                            generation,
+                                            qualified,
+                                            tables,
+                                            product,
+                                            typed,
+                                            elem_ty,
+                                            output,
+                                            writer,
+                                            layers,
+                                            depth + 1,
+                                            start
+                                        ),
+                                    false ->
+                                        finish_sequence_leaf(
+                                            file,
+                                            element_type,
+                                            generation,
+                                            qualified,
+                                            tables,
+                                            product,
+                                            typed,
+                                            elem_ty,
+                                            output,
+                                            writer,
+                                            @layers[..],
                                             depth,
                                             start
                                         )
@@ -364,76 +590,30 @@ machine fixed_array(
         outcome
     }
 
-    machine close_arrays(
+    machine close_sequence(
         output: @mutable [u8],
         writer: @mutable |encoding|::Writer,
-        lengths: @[u64],
+        layers: @[SequenceLayer],
         remaining: u64
     )
-        requires remaining <= lengths.length
+        requires remaining <= layers.length
         terminates by remaining
     {
         match remaining == 0 {
             true -> {},
             false -> {
-                |encoding|::append(output, writer, ",literal(");
-                append_decimal(output, writer, lengths[remaining - 1]);
-                |encoding|::append(output, writer, "))");
-                close_arrays(output, writer, lengths, remaining - 1)
+                let layer: SequenceLayer = layers[remaining - 1];
+                match layer.kind == SEQUENCE_KIND_ARRAY {
+                    true -> {
+                        |encoding|::append(output, writer, ",literal(");
+                        |encoding|::decimal(output, writer, layer.length);
+                        |encoding|::append(output, writer, "))");
+                    },
+                    false -> |encoding|::append(output, writer, ")")
+                };
+                close_sequence(output, writer, layers, remaining - 1)
             }
         };
-    }
-
-    machine append_decimal(
-        output: @mutable [u8],
-        writer: @mutable |encoding|::Writer,
-        value: u64
-    ) {
-        mutable digits: [u8; 20];
-        let used: u64 = fill_digits(value, @mutable digits[..], 0);
-        write_reversed(@digits[..used], output, writer, used);
-
-        machine fill_digits(
-            remaining: u64,
-            buffer: @mutable [u8],
-            count: u64
-        ) -> u64
-            requires buffer.length >= 20 && count <= 20
-            ensures result <= 20
-            terminates by 20 - count
-        {
-            let outcome: u64 = match count == 20 {
-                true -> count,
-                false -> {
-                    let digit: u8 = 48u8 +| ((remaining % 10u64) as u8);
-                    buffer[count] = digit;
-                    let next: u64 = remaining / 10u64;
-                    match next == 0u64 {
-                        true -> count + 1,
-                        false -> fill_digits(next, buffer, count + 1)
-                    }
-                }
-            };
-            outcome
-        }
-
-        machine write_reversed(
-            buffer: @[u8],
-            output: @mutable [u8],
-            writer: @mutable |encoding|::Writer,
-            left: u64
-        )
-            requires left <= buffer.length
-            terminates by left
-        {
-            match left == 0 {
-                true -> {},
-                false -> {
-                    |encoding|::append(output, writer, @buffer[left - 1..left]);
-                    write_reversed(buffer, output, writer, left - 1)
-                }
-            };
-        }
     }
 }
 
@@ -455,7 +635,7 @@ machine write_name(
 
 // Open a type form and write its package-qualified declaration name. The
 // caller writes the operands and the closing parenthesis.
-machine write_head(
+public machine write_head(
     file: @|custody|::SourceFile,
     path: @[u8],
     label: @[u8],
