@@ -13,6 +13,7 @@ public data MetadataArena [linear] {
     calling_locations: |dyn|::DynamicBuffer<|entry|::CallingLocationRow>;
     exported_data: |dyn|::DynamicBuffer<|entry|::ExportedDataObject>;
     exported_machines: |dyn|::DynamicBuffer<|entry|::ExportedMachine>;
+    target_cpu_features: |dyn|::DynamicBuffer<|entry|::PublishedTargetCpuFeatures>;
     relocs: |dyn|::DynamicBuffer<|entry|::ExportedDataRelocation>;
     pool: |dyn|::DynamicBuffer<u8>;
 }
@@ -94,7 +95,7 @@ public machine create(
                                                                     Allocation::Failed
                                                                 },
                                                                 |dyn|::CreateOutcome::Ok { buffer as exported_machines } ->
-                                                                    match |dyn|::allocate::<|entry|::ExportedDataRelocation>(0u64) {
+                                                                    match |dyn|::allocate::<|entry|::PublishedTargetCpuFeatures>(0u64) {
                                                                         |dyn|::CreateOutcome::Failed -> {
                                                                             |dyn|::release::<|entry|::ExportedMachine>(move exported_machines);
                                                                             |dyn|::release::<|entry|::ExportedDataObject>(move exported_data);
@@ -106,10 +107,10 @@ public machine create(
                                                                             |dyn|::release::<|prov|::MachineNameEntry>(move machines);
                                                                             Allocation::Failed
                                                                         },
-                                                                        |dyn|::CreateOutcome::Ok { buffer as relocs } ->
-                                                                            match |dyn|::allocate::<u8>(0u64) {
+                                                                        |dyn|::CreateOutcome::Ok { buffer as target_cpu_features } ->
+                                                                            match |dyn|::allocate::<|entry|::ExportedDataRelocation>(0u64) {
                                                                                 |dyn|::CreateOutcome::Failed -> {
-                                                                                    |dyn|::release::<|entry|::ExportedDataRelocation>(move relocs);
+                                                                                    |dyn|::release::<|entry|::PublishedTargetCpuFeatures>(move target_cpu_features);
                                                                                     |dyn|::release::<|entry|::ExportedMachine>(move exported_machines);
                                                                                     |dyn|::release::<|entry|::ExportedDataObject>(move exported_data);
                                                                                     |dyn|::release::<|entry|::CallingLocationRow>(move calling_locations);
@@ -120,20 +121,37 @@ public machine create(
                                                                                     |dyn|::release::<|prov|::MachineNameEntry>(move machines);
                                                                                     Allocation::Failed
                                                                                 },
-                                                                                |dyn|::CreateOutcome::Ok { buffer as pool } ->
-                                                                                    Allocation::Ok {
-                                                                                        arena: MetadataArena {
-                                                                                            machines: move machines,
-                                                                                            callers: move callers,
-                                                                                            strings: move strings,
-                                                                                            entry_custody: move entry_custody,
-                                                                                            calling_custody: move calling_custody,
-                                                                                            calling_locations: move calling_locations,
-                                                                                            exported_data: move exported_data,
-                                                                                            exported_machines: move exported_machines,
-                                                                                            relocs: move relocs,
-                                                                                            pool: move pool
-                                                                                        }
+                                                                                |dyn|::CreateOutcome::Ok { buffer as relocs } ->
+                                                                                    match |dyn|::allocate::<u8>(0u64) {
+                                                                                        |dyn|::CreateOutcome::Failed -> {
+                                                                                            |dyn|::release::<|entry|::ExportedDataRelocation>(move relocs);
+                                                                                            |dyn|::release::<|entry|::PublishedTargetCpuFeatures>(move target_cpu_features);
+                                                                                            |dyn|::release::<|entry|::ExportedMachine>(move exported_machines);
+                                                                                            |dyn|::release::<|entry|::ExportedDataObject>(move exported_data);
+                                                                                            |dyn|::release::<|entry|::CallingLocationRow>(move calling_locations);
+                                                                                            |dyn|::release::<|entry|::DeclarationOwnerRow>(move calling_custody);
+                                                                                            |dyn|::release::<|entry|::DeclarationOwnerRow>(move entry_custody);
+                                                                                            |dyn|::release::<u8>(move strings);
+                                                                                            |dyn|::release::<|prov|::CallerEdge>(move callers);
+                                                                                            |dyn|::release::<|prov|::MachineNameEntry>(move machines);
+                                                                                            Allocation::Failed
+                                                                                        },
+                                                                                        |dyn|::CreateOutcome::Ok { buffer as pool } ->
+                                                                                            Allocation::Ok {
+                                                                                                arena: MetadataArena {
+                                                                                                    machines: move machines,
+                                                                                                    callers: move callers,
+                                                                                                    strings: move strings,
+                                                                                                    entry_custody: move entry_custody,
+                                                                                                    calling_custody: move calling_custody,
+                                                                                                    calling_locations: move calling_locations,
+                                                                                                    exported_data: move exported_data,
+                                                                                                    exported_machines: move exported_machines,
+                                                                                                    target_cpu_features: move target_cpu_features,
+                                                                                                    relocs: move relocs,
+                                                                                                    pool: move pool
+                                                                                                }
+                                                                                            }
                                                                                     }
                                                                             }
                                                                     }
@@ -162,11 +180,13 @@ public machine release(
         calling_locations,
         exported_data,
         exported_machines,
+        target_cpu_features,
         relocs,
         pool
     } = move arena;
     |dyn|::release::<u8>(move pool);
     |dyn|::release::<|entry|::ExportedDataRelocation>(move relocs);
+    |dyn|::release::<|entry|::PublishedTargetCpuFeatures>(move target_cpu_features);
     |dyn|::release::<|entry|::ExportedMachine>(move exported_machines);
     |dyn|::release::<|entry|::ExportedDataObject>(move exported_data);
     |dyn|::release::<|entry|::CallingLocationRow>(move calling_locations);
@@ -198,10 +218,10 @@ public machine reserve(
     ) && |dyn|::ensure_len_zeroed_in_place::<|entry|::ExportedDataObject>(@mutable arena.exported_data, declaration_rows) && |dyn|::ensure_len_zeroed_in_place::<|entry|::ExportedMachine>(
         @mutable arena.exported_machines,
         declaration_rows
-    ) && |dyn|::ensure_len_zeroed_in_place::<|entry|::ExportedDataRelocation>(@mutable arena.relocs, declaration_rows) && |dyn|::ensure_len_zeroed_in_place::<u8>(
-        @mutable arena.pool,
-        declaration_bytes
-    )
+    ) && |dyn|::ensure_len_zeroed_in_place::<|entry|::PublishedTargetCpuFeatures>(@mutable arena.target_cpu_features, declaration_rows) && |dyn|::ensure_len_zeroed_in_place::<|entry|::ExportedDataRelocation>(
+        @mutable arena.relocs,
+        declaration_rows
+    ) && |dyn|::ensure_len_zeroed_in_place::<u8>(@mutable arena.pool, declaration_bytes)
 }
 
 public machine bind<'storage>(
@@ -218,6 +238,7 @@ public machine bind<'storage>(
         calling_locations: |dyn|::as_mut_slice::<|entry|::CallingLocationRow>(@mutable arena.calling_locations),
         exported_data: |dyn|::as_mut_slice::<|entry|::ExportedDataObject>(@mutable arena.exported_data),
         exported_machines: |dyn|::as_mut_slice::<|entry|::ExportedMachine>(@mutable arena.exported_machines),
+        target_cpu_features: |dyn|::as_mut_slice::<|entry|::PublishedTargetCpuFeatures>(@mutable arena.target_cpu_features),
         relocs: |dyn|::as_mut_slice::<|entry|::ExportedDataRelocation>(@mutable arena.relocs),
         pool: |dyn|::as_mut_slice::<u8>(@mutable arena.pool),
         ..

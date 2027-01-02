@@ -1,4 +1,5 @@
 use machine_provenance_test.omg as test_provenance;
+use published_entry_test.omg as test_published_entry;
 use {system}/virtual_memory/virtual_memory.omg;
 use {omega}/build/dependency.omg;
 
@@ -14,4 +15,5 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/arena" }));
     _ = builder.tests.group::<|test_provenance|::ProvenanceTests::run>();
+    _ = builder.tests.group::<|test_published_entry|::PublishedEntryTests::run>();
 }

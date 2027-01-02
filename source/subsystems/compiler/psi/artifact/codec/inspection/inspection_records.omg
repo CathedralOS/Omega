@@ -523,6 +523,7 @@ machine read_declarations(
                 @mutable metadata.calling_locations[..],
                 @mutable metadata.exported_data[..],
                 @mutable metadata.exported_machines[..],
+                @mutable metadata.target_cpu_features[..],
                 @mutable metadata.relocs[..],
                 @mutable metadata.pool[..]
             );

@@ -1,0 +1,340 @@
+use machine_provenance.omg as provenance;
+use published_entry.omg as entry;
+use {omega_record_storage}/limits.omg;
+use {omega_record_storage}/reader.omg;
+use {omega_record_storage}/writer.omg;
+
+public trait PublishedEntryTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine check(
+    condition: bool8
+)
+    ensures condition
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine same_bytes(
+    expected: @[u8],
+    actual: @[u8],
+    offset: u64
+) -> bool8
+    requires offset <= expected.length
+    terminates by expected.length - offset
+{
+    transition {
+        offset == expected.length -> actual.length == expected.length,
+        offset >= actual.length || expected[offset] != actual[offset] -> false,
+        _ -> same_bytes(expected, actual, offset + 1u64)
+    }
+}
+
+machine encode_entry(
+    header: @|entry|::PublishedEntryHeader,
+    target_cpu_features: @[|entry|::PublishedTargetCpuFeatures],
+    pool: @[u8],
+    output: @mutable [u8]
+) -> u64
+    crashes? Trap
+    ensures result <= output.length
+{
+    mutable prov_machines: [|provenance|::MachineNameEntry; 0] = [];
+    mutable prov_callers: [|provenance|::CallerEdge; 0] = [];
+    mutable prov_strings: [u8; 0] = [];
+    mutable entry_custody: [|entry|::DeclarationOwnerRow; 0] = [];
+    mutable calling_custody: [|entry|::DeclarationOwnerRow; 0] = [];
+    mutable calling_locations: [|entry|::CallingLocationRow; 0] = [];
+    mutable exported_data: [|entry|::ExportedDataObject; 0] = [];
+    mutable exported_machines: [|entry|::ExportedMachine; 0] = [];
+    mutable relocs: [|entry|::ExportedDataRelocation; 0] = [];
+    mutable writer: |writer|::RecordWriter;
+    |writer|::rw_init(@mutable writer, |limits|::record_limits_default());
+    let status: |limits|::RecordStatus = |entry|::pub_write_slices(
+        header,
+        @prov_machines[..],
+        @prov_callers[..],
+        @prov_strings[..],
+        @entry_custody[..],
+        @calling_custody[..],
+        @calling_locations[..],
+        @exported_data[..],
+        @exported_machines[..],
+        target_cpu_features,
+        @relocs[..],
+        pool,
+        @mutable writer,
+        output
+    );
+    check(status.code == |limits|::REC_OK && writer.pos <= output.length);
+    writer.pos
+}
+
+data DecodeOutcome [copy] {
+    code: u8;
+    replayed_len: u64;
+}
+
+machine decode_and_replay(
+    encoded: @[u8],
+    decoded_header: @mutable |entry|::PublishedEntryHeader,
+    decoded_features: @mutable [|entry|::PublishedTargetCpuFeatures],
+    decoded_pool: @mutable [u8],
+    replayed_bytes: @mutable [u8]
+) -> DecodeOutcome
+    crashes? Trap
+{
+    mutable prov_machines: [|provenance|::MachineNameEntry; 4];
+    mutable prov_callers: [|provenance|::CallerEdge; 4];
+    mutable prov_strings: [u8; 32];
+    mutable entry_custody: [|entry|::DeclarationOwnerRow; 4];
+    mutable calling_custody: [|entry|::DeclarationOwnerRow; 4];
+    mutable calling_locations: [|entry|::CallingLocationRow; 4];
+    mutable exported_data: [|entry|::ExportedDataObject; 4];
+    mutable exported_machines: [|entry|::ExportedMachine; 4];
+    mutable relocs: [|entry|::ExportedDataRelocation; 4];
+    mutable reader: |reader|::RecordReader;
+    let budget: |limits|::RecordLimits = |limits|::record_limits_default();
+    check(|reader|::rr_init(@mutable reader, encoded.length, budget).code == |limits|::REC_OK);
+    let read_status: |limits|::RecordStatus = |entry|::pub_read_slices(
+        @mutable reader,
+        encoded,
+        decoded_header,
+        @mutable prov_machines[..],
+        @mutable prov_callers[..],
+        @mutable prov_strings[..],
+        @mutable entry_custody[..],
+        @mutable calling_custody[..],
+        @mutable calling_locations[..],
+        @mutable exported_data[..],
+        @mutable exported_machines[..],
+        decoded_features,
+        @mutable relocs[..],
+        decoded_pool
+    );
+    let finished_read: u8 = match read_status.code == |limits|::REC_OK {
+        true -> |reader|::rr_finish(@reader, encoded).code,
+        false -> read_status.code
+    };
+    mutable replay_reader: |reader|::RecordReader;
+    mutable replay_writer: |writer|::RecordWriter;
+    mutable replay_header: |entry|::PublishedEntryHeader;
+    mutable replay_features: [|entry|::PublishedTargetCpuFeatures; 4];
+    mutable replay_pool: [u8; 128];
+    |writer|::rw_init(@mutable replay_writer, budget);
+    check(|reader|::rr_init(@mutable replay_reader, encoded.length, budget).code == |limits|::REC_OK);
+    let replay_status: |limits|::RecordStatus = |entry|::pub_replay_declarations_slices(
+        @mutable replay_reader,
+        encoded,
+        @mutable replay_writer,
+        replayed_bytes,
+        @mutable replay_header,
+        @mutable entry_custody[..],
+        @mutable calling_custody[..],
+        @mutable calling_locations[..],
+        @mutable exported_data[..],
+        @mutable exported_machines[..],
+        @mutable replay_features[..],
+        @mutable relocs[..],
+        @mutable replay_pool[..]
+    );
+    let finished_replay: u8 = match replay_status.code == |limits|::REC_OK {
+        true -> |reader|::rr_finish(@replay_reader, encoded).code,
+        false -> replay_status.code
+    };
+    check((finished_read == |limits|::REC_OK) == (finished_replay == |limits|::REC_OK));
+    DecodeOutcome { code: finished_read, replayed_len: replay_writer.pos }
+}
+
+public machine test_target_cpu_features_round_trip_and_validation()
+    satisfies PublishedEntryTests::run
+    crashes? Trap
+{
+    // 1. Empty table is omitted on the wire and round-trips cleanly.
+    mutable empty_header: |entry|::PublishedEntryHeader;
+    |entry|::pub_header_init(@mutable empty_header, false);
+    mutable empty_features: [|entry|::PublishedTargetCpuFeatures; 2];
+    mutable empty_pool: [u8; 32];
+    mutable empty_encoded: [u8; 128];
+    let empty_len: u64 = encode_entry(@empty_header, @empty_features[..], @empty_pool[..], @mutable empty_encoded[..]);
+    mutable decoded_header: |entry|::PublishedEntryHeader;
+    mutable decoded_features: [|entry|::PublishedTargetCpuFeatures; 4];
+    mutable decoded_pool: [u8; 128];
+    mutable replayed: [u8; 256];
+    let empty_result: DecodeOutcome = decode_and_replay(
+        @empty_encoded[..empty_len],
+        @mutable decoded_header,
+        @mutable decoded_features[..],
+        @mutable decoded_pool[..],
+        @mutable replayed[..]
+    );
+    check(empty_result.code == |limits|::REC_OK);
+    check(decoded_header.target_cpu_features_count == 0u64);
+    check(empty_result.replayed_len == empty_len && empty_result.replayed_len <= replayed.length);
+    check(same_bytes(@empty_encoded[..empty_len], @replayed[..empty_result.replayed_len], 0u64));
+
+    // 2. Non-canonical trailing empty table (extra 0u8 sequence length) is rejected.
+    check(empty_len < empty_encoded.length);
+    empty_encoded[empty_len] = 0u8;
+    let trailing_empty: DecodeOutcome = decode_and_replay(
+        @empty_encoded[..empty_len + 1u64],
+        @mutable decoded_header,
+        @mutable decoded_features[..],
+        @mutable decoded_pool[..],
+        @mutable replayed[..]
+    );
+    check(trailing_empty.code != |limits|::REC_OK);
+
+    // 3. Sorted non-empty table round-trips byte-for-byte and supports lookup.
+    mutable sorted_header: |entry|::PublishedEntryHeader;
+    |entry|::pub_header_init(@mutable sorted_header, true);
+    mutable sorted_features: [|entry|::PublishedTargetCpuFeatures; 4];
+    mutable sorted_pool: [u8; 128];
+    let arm_target: [u8; 11] = [108, 105, 110, 117, 120, 95, 97, 114, 109, 54, 52];
+    let x86_target: [u8; 12] = [108, 105, 110, 117, 120, 95, 120, 56, 54, 95, 54, 52];
+    let missing_target: [u8; 11] = [109, 97, 99, 111, 115, 95, 97, 114, 109, 54, 52];
+    let arm_span: |provenance|::TextSpan = |entry|::pub_push_bytes_slice(@mutable sorted_header, @mutable sorted_pool[..], @arm_target[..]);
+    let x86_span: |provenance|::TextSpan = |entry|::pub_push_bytes_slice(@mutable sorted_header, @mutable sorted_pool[..], @x86_target[..]);
+    check(|entry|::pub_push_target_cpu_features_slice(
+        @mutable sorted_header,
+        @mutable sorted_features[..],
+        |entry|::PublishedTargetCpuFeatures {
+            target: arm_span,
+            arch_tag: |entry|::TARGET_CPU_FEATURES_ARCH_AARCH64,
+            guaranteed_bits: 1u32,
+            disabled_bits: 0u32
+        }
+    ));
+    check(|entry|::pub_push_target_cpu_features_slice(
+        @mutable sorted_header,
+        @mutable sorted_features[..],
+        |entry|::PublishedTargetCpuFeatures {
+            target: x86_span,
+            arch_tag: |entry|::TARGET_CPU_FEATURES_ARCH_X86_64,
+            guaranteed_bits: 2u32,
+            disabled_bits: 4u32
+        }
+    ));
+    mutable sorted_encoded: [u8; 256];
+    let sorted_len: u64 = encode_entry(@sorted_header, @sorted_features[..], @sorted_pool[..], @mutable sorted_encoded[..]);
+    check(sorted_len > empty_len);
+    let sorted_result: DecodeOutcome = decode_and_replay(
+        @sorted_encoded[..sorted_len],
+        @mutable decoded_header,
+        @mutable decoded_features[..],
+        @mutable decoded_pool[..],
+        @mutable replayed[..]
+    );
+    check(sorted_result.code == |limits|::REC_OK);
+    check(decoded_header.target_cpu_features_count == 2u64);
+    check(sorted_result.replayed_len == sorted_len && sorted_result.replayed_len <= replayed.length);
+    check(same_bytes(@sorted_encoded[..sorted_len], @replayed[..sorted_result.replayed_len], 0u64));
+    let arm_lookup: |entry|::TargetCpuFeaturesLookup = |entry|::pub_target_cpu_features_slices(
+        @decoded_header,
+        @decoded_features[..],
+        @decoded_pool[..],
+        @arm_target[..]
+    );
+    check(arm_lookup.found && arm_lookup.arch_tag == |entry|::TARGET_CPU_FEATURES_ARCH_AARCH64 && arm_lookup.guaranteed_bits == 1u32 && arm_lookup.disabled_bits == 0u32);
+    let x86_lookup: |entry|::TargetCpuFeaturesLookup = |entry|::pub_target_cpu_features_slices(
+        @decoded_header,
+        @decoded_features[..],
+        @decoded_pool[..],
+        @x86_target[..]
+    );
+    check(x86_lookup.found && x86_lookup.arch_tag == |entry|::TARGET_CPU_FEATURES_ARCH_X86_64 && x86_lookup.guaranteed_bits == 2u32 && x86_lookup.disabled_bits == 4u32);
+    let missing_lookup: |entry|::TargetCpuFeaturesLookup = |entry|::pub_target_cpu_features_slices(
+        @decoded_header,
+        @decoded_features[..],
+        @decoded_pool[..],
+        @missing_target[..]
+    );
+    check(!missing_lookup.found);
+
+    // 4. Negative controls: unsorted targets, empty target, invalid arch_tag, overlapping bits.
+    mutable bad_header: |entry|::PublishedEntryHeader;
+    |entry|::pub_header_init(@mutable bad_header, false);
+    mutable bad_features: [|entry|::PublishedTargetCpuFeatures; 4];
+    mutable bad_pool: [u8; 128];
+    let bad_x86: |provenance|::TextSpan = |entry|::pub_push_bytes_slice(@mutable bad_header, @mutable bad_pool[..], @x86_target[..]);
+    let bad_arm: |provenance|::TextSpan = |entry|::pub_push_bytes_slice(@mutable bad_header, @mutable bad_pool[..], @arm_target[..]);
+    check(|entry|::pub_push_target_cpu_features_slice(
+        @mutable bad_header,
+        @mutable bad_features[..],
+        |entry|::PublishedTargetCpuFeatures {
+            target: bad_x86,
+            arch_tag: |entry|::TARGET_CPU_FEATURES_ARCH_X86_64,
+            guaranteed_bits: 0u32,
+            disabled_bits: 0u32
+        }
+    ));
+    check(|entry|::pub_push_target_cpu_features_slice(
+        @mutable bad_header,
+        @mutable bad_features[..],
+        |entry|::PublishedTargetCpuFeatures {
+            target: bad_arm,
+            arch_tag: |entry|::TARGET_CPU_FEATURES_ARCH_AARCH64,
+            guaranteed_bits: 0u32,
+            disabled_bits: 0u32
+        }
+    ));
+    mutable bad_encoded: [u8; 256];
+    let unsorted_len: u64 = encode_entry(@bad_header, @bad_features[..], @bad_pool[..], @mutable bad_encoded[..]);
+    let unsorted_result: DecodeOutcome = decode_and_replay(
+        @bad_encoded[..unsorted_len],
+        @mutable decoded_header,
+        @mutable decoded_features[..],
+        @mutable decoded_pool[..],
+        @mutable replayed[..]
+    );
+    check(unsorted_result.code != |limits|::REC_OK);
+
+    // Unknown arch_tag (3u8) rejected.
+    bad_header.target_cpu_features_count = 1u64;
+    bad_features[0].arch_tag = 3u8;
+    let bad_arch_len: u64 = encode_entry(@bad_header, @bad_features[..], @bad_pool[..], @mutable bad_encoded[..]);
+    let bad_arch_result: DecodeOutcome = decode_and_replay(
+        @bad_encoded[..bad_arch_len],
+        @mutable decoded_header,
+        @mutable decoded_features[..],
+        @mutable decoded_pool[..],
+        @mutable replayed[..]
+    );
+    check(bad_arch_result.code != |limits|::REC_OK);
+
+    // Overlapping guaranteed_bits and disabled_bits rejected.
+    bad_features[0].arch_tag = |entry|::TARGET_CPU_FEATURES_ARCH_X86_64;
+    bad_features[0].guaranteed_bits = 3u32;
+    bad_features[0].disabled_bits = 2u32;
+    let overlap_len: u64 = encode_entry(@bad_header, @bad_features[..], @bad_pool[..], @mutable bad_encoded[..]);
+    let overlap_result: DecodeOutcome = decode_and_replay(
+        @bad_encoded[..overlap_len],
+        @mutable decoded_header,
+        @mutable decoded_features[..],
+        @mutable decoded_pool[..],
+        @mutable replayed[..]
+    );
+    check(overlap_result.code != |limits|::REC_OK);
+
+    // Empty target string rejected.
+    bad_features[0].target = |provenance|::text_span_empty();
+    bad_features[0].guaranteed_bits = 0u32;
+    bad_features[0].disabled_bits = 0u32;
+    let empty_target_len: u64 = encode_entry(@bad_header, @bad_features[..], @bad_pool[..], @mutable bad_encoded[..]);
+    let empty_target_result: DecodeOutcome = decode_and_replay(
+        @bad_encoded[..empty_target_len],
+        @mutable decoded_header,
+        @mutable decoded_features[..],
+        @mutable decoded_pool[..],
+        @mutable replayed[..]
+    );
+    check(empty_target_result.code != |limits|::REC_OK);
+}
