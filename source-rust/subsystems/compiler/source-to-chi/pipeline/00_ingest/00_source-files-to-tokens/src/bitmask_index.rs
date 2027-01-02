@@ -514,6 +514,7 @@ fn scan_token_masks_impl<const TRACK_NON_TRIVIA: bool>(
             chunk_start,
             chunk,
             masks,
+            starts_masks,
             previous_whitespace_carry,
             previous_identifier_continuation_carry,
             previous_colon_carry,
@@ -584,6 +585,7 @@ fn scan_token_masks_impl<const TRACK_NON_TRIVIA: bool>(
             source,
             tail_start,
             source_byte_count,
+            starts_masks,
             previous_whitespace_carry,
             previous_identifier_continuation_carry,
             previous_punctuation_or_colon_carry,
@@ -600,13 +602,33 @@ fn scan_token_masks_impl<const TRACK_NON_TRIVIA: bool>(
     Ok(Some((state.token_count, state.non_trivia_count)))
 }
 
+#[inline(always)]
+#[allow(clippy::ptr_arg)]
+fn is_token_start_at(
+    starts_masks: &Vec<u64>,
+    chunk_start: usize,
+    current_chunk_starts: u64,
+    byte_offset: usize,
+) -> bool {
+    if byte_offset >= chunk_start {
+        let bit_offset = byte_offset - chunk_start;
+        bit_offset < 64 && ((current_chunk_starts >> bit_offset) & 1) != 0
+    } else {
+        let prior_chunk_index = byte_offset / 64;
+        let bit_offset = byte_offset % 64;
+        ((simd::read_reserved_mask_slot(starts_masks, prior_chunk_index) >> bit_offset) & 1) != 0
+    }
+}
+
 #[cold]
 #[inline(never)]
+#[allow(clippy::too_many_arguments, clippy::ptr_arg)]
 fn process_masked_chunk_with_non_trivia(
     source: &str,
     chunk_start: usize,
     chunk: &[u8; 64],
     masks: simd::SolChunkMasks,
+    starts_masks: &Vec<u64>,
     previous_whitespace_carry: u64,
     previous_identifier_continuation_carry: u64,
     previous_colon_carry: u64,
@@ -634,7 +656,9 @@ fn process_masked_chunk_with_non_trivia(
         while tok_start > 0 && is_identifier_continue(bytes[tok_start - 1]) {
             tok_start -= 1;
         }
-        if bytes[tok_start].is_ascii_digit() {
+        if is_token_start_at(starts_masks, chunk_start, 0, tok_start)
+            && bytes[tok_start].is_ascii_digit()
+        {
             let mut sc = ByteScanner::at(source, tok_start + 1);
             sc.scan_number(bytes[tok_start]);
             if sc.offset >= chunk_end {
@@ -808,7 +832,15 @@ fn process_masked_chunk_with_non_trivia(
     }
 
     if masks.has_digit && (mm & ((id >> 1) | (id << 1))) != 0 {
-        fixup_floats_in_chunk(source, chunk_start, id, mm, &mut starts, pending_end);
+        fixup_floats_in_chunk(
+            source,
+            chunk_start,
+            starts_masks,
+            id,
+            mm,
+            &mut starts,
+            pending_end,
+        );
     }
 
     let non_trivia = starts & !(ws | comment_starts);
@@ -898,9 +930,11 @@ fn is_maybe_multi_non_colon(byte: u8) -> bool {
 
 #[cold]
 #[inline(never)]
+#[allow(clippy::ptr_arg)]
 fn fixup_floats_in_chunk(
     source: &str,
     chunk_start: usize,
+    starts_masks: &Vec<u64>,
     ident_cont: u64,
     float_punct: u64,
     starts: &mut u64,
@@ -926,7 +960,10 @@ fn fixup_floats_in_chunk(
             while tok_start > 0 && is_identifier_continue(bytes[tok_start - 1]) {
                 tok_start -= 1;
             }
-            if tok_start < abs && bytes[tok_start].is_ascii_digit() {
+            if tok_start < abs
+                && is_token_start_at(starts_masks, chunk_start, *starts, tok_start)
+                && bytes[tok_start].is_ascii_digit()
+            {
                 let mut sc = ByteScanner::at(source, tok_start + 1);
                 sc.scan_number(bytes[tok_start]);
                 if sc.offset > abs {
@@ -960,7 +997,9 @@ fn fixup_floats_in_chunk(
             while tok_start > 0 && is_identifier_continue(bytes[tok_start - 1]) {
                 tok_start -= 1;
             }
-            if bytes[tok_start].is_ascii_digit() {
+            if is_token_start_at(starts_masks, chunk_start, *starts, tok_start)
+                && bytes[tok_start].is_ascii_digit()
+            {
                 let mut sc = ByteScanner::at(source, tok_start + 1);
                 sc.scan_number(bytes[tok_start]);
                 if sc.offset > abs {
@@ -999,10 +1038,12 @@ fn clear_range_in_chunk(
 
 #[cold]
 #[inline(never)]
+#[allow(clippy::too_many_arguments, clippy::ptr_arg)]
 fn scan_tail_chunk_with_non_trivia(
     source: &str,
     chunk_start: usize,
     chunk_end: usize,
+    starts_masks: &Vec<u64>,
     previous_whitespace_carry: u64,
     previous_identifier_continuation_carry: u64,
     previous_multibyte_punctuation_carry: u64,
@@ -1066,7 +1107,9 @@ fn scan_tail_chunk_with_non_trivia(
             while token_start_offset > 0 && is_identifier_continue(bytes[token_start_offset - 1]) {
                 token_start_offset -= 1;
             }
-            if bytes[token_start_offset].is_ascii_digit() {
+            if is_token_start_at(starts_masks, chunk_start, 0, token_start_offset)
+                && bytes[token_start_offset].is_ascii_digit()
+            {
                 let mut scanner = ByteScanner::at(source, token_start_offset + 1);
                 scanner.scan_number(bytes[token_start_offset]);
                 if scanner.offset >= chunk_end {

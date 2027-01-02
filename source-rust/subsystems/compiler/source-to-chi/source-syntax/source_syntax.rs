@@ -434,4 +434,36 @@ use trailing/local_helper.omg as helper;
         ));
         assert_eq!(scanned_all, expected_all);
     }
+
+    #[test]
+    fn parse_text_rejects_chained_float_regardless_of_trailing_padding() {
+        let base = "machine f() { x = 1.5.2.3.4; }";
+        for total_len in [base.len(), 63, 64, 65, base.len() + 60, 128] {
+            let padded = format!("{base}{}", " ".repeat(total_len.saturating_sub(base.len())));
+            assert!(
+                parse_text(&padded).is_err(),
+                "expected chained float parse error at length {total_len}"
+            );
+        }
+
+        for valid in [
+            "machine f() { x = 1.5; }",
+            "machine f() { x = 1.5e-2; }",
+            "machine f() { x = a[1..2]; }",
+            "machine f() { x = a[1..=2]; }",
+            "machine f() { x = 1.abs(); }",
+            "machine f() { x = 1.5.abs(); }",
+        ] {
+            for total_len in [valid.len(), 63, 64, 65, valid.len() + 60] {
+                let padded = format!(
+                    "{valid}{}",
+                    " ".repeat(total_len.saturating_sub(valid.len()))
+                );
+                assert!(
+                    parse_text(&padded).is_ok(),
+                    "expected valid program `{valid}` to parse at length {total_len}"
+                );
+            }
+        }
+    }
 }
