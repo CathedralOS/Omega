@@ -70,7 +70,9 @@ pub(crate) fn validate_function_fragment_frame_application(
         .selected
         .functions
         .iter()
-        .filter(|function| function.payloads.has_secret_registers())
+        .filter(|function| {
+            function.payloads.has_secret_registers() || function.has_explicit_aarch64_timing_ops()
+        })
         .map(|function| function.machine)
         .collect();
     secret_machines.sort_unstable();

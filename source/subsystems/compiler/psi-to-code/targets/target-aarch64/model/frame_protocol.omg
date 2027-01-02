@@ -287,3 +287,16 @@ public machine plan_aapcs64_frame_protocol(
     };
     outcome
 }
+
+// Validate an optional 8-byte aligned `sp`-relative `PSTATE.DIT` save slot
+// within `frame_size_bytes` (mirroring `Aarch64FrameProtocolPlan::with_dit_save_offset`).
+public machine validate_dit_save_offset(
+    frame_size_bytes: u64,
+    has_dit_slot: bool8,
+    dit_offset_bytes: u64
+) -> u8 {
+    transition has_dit_slot && ((dit_offset_bytes % 8u64) != 0u64 || dit_offset_bytes > frame_size_bytes || frame_size_bytes - dit_offset_bytes < 8u64) {
+        true -> FRAME_ERR_NON_CANONICAL_SLOTS,
+        false -> FRAME_OK
+    }
+}

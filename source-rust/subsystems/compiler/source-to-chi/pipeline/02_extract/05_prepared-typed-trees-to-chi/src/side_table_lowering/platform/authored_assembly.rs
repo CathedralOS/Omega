@@ -3082,9 +3082,50 @@ fn strict_bin(
 
 #[derive(Clone, PartialEq, Eq)]
 struct AuthoredTimingState {
-    active_stack: Vec<u32>,
-    synchronized: bool,
+    active_stack: Vec<(u32, bool)>,
     slot_saves: std::collections::BTreeMap<usize, u32>,
+}
+
+fn expression_is_pure_move_or_literal(expr: &Expression) -> bool {
+    match &expr.kind {
+        ExpressionKind::Slot(_) | ExpressionKind::Integer(_) => true,
+        ExpressionKind::Cast(inner) => expression_is_pure_move_or_literal(inner),
+        ExpressionKind::RegisterAccess {
+            operation: AsmRegisterOperation::Aarch64ReadDit,
+            ..
+        } => true,
+        _ => false,
+    }
+}
+
+fn is_cpu_supports_guard(expr: &Expression) -> bool {
+    match &expr.kind {
+        ExpressionKind::CpuSupports(_) => true,
+        ExpressionKind::Not(inner) => is_cpu_supports_guard(inner),
+        _ => false,
+    }
+}
+
+fn statement_requires_dit_synchronization(statement: &Statement) -> bool {
+    match statement {
+        Statement::AssemblyRegister { .. } => false,
+        Statement::Arm {
+            guard: crate::body::ArmGuard::When(expr),
+            target: crate::body::Target::Crash(_),
+            ..
+        } => !is_cpu_supports_guard(expr),
+        Statement::Bind { value, .. } => !expression_is_pure_move_or_literal(value),
+        Statement::RegisterAccess { operation, .. } => !matches!(
+            operation,
+            AsmRegisterOperation::Aarch64ReadDit
+                | AsmRegisterOperation::Aarch64EnableDit
+                | AsmRegisterOperation::Aarch64RestoreDit
+                | AsmRegisterOperation::Aarch64SpeculationBarrier
+                | AsmRegisterOperation::CpuNop
+                | AsmRegisterOperation::CpuPause
+        ),
+        _ => true,
+    }
 }
 
 fn statement_has_timing_op(statement: &Statement) -> bool {
@@ -3139,12 +3180,14 @@ fn verify_authored_assembly_timing_state(
     let mut entry_states: Vec<Option<AuthoredTimingState>> = vec![None; blocks.len()];
     entry_states[0] = Some(AuthoredTimingState {
         active_stack: Vec::new(),
-        synchronized: false,
         slot_saves: std::collections::BTreeMap::new(),
     });
     let mut worklist = std::collections::VecDeque::new();
     worklist.push_back(0usize);
-    let mut next_save_id: u32 = 1;
+
+    let save_id_for = |block_index: usize, stmt_index: usize| -> u32 {
+        (((block_index as u32) << 16) ^ (stmt_index as u32)).saturating_add(1)
+    };
 
     while let Some(block_index) = worklist.pop_front() {
         let mut state = entry_states[block_index]
@@ -3152,7 +3195,19 @@ fn verify_authored_assembly_timing_state(
             .expect("queued block has entry timing state");
         let block = &blocks[block_index];
 
-        for statement in block.statements.iter() {
+        for (stmt_index, statement) in block.statements.iter().enumerate() {
+            if state
+                .active_stack
+                .last()
+                .is_some_and(|&(_, synchronized)| !synchronized)
+                && statement_requires_dit_synchronization(statement)
+            {
+                return Err(reject(
+                    machine_id,
+                    asm_source,
+                    "assembly operation executed after `msr DIT, #1` before `sb` synchronization",
+                ));
+            }
             match statement {
                 Statement::Bind { slot, value } => {
                     if matches!(
@@ -3162,8 +3217,7 @@ fn verify_authored_assembly_timing_state(
                             ..
                         }
                     ) {
-                        let id = next_save_id;
-                        next_save_id = next_save_id.saturating_add(1);
+                        let id = save_id_for(block_index, stmt_index);
                         state.slot_saves.insert(*slot, id);
                     } else if let Some(src_slot) = extract_full_slot(value)
                         && let Some(&save_id) = state.slot_saves.get(&src_slot)
@@ -3184,7 +3238,9 @@ fn verify_authored_assembly_timing_state(
                             .slot_saves
                             .values()
                             .copied()
-                            .filter(|id| !state.active_stack.contains(id))
+                            .filter(|id| {
+                                !state.active_stack.iter().any(|&(active, _)| active == *id)
+                            })
                             .max();
                         let Some(save_id) = candidate else {
                             return Err(reject(
@@ -3193,16 +3249,15 @@ fn verify_authored_assembly_timing_state(
                                 "assembly `msr DIT, #1` requires a live saved DIT value from `mrs Xt, DIT`",
                             ));
                         };
-                        state.active_stack.push(save_id);
-                        state.synchronized = false;
+                        state.active_stack.push((save_id, false));
                     }
                     AsmRegisterOperation::Aarch64SpeculationBarrier => {
-                        if !state.active_stack.is_empty() {
-                            state.synchronized = true;
+                        for entry in &mut state.active_stack {
+                            entry.1 = true;
                         }
                     }
                     AsmRegisterOperation::Aarch64RestoreDit => {
-                        let Some(expected_id) = state.active_stack.pop() else {
+                        let Some((expected_id, _)) = state.active_stack.pop() else {
                             return Err(reject(
                                 machine_id,
                                 *source,
@@ -3221,9 +3276,6 @@ fn verify_authored_assembly_timing_state(
                         }
                         // Consume the save identity across all aliases so copies never duplicate restoration rights.
                         state.slot_saves.retain(|_, id| *id != expected_id);
-                        if state.active_stack.is_empty() {
-                            state.synchronized = false;
-                        }
                     }
                     _ => {}
                 },
@@ -3272,7 +3324,13 @@ fn verify_authored_assembly_timing_state(
 
         for succ in successors {
             if let Some(existing) = &mut entry_states[succ] {
-                if existing.active_stack != state.active_stack {
+                if existing.active_stack.len() != state.active_stack.len()
+                    || existing
+                        .active_stack
+                        .iter()
+                        .zip(&state.active_stack)
+                        .any(|(left, right)| left.0 != right.0)
+                {
                     return Err(reject(
                         machine_id,
                         asm_source,
@@ -3280,10 +3338,12 @@ fn verify_authored_assembly_timing_state(
                     ));
                 }
                 let mut changed = false;
-                let new_sync = existing.synchronized && state.synchronized;
-                if new_sync != existing.synchronized {
-                    existing.synchronized = new_sync;
-                    changed = true;
+                for (left, right) in existing.active_stack.iter_mut().zip(&state.active_stack) {
+                    let merged_sync = left.1 && right.1;
+                    if left.1 != merged_sync {
+                        left.1 = merged_sync;
+                        changed = true;
+                    }
                 }
                 let before_len = existing.slot_saves.len();
                 existing

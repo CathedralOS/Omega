@@ -1,4 +1,5 @@
 use data_oblivious.omg as timing;
+use {backend_target}/timing_state.omg;
 use {native_selected_instructions}/selected_instruction_program.omg as selected;
 use {native_machine_forms}/opcodes.omg as machine_forms;
 use {bound_framed_machine}/bound_framed_machine_program.omg;
@@ -221,4 +222,100 @@ public machine test_data_oblivious_admission()
         @words[..]
     );
     check(ext_blocked.status == 319u32 && ext_blocked.site == 1u64 && !ext_blocked.aarch64_dit_protection);
+
+    // Independent AArch64 Dit/Sb evidence and x86-64 DOITM evidence controls:
+    // Missing, disabled, or partial evidence must fail closed (316 = MissingTimingFeature).
+    let secret_mask: [u64; 1] = [6u64];
+    let public_mask: [u64; 1] = [0u64];
+    seed_add_and_call(bufs, |machine_forms|::ARCH_AARCH64);
+    let arm_full: |timing_state|::TimingFeatureEvidence = |timing_state|::evidence_aarch64_full();
+    let arm_dit_only: |timing_state|::TimingFeatureEvidence = |timing_state|::TimingFeatureEvidence {
+        aarch64_dit_available: true,
+        aarch64_sb_available: false,
+        aarch64_dit_access_admitted: true,
+        x86_unconditional_isa_guarantee: false,
+        x86_doitm_environment_admitted: false
+    };
+    let arm_sb_only: |timing_state|::TimingFeatureEvidence = |timing_state|::TimingFeatureEvidence {
+        aarch64_dit_available: false,
+        aarch64_sb_available: true,
+        aarch64_dit_access_admitted: true,
+        x86_unconditional_isa_guarantee: false,
+        x86_doitm_environment_admitted: false
+    };
+    let empty_ev: |timing_state|::TimingFeatureEvidence = |timing_state|::evidence_empty();
+    let arm_ok: |timing|::Admission = |timing|::verify_selected_function_data_oblivious_with_evidence(
+        |machine_forms|::ARCH_AARCH64,
+        arm_full,
+        @bufs.function,
+        @bufs.si_blocks[..],
+        @bufs.si_instructions[..],
+        @bufs.si_terminators[..],
+        @secret_mask[..]
+    );
+    check(arm_ok.status == 0u32);
+    let arm_no_sb: |timing|::Admission = |timing|::verify_selected_function_data_oblivious_with_evidence(
+        |machine_forms|::ARCH_AARCH64,
+        arm_dit_only,
+        @bufs.function,
+        @bufs.si_blocks[..],
+        @bufs.si_instructions[..],
+        @bufs.si_terminators[..],
+        @secret_mask[..]
+    );
+    check(arm_no_sb.status == 316u32);
+    let arm_no_dit: |timing|::Admission = |timing|::verify_selected_function_data_oblivious_with_evidence(
+        |machine_forms|::ARCH_AARCH64,
+        arm_sb_only,
+        @bufs.function,
+        @bufs.si_blocks[..],
+        @bufs.si_instructions[..],
+        @bufs.si_terminators[..],
+        @secret_mask[..]
+    );
+    check(arm_no_dit.status == 316u32);
+    let arm_empty: |timing|::Admission = |timing|::verify_selected_function_data_oblivious_with_evidence(
+        |machine_forms|::ARCH_AARCH64,
+        empty_ev,
+        @bufs.function,
+        @bufs.si_blocks[..],
+        @bufs.si_instructions[..],
+        @bufs.si_terminators[..],
+        @secret_mask[..]
+    );
+    check(arm_empty.status == 316u32);
+    let arm_public_empty: |timing|::Admission = |timing|::verify_selected_function_data_oblivious_with_evidence(
+        |machine_forms|::ARCH_AARCH64,
+        empty_ev,
+        @bufs.function,
+        @bufs.si_blocks[..],
+        @bufs.si_instructions[..],
+        @bufs.si_terminators[..],
+        @public_mask[..]
+    );
+    check(arm_public_empty.status == 0u32);
+
+    // x86-64: admitted DOITM passes, missing DOITM/unconditional evidence fails closed (316).
+    seed_add_and_call(bufs, |machine_forms|::ARCH_X86_64);
+    let x86_doitm: |timing_state|::TimingFeatureEvidence = |timing_state|::evidence_x86_doitm_admitted();
+    let x86_ok: |timing|::Admission = |timing|::verify_selected_function_data_oblivious_with_evidence(
+        |machine_forms|::ARCH_X86_64,
+        x86_doitm,
+        @bufs.function,
+        @bufs.si_blocks[..],
+        @bufs.si_instructions[..],
+        @bufs.si_terminators[..],
+        @secret_mask[..]
+    );
+    check(x86_ok.status == 0u32);
+    let x86_missing: |timing|::Admission = |timing|::verify_selected_function_data_oblivious_with_evidence(
+        |machine_forms|::ARCH_X86_64,
+        empty_ev,
+        @bufs.function,
+        @bufs.si_blocks[..],
+        @bufs.si_instructions[..],
+        @bufs.si_terminators[..],
+        @secret_mask[..]
+    );
+    check(x86_missing.status == 316u32);
 }

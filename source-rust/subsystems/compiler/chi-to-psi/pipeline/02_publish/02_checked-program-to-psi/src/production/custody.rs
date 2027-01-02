@@ -21,6 +21,7 @@ pub struct ProducedTerminalProgram {
     )>,
     pub(crate) exported_data: Vec<psi_publication_records::ExportedDataObject>,
     pub(crate) exported_machines: Vec<psi_publication_records::ExportedMachine>,
+    pub(crate) target_cpu_features: Vec<psi_publication_records::PublishedTargetCpuFeatures>,
     pub(crate) source_selections: Option<Arc<crate::TerminalSourceSelections>>, // Authenticated against `program`'s custody identity before sealing entry metadata.
 }
 
@@ -65,6 +66,7 @@ impl ProducedTerminalProgram {
             calling_locations: Vec::new(),
             exported_data: Vec::new(),
             exported_machines: Vec::new(),
+            target_cpu_features: Vec::new(),
             source_selections: None,
         }
     }
@@ -105,6 +107,13 @@ impl ProducedTerminalProgram {
         self.exported_data = exported_data;
         self
     }
+    pub fn with_target_cpu_features(
+        mut self,
+        target_cpu_features: Vec<psi_publication_records::PublishedTargetCpuFeatures>,
+    ) -> Self {
+        self.target_cpu_features = target_cpu_features;
+        self
+    }
     /// Seal source publication metadata and `PSIOEVD\0` evidence seals into the artifact.
     pub fn into_portable_publication(
         self,
@@ -127,7 +136,8 @@ impl ProducedTerminalProgram {
             self.calling_locations,
         )
         .with_exported_data(self.exported_data)
-        .with_exported_machines(self.exported_machines);
+        .with_exported_machines(self.exported_machines)
+        .with_target_cpu_features(self.target_cpu_features);
         artifact.with_publication(Arc::new(entry_metadata), evidence)
     }
 

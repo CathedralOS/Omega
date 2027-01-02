@@ -37,6 +37,8 @@ pub struct SelectedPayloads {
     /// Compact dense bitset of virtual registers carrying secret scalar provenance.
     /// Empty when a function has no secret values (zero allocation in the common public case).
     pub secret_registers: std::sync::Arc<[u64]>,
+    /// AArch64 CPU features proved at function entry via `requires |arm|::cpu_supports(...)`.
+    pub entry_aarch64_features: target::Aarch64FeatureSet,
 }
 
 /// Effect classification runs on a kind alone, so retain the literal bit.

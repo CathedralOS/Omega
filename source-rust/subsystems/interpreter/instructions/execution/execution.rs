@@ -1479,6 +1479,8 @@ impl<'artifact> TerminalExecution<'artifact> {
                                     return Err(malformed());
                                 }
                                 self.aarch64_dit_state = 1u64 << 24;
+                                self.aarch64_dit_owned_depth =
+                                    self.aarch64_dit_owned_depth.saturating_add(1);
                                 OperationFlow::Advance
                             }
                             OperationKind::RegisterAccess {
@@ -1488,10 +1490,14 @@ impl<'artifact> TerminalExecution<'artifact> {
                                 if operation.result != terminal_psi::OperationResult::Unit {
                                     return Err(malformed());
                                 }
+                                if self.aarch64_dit_owned_depth == 0 {
+                                    return Err(malformed());
+                                }
                                 let carrier =
                                     IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
                                         .map_err(|_| malformed())?;
                                 let saved = self.unsigned_integer_value(value, carrier)?;
+                                self.aarch64_dit_owned_depth -= 1;
                                 self.aarch64_dit_state = saved & (1u64 << 24);
                                 OperationFlow::Advance
                             }

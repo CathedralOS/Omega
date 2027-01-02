@@ -177,6 +177,24 @@ pub(super) fn lower_machine<'module>(
     secret_values.dedup();
     packed_types.sort_unstable();
     packed_types.dedup();
+    fn collect_entry_aarch64_features(
+        proposition: &semantic_vocabulary::Proposition,
+        features: &mut target::Aarch64FeatureSet,
+    ) {
+        if let semantic_vocabulary::Proposition::CpuSupports(target::CpuFeature::Aarch64(feature)) =
+            proposition
+        {
+            *features = features.with(*feature);
+        } else if let semantic_vocabulary::Proposition::Conjunction(parts) = proposition {
+            for part in parts {
+                collect_entry_aarch64_features(part, features);
+            }
+        }
+    }
+    let mut entry_aarch64_features = target::Aarch64FeatureSet::EMPTY;
+    for clause in &machine.requires {
+        collect_entry_aarch64_features(clause, &mut entry_aarch64_features);
+    }
     let mut function = AbstractFunction {
         machine: machine.id,
         attachment: machine.attachment,
@@ -210,6 +228,7 @@ pub(super) fn lower_machine<'module>(
         secret_values: abstract_operations::SecretValues {
             scalars: secret_values.into(),
             packed_types: packed_types.into(),
+            entry_aarch64_features_bits: entry_aarch64_features.raw_bits(),
         },
     };
     function.place_facts = abstract_operations::compute_function_place_facts_with_table(

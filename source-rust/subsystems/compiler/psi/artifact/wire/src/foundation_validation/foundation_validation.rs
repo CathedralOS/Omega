@@ -668,6 +668,9 @@ pub(crate) fn validate_structural_foundation(
             ) {
                 return Some((slot, error));
             }
+            if let Err(error) = machines::timing_state::validate_machine(module, machine) {
+                return Some((slot, error));
+            }
         }
         None
     };

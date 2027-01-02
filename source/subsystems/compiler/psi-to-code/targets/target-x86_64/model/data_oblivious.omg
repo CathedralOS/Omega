@@ -1,4 +1,5 @@
 use {backend_target}/data_oblivious.omg as timing;
+use {backend_target}/timing_state.omg;
 
 // DOIT. SETcc and CMOVcc preserve RFLAGS. Integer ALU operations replace them.
 public machine check_x86_64_doit_instruction(
@@ -38,5 +39,21 @@ public machine check_x86_64_doit_instruction(
         |timing|::TimingForm::SaturatingDivideOrRemainder ->
             |timing|::guard_operand(secret_operand, |timing|::SecretTimingViolationKind::SecretVariableTimeDivideOrRemainder, false),
         |timing|::TimingForm::Unknown -> |timing|::guard_operand(secret_operand, |timing|::SecretTimingViolationKind::UnadmittedSecretInstruction, false)
+    }
+}
+
+// Enforce x86-64 DOITM environment or unconditional ISA processor-model evidence
+// alongside DOIT instruction legality (no blanket x86-64 exception).
+public machine check_x86_64_doit_with_evidence(
+    form: |timing|::TimingForm,
+    operands: |timing|::SecretOperands,
+    secret_flags: bool8,
+    evidence: |timing_state|::TimingFeatureEvidence
+) -> |timing|::TimingDecision {
+    let touches_secret: bool8 = operands.left || operands.right || operands.third || operands.result || secret_flags;
+    let admitted_timing: bool8 = evidence.x86_unconditional_isa_guarantee || evidence.x86_doitm_environment_admitted;
+    transition touches_secret && !admitted_timing {
+        true -> |timing|::reject(|timing|::SecretTimingViolationKind::MissingTimingFeature),
+        false -> check_x86_64_doit_instruction(form, operands, secret_flags)
     }
 }

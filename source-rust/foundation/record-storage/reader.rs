@@ -230,7 +230,7 @@ impl<'bytes, Context> RecordReader<'bytes, Context> {
     }
 
     #[inline]
-    pub(crate) fn remaining_bytes(&self) -> usize {
+    pub fn remaining_bytes(&self) -> usize {
         self.bytes.len() - self.position
     }
 

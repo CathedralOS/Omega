@@ -1,6 +1,7 @@
 use {native_machine_forms}/opcodes.omg as forms;
 use {native_machine_forms}/arithmetic.omg;
 use {backend_target}/data_oblivious.omg as timing;
+use {backend_target}/timing_state.omg;
 use {backend_target}/target_profile.omg as profile;
 use {backend_target_x86_64}/model/data_oblivious.omg as x86;
 use {backend_target_aarch64}/model/data_oblivious.omg as arm;
@@ -252,14 +253,44 @@ public machine verify_selected_function_data_oblivious(
     terminators: @[|selected|::SelectedTerminatorEntry],
     words: @[u64]
 ) -> Admission {
-    let model: |timing|::DataObliviousTimingModel = |timing|::for_architecture(architecture(target_arch));
+    let arch: u8 = architecture(target_arch);
+    let default_evidence: |timing_state|::TimingFeatureEvidence = match arch {
+        |profile|::ARCH_AARCH64 -> |timing_state|::evidence_aarch64_full(),
+        |profile|::ARCH_X86_64 -> |timing_state|::evidence_x86_doitm_admitted(),
+        _ -> |timing_state|::evidence_empty()
+    };
+    verify_selected_function_data_oblivious_with_evidence(target_arch, default_evidence, function, blocks, instructions, terminators, words)
+}
+
+// Mandatory data-oblivious verifier enforcing independent AArch64 `Dit`/`Sb`
+// availability and x86-64 DOITM/unconditional ISA processor-model evidence
+// (`wiki/spec/language/secret_data.md#admission-and-establishment`).
+public machine verify_selected_function_data_oblivious_with_evidence(
+    target_arch: u8,
+    evidence: |timing_state|::TimingFeatureEvidence,
+    function: @|selected|::SelectedFunctionEntry,
+    blocks: @[|selected|::SelectedBlockEntry],
+    instructions: @[|selected|::SelectedInstructionEntry],
+    terminators: @[|selected|::SelectedTerminatorEntry],
+    words: @[u64]
+) -> Admission {
+    let arch: u8 = architecture(target_arch);
+    let model: |timing|::DataObliviousTimingModel = |timing|::for_architecture(arch);
     let start: u64 = function.blocks_start;
     let count: u64 = function.blocks_len;
     let has_secrets: bool8 = has_secret_registers(words, 0u64);
     let unsupported: u32 = |timing|::refusal_code(|timing|::SecretTimingViolationKind::UnsupportedTargetArchitecture);
+    let missing_feature: u32 = |timing|::refusal_code(|timing|::SecretTimingViolationKind::MissingTimingFeature);
+    let evidence_ok: bool8 = match model {
+        |timing|::DataObliviousTimingModel::Aarch64Dit ->
+            evidence.aarch64_dit_available && evidence.aarch64_dit_access_admitted && evidence.aarch64_sb_available,
+        |timing|::DataObliviousTimingModel::X86_64Doit -> evidence.x86_unconditional_isa_guarantee || evidence.x86_doitm_environment_admitted,
+        |timing|::DataObliviousTimingModel::Unsupported -> false
+    };
     transition {
         !has_secrets -> Admission { status: |bound|::ALLOC_OK, site: 0u64 },
         model in |timing|::DataObliviousTimingModel::Unsupported -> Admission { status: unsupported, site: function.machine_id },
+        !evidence_ok -> Admission { status: missing_feature, site: function.machine_id },
         start <= blocks.length && count <= blocks.length - start && start + count <= terminators.length ->
             check_blocks(model, blocks, instructions, terminators, words, start, start + count),
         _ -> Admission { status: |bound|::ALLOC_REFUSAL_INVALID_SPAN, site: start }

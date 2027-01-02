@@ -51,6 +51,19 @@ pub struct ExportedMachine {
     pub machine: semantic_vocabulary::MachineId,
 }
 
+/// Target-scoped Build CPU feature policy snapshot preserved in saved `.psi`
+/// publication metadata (`arch_tag`: `1` = x86-64, `2` = AArch64).
+#[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
+pub struct PublishedTargetCpuFeatures {
+    pub target: Box<str>,
+    pub arch_tag: u8,
+    pub guaranteed_bits: u32,
+    pub disabled_bits: u32,
+}
+
+pub const TARGET_CPU_FEATURES_ARCH_X86_64: u8 = 1;
+pub const TARGET_CPU_FEATURES_ARCH_AARCH64: u8 = 2;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PublishedEntryMetadata {
     provenance: crate::TerminalMachineProvenance,
@@ -60,6 +73,7 @@ pub struct PublishedEntryMetadata {
     calling_locations: Vec<CallingLocationRow>, // Strictly ascending and deduplicated by `TerminalIdentityIndex`.
     exported_data: Vec<ExportedDataObject>, // Strictly ascending by `(target, declaration_path)`.
     exported_machines: Vec<ExportedMachine>, // Strictly ascending by `(target, declaration_path)`, disjoint from `exported_data`.
+    target_cpu_features: Vec<PublishedTargetCpuFeatures>, // Optional trailing canonical table sorted strictly ascending by `target`.
 }
 
 impl record_storage::Record for PublishedEntryMetadata {
@@ -75,6 +89,9 @@ impl record_storage::Record for PublishedEntryMetadata {
             record_storage::Record::write(&self.calling_locations, output)?;
             record_storage::Record::write(&self.exported_data, output)?;
             record_storage::Record::write(&self.exported_machines, output)?;
+            if !self.target_cpu_features.is_empty() {
+                record_storage::Record::write(&self.target_cpu_features, output)?;
+            }
             Ok(())
         })
     }
@@ -105,6 +122,19 @@ impl record_storage::Record for PublishedEntryMetadata {
             }
             let exported_data: Vec<ExportedDataObject> = record_storage::Record::read(reader)?;
             let exported_machines: Vec<ExportedMachine> = record_storage::Record::read(reader)?;
+            let target_cpu_features: Vec<PublishedTargetCpuFeatures> = if reader.remaining_bytes()
+                > 0
+            {
+                let rows: Vec<PublishedTargetCpuFeatures> = record_storage::Record::read(reader)?;
+                if rows.is_empty() {
+                    return Err(reader.error(
+                        "empty target_cpu_features table must be omitted for canonical encoding",
+                    ));
+                }
+                rows
+            } else {
+                Vec::new()
+            };
             let metadata = Self {
                 provenance,
                 has_bound_applications,
@@ -113,9 +143,13 @@ impl record_storage::Record for PublishedEntryMetadata {
                 calling_locations,
                 exported_data,
                 exported_machines,
+                target_cpu_features,
             };
             metadata
                 .validate_exported_tables_structure()
+                .map_err(|reason| reader.error(reason))?;
+            metadata
+                .validate_target_cpu_features_structure()
                 .map_err(|reason| reader.error(reason))?;
             Ok(metadata)
         })
@@ -192,6 +226,7 @@ impl PublishedEntryMetadata {
             calling_locations,
             exported_data: Vec::new(),
             exported_machines: Vec::new(),
+            target_cpu_features: Vec::new(),
         }
     }
 
@@ -222,6 +257,49 @@ impl PublishedEntryMetadata {
         });
         self.exported_machines = machines;
         self
+    }
+
+    pub fn with_target_cpu_features(mut self, mut rows: Vec<PublishedTargetCpuFeatures>) -> Self {
+        rows.sort_unstable_by(|left, right| left.target.cmp(&right.target));
+        rows.dedup_by(|left, right| left.target == right.target);
+        self.target_cpu_features = rows;
+        self
+    }
+
+    pub fn target_cpu_features_rows(&self) -> &[PublishedTargetCpuFeatures] {
+        &self.target_cpu_features
+    }
+
+    pub fn target_cpu_features(&self, target: &str) -> Option<&PublishedTargetCpuFeatures> {
+        let index = self
+            .target_cpu_features
+            .binary_search_by(|row| row.target.as_ref().cmp(target))
+            .ok()?;
+        Some(&self.target_cpu_features[index])
+    }
+
+    fn validate_target_cpu_features_structure(&self) -> Result<(), &'static str> {
+        if !self
+            .target_cpu_features
+            .windows(2)
+            .all(|pair| pair[0].target < pair[1].target)
+        {
+            return Err("target_cpu_features rows are not strictly ascending by target");
+        }
+        for row in &self.target_cpu_features {
+            if row.target.is_empty() {
+                return Err("target_cpu_features row has empty target name");
+            }
+            if row.arch_tag != TARGET_CPU_FEATURES_ARCH_X86_64
+                && row.arch_tag != TARGET_CPU_FEATURES_ARCH_AARCH64
+            {
+                return Err("target_cpu_features row has unknown architecture tag");
+            }
+            if (row.guaranteed_bits & row.disabled_bits) != 0 {
+                return Err("target_cpu_features row both guarantees and disables a CPU feature");
+            }
+        }
+        Ok(())
     }
 
     pub fn exported_machines(&self) -> &[ExportedMachine] {
@@ -882,6 +960,7 @@ mod tests {
                 calling_locations,
                 exported_data,
                 exported_machines,
+                target_cpu_features: Vec::new(),
             };
             record_storage::encode(&raw, Default::default()).unwrap()
         };

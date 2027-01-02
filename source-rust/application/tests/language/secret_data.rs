@@ -549,11 +549,23 @@ public machine main() reaches |secret|::Declassification {
                 "    Optimizations::disable_all(@mutable builder.optimizations);\n",
             ),
         ] {
+            let cpu_feature_stmts = if target_profile == TargetProfile::LinuxArm64 {
+                "    builder.cpu_features.linux_arm64[0] = CpuFeatureSetting::<|arm|::Feature>::Set { feature: |arm|::Feature::Dit, policy: CpuFeaturePolicy::Guaranteed };\n\
+                     builder.cpu_features.linux_arm64[1] = CpuFeatureSetting::<|arm|::Feature>::Set { feature: |arm|::Feature::Sb, policy: CpuFeaturePolicy::Guaranteed };\n"
+            } else {
+                ""
+            };
+            let arm_import = if target_profile == TargetProfile::LinuxArm64 {
+                "use {omega}/language/core/hardware/aarch64.omg as arm;\n"
+            } else {
+                ""
+            };
             let build_source = format!(
-                "use main.omg as app;\n\n\
+                "{arm_import}use main.omg as app;\n\n\
                  machine build(builder: @mutable BuildPlan) {{\n\
                      builder.product = BuildProduct::Application {{ name: \"secret_branchless\" }};\n\
                  {opt_statement}\
+                 {cpu_feature_stmts}\
                      Build::bind(builder, {target_name}::ProgramEntry, |app|::main);\n\
                  }}\n"
             );

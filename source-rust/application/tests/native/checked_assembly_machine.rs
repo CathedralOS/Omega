@@ -3564,7 +3564,8 @@ public machine main()
             },
             &[("main.omg", positive_source), ("build.omg", &build)],
         );
-        let (run_out, _) = observations::run(&dir, &["run"], &["build.omg"]);
+        let (run_out, _) =
+            observations::run(&dir, &["run", "--target", "macos_arm64"], &["build.omg"]);
         assert!(
             run_out.status.success(),
             "Psi run failed (disable_all={disable_all}):\n{}",
@@ -3727,6 +3728,11 @@ public machine main()
             "wrong-nesting-order",
             "mrs x9, DIT; msr DIT, #1; mrs x10, DIT; msr DIT, #1; msr DIT, x9; msr DIT, x10; ret;",
             "innermost DIT interval",
+        ),
+        (
+            "missing-sb-before-alu",
+            "mrs x9, DIT; msr DIT, #1; eor w0, w0, w0; msr DIT, x9; ret;",
+            "before `sb` synchronization",
         ),
         ("narrow-mrs-reg", "mrs w9, DIT; ret;", "64-bit AArch64"),
         (

@@ -1221,6 +1221,8 @@ public data InterpreterState [linear] {
     contained: bool8;
     // True once `index_all_machines` has verified every machine in the current launch.
     secret_mode: bool8;
+    // Modeled architectural AArch64 `PSTATE.DIT` register image (bit 24 = `1 << 24`).
+    aarch64_dit_state: u64;
     writing_storage: bool8;
     all_machines_indexed: bool8;
     // True when the active request site list is strictly sorted by `(machine_id, operation_id)`.
@@ -8804,9 +8806,9 @@ public machine alloc_guest_storage_address(
 {
     let count: u64 = vm.guest_storage_addr_count;
     let namespace: u64 = vm.exposure_namespace;
-    let outcome: u32 = match root_id == 0u64 ||
-    namespace == 0u64 || !path_is_valid(@path) {
-        true -> 0u32, false -> {
+    let outcome: u32 = match root_id == 0u64 || namespace == 0u64 || !path_is_valid(@path) {
+        true -> 0u32,
+        false -> {
             let entries: @[GuestStorageAddr] = opt_as_slice::<GuestStorageAddr>(@vm.guest_storage_addrs);
             match count <= entries.length {
                 false -> 0u32,
@@ -8849,8 +8851,7 @@ public machine alloc_guest_storage_address(
                 }
             }
         }
-    }
-    ;
+    };
     outcome
 }
 

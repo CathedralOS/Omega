@@ -4080,7 +4080,11 @@ calling declarations, calling relationship locations, target-scoped
 `ExportedDataObject` records (with evaluated `CLayout`/`LayoutStorage` bytes and
 `PrivateCallbackSlot` machine relocations), and target-scoped `ExportedMachine`
 records (with a target string, the complete Build declaration path and the
-resolved `MachineId`), serialized unconditionally in that order. Each list is
+resolved `MachineId`), serialized unconditionally in that order, followed by an
+optional trailing sequence of target-scoped `PublishedTargetCpuFeatures` records
+(target string, architecture tag `1` for x86-64 or `2` for AArch64, guaranteed
+feature bitmask `u32`, disabled feature bitmask `u32`, sorted strictly ascending
+by target and omitted when empty so canonical bytes are unique). Each list is
 sorted by target and path; each key denotes one object or one checked machine.
 Any bytes remaining in the section form one complete `PSIOEVD\0` operation-evidence
 record for the same semantic module. Ending the section immediately after the

@@ -2674,6 +2674,52 @@ pub(in super::super) fn compile_product_for_extent_target(
         if !exported_data.is_empty() {
             produced = produced.with_exported_data(exported_data);
         }
+        let target_cpu_features: Vec<psi_publication_records::PublishedTargetCpuFeatures> = source
+            .product
+            .targets
+            .iter()
+            .filter_map(|target_row| {
+                let policies = target_row.cpu_feature_policies?;
+                match policies {
+                    language_core::cpu_features::TargetCpuFeaturePolicies::Aarch64 {
+                        guaranteed,
+                        disabled,
+                    } => {
+                        let baseline = if target_row.name == "macos_arm64" {
+                            language_core::cpu_features::Aarch64FeatureSet::BASELINE_MACOS_ARM64
+                        } else {
+                            language_core::cpu_features::Aarch64FeatureSet::BASELINE_AARCH64
+                        };
+                        (guaranteed != baseline || !disabled.is_empty()).then(|| {
+                            psi_publication_records::PublishedTargetCpuFeatures {
+                                target: target_row.name.into(),
+                                arch_tag: 2,
+                                guaranteed_bits: guaranteed.raw_bits(),
+                                disabled_bits: disabled.raw_bits(),
+                            }
+                        })
+                    }
+                    language_core::cpu_features::TargetCpuFeaturePolicies::X86_64 {
+                        guaranteed,
+                        disabled,
+                    } => {
+                        let baseline = language_core::cpu_features::X86FeatureSet::BASELINE_X86_64;
+                        (guaranteed != baseline || !disabled.is_empty()).then(|| {
+                            psi_publication_records::PublishedTargetCpuFeatures {
+                                target: target_row.name.into(),
+                                arch_tag: 1,
+                                guaranteed_bits: guaranteed.raw_bits(),
+                                disabled_bits: disabled.raw_bits(),
+                            }
+                        })
+                    }
+                    language_core::cpu_features::TargetCpuFeaturePolicies::None => None,
+                }
+            })
+            .collect();
+        if !target_cpu_features.is_empty() {
+            produced = produced.with_target_cpu_features(target_cpu_features);
+        }
         timings.record_result(
             StageMeta::new(
                 "Product/seal publication",

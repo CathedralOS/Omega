@@ -538,10 +538,15 @@ public machine main()
 }}
 "#
     );
-    let app_build = r#"use main.omg as app;
+    let app_build = r#"use {omega}/language/core/hardware/aarch64.omg as arm;
+use main.omg as app;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "secret_app" };
+    builder.cpu_features.linux_arm64[0] = CpuFeatureSetting::<|arm|::Feature>::Set { feature: |arm|::Feature::Dit, policy: CpuFeaturePolicy::Guaranteed };
+    builder.cpu_features.linux_arm64[1] = CpuFeatureSetting::<|arm|::Feature>::Set { feature: |arm|::Feature::Sb, policy: CpuFeaturePolicy::Guaranteed };
+    builder.cpu_features.macos_arm64[0] = CpuFeatureSetting::<|arm|::Feature>::Set { feature: |arm|::Feature::Dit, policy: CpuFeaturePolicy::Guaranteed };
+    builder.cpu_features.macos_arm64[1] = CpuFeatureSetting::<|arm|::Feature>::Set { feature: |arm|::Feature::Sb, policy: CpuFeaturePolicy::Guaranteed };
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
@@ -717,12 +722,17 @@ machine build(builder: @mutable BuildPlan) {
 
     // Interpret saved Psi without source.
     let host_target = project::host_target_name();
+    let run_target = if ["linux_x86_64", "linux_arm64", "macos_arm64"].contains(&host_target) {
+        host_target
+    } else {
+        "linux_x86_64"
+    };
     let run_saved = project::omega(
         app_dir.path(),
         &[
             "run",
             "--target",
-            host_target,
+            run_target,
             "--trusted-artifact",
             &manifest,
             "saved.psi",
@@ -761,6 +771,21 @@ machine build(builder: @mutable BuildPlan) {
             "expected native executable at {}",
             exe.display()
         );
+        if matches!(target, "linux_arm64" | "macos_arm64") {
+            let exe_bytes = fs::read(&exe).unwrap();
+            let has_word = |word: u32| exe_bytes.windows(4).any(|w| w == word.to_le_bytes());
+            assert!(
+                has_word(0xd53b_42a9)
+                    && has_word(0xd503_415f)
+                    && has_word(0xd503_30ff)
+                    && has_word(0xd51b_42a9),
+                "saved-Psi AArch64 binary for `{target}` must emit automatic DIT+SB frame from persisted Build CPU feature policy"
+            );
+            assert!(
+                !has_word(0xd503_405f),
+                "saved-Psi AArch64 binary for `{target}` must never emit `msr DIT, #0`"
+            );
+        }
         if target == host_target {
             let native_run = Command::new(&exe)
                 .stdin(Stdio::null())
@@ -966,9 +991,10 @@ machine build(plan: @mutable BuildPlan) {
     assert!(!contains_word(&pub_bytes, 0xd503_30ff));
     assert!(!contains_word(&pub_bytes, 0xd51b_42a9));
 
-    // 3. Negative controls: Disabled Dit, Disabled Sb, or partial Dit/Sb guarantees
-    //    must fail closed on AArch64 secret functions.
+    // 3. Negative controls: Unguarded Runtime, Disabled Dit, Disabled Sb, or partial
+    //    Dit/Sb guarantees must fail closed on AArch64 secret functions.
     for (label, policies) in [
+        ("unguarded-runtime", &[][..]),
         ("dit-disabled", &[("Dit", "Disabled")][..]),
         ("sb-disabled", &[("Sb", "Disabled")][..]),
         ("dit-only", &[("Dit", "Guaranteed")][..]),
@@ -997,4 +1023,84 @@ machine build(plan: @mutable BuildPlan) {
             project::combined_output(&neg_out)
         );
     }
+
+    // 4. Positive runtime-guarded control under default Runtime policy:
+    //    A secret machine guarded by `requires cpu_supports(Dit)` + `requires cpu_supports(Sb)`
+    //    and called only on the supported branch compiles cleanly and emits automatic DIT+SB.
+    let runtime_guarded_source = r#"use {omega}/language/core/secret.omg as secret;
+use {omega}/language/core/hardware/aarch64.omg as arm;
+
+machine guarded_secret_mix(
+    left: u32,
+    right: u32
+) -> u32
+    reaches |secret|::Declassification
+    requires |arm|::cpu_supports(|arm|::Feature::Dit)
+    requires |arm|::cpu_supports(|arm|::Feature::Sb)
+{
+    let sec_a: |secret|::Secret<u32> = left as |secret|::Secret<u32>;
+    let sec_b: |secret|::Secret<u32> = right as |secret|::Secret<u32>;
+    |secret|::declassify((sec_a ^ sec_b) +% (42u32 as |secret|::Secret<u32>))
+}
+
+public machine main()
+    reaches |secret|::Declassification
+    crashes? Trap
+{
+    let has_dit: bool8 = |arm|::cpu_supports(|arm|::Feature::Dit);
+    let has_sb: bool8 = |arm|::cpu_supports(|arm|::Feature::Sb);
+    let res: u32 = match has_dit && has_sb {
+        true -> guarded_secret_mix(0x1234_5678u32, 0x9abc_def0u32),
+        false -> (0x1234_5678u32 ^ 0x9abc_def0u32) +% 42u32
+    };
+    match res == ((0x1234_5678u32 ^ 0x9abc_def0u32) +% 42u32) {
+        true -> {},
+        false -> fail()
+    };
+
+    machine fail()
+        crashes Trap
+    {
+        crash Trap;
+    }
+}
+"#;
+    let runtime_build = make_build(&[], false);
+    let rt_dir = project::stage(
+        "aarch64-dit-runtime-guarded",
+        &[
+            ("main.omg", runtime_guarded_source),
+            ("build.omg", &runtime_build),
+        ],
+    );
+    let rt_out = run_omega_with_lib(
+        rt_dir.path(),
+        &[
+            "build",
+            "--offline",
+            "--every-validator",
+            "--target",
+            "macos_arm64",
+            "--build-dir",
+            "out_rt",
+            "build.omg",
+        ],
+    );
+    assert!(
+        rt_out.status.success(),
+        "runtime-guarded AArch64 secret build failed:\n{}",
+        project::combined_output(&rt_out)
+    );
+    let rt_bytes = fs::read(rt_dir.path().join("out_rt/dit_test")).unwrap();
+    assert!(
+        contains_word(&rt_bytes, 0xd53b_42a9)
+            && contains_word(&rt_bytes, 0xd503_415f)
+            && contains_word(&rt_bytes, 0xd503_30ff)
+            && contains_word(&rt_bytes, 0xd51b_42a9),
+        "runtime-guarded AArch64 secret build must emit automatic DIT+SB frame"
+    );
+    assert!(
+        !contains_word(&rt_bytes, 0xd503_405f),
+        "runtime-guarded AArch64 secret build must never emit `msr DIT, #0`"
+    );
 }
