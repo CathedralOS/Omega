@@ -1,0 +1,1218 @@
+use virtual_memory/dynamic_buffer.omg;
+use virtual_memory/pages.omg;
+use virtual_memory/virtual_memory.omg;
+use {omega}/language/core/memory/backing.omg;
+use {omega}/language/core/memory/region.omg;
+
+// Owner-held, zero-Unsafe, size-classed OS virtual-memory page run pool
+// (`PageRunPool [linear]`).
+//
+// Caches untyped `UnknownFill` OS mappings (`AcquiredRegion<ActiveVirtual,
+// ReadWrite, UnknownFill, OsPageTicket>`) across ten power-of-two size classes
+// (4 KiB through 2 MiB) so repeated buffer/arena allocations hit a LIFO inline
+// slot in O(1) with zero `mmap`, zero minor page faults, and zero `munmap`.
+//
+// Because cached runs are stored as untyped `UnknownFill` regions, one pool
+// serves any element type `T` (`u8`, `u32`, `u64`, records) via
+// `pages::into_backing_plain<T>` (O(1), zero syscalls) and
+// `pages::zero_initialize_mapping<T>` (zeros only the live prefix).
+//
+// RSS is strictly bounded by `max_pooled_bytes` (checked struct invariant
+// `self.pooled_bytes <= self.max_pooled_bytes`). Runs that exceed the byte cap,
+// overflow their bucket's slot count, exceed `MAX_CLASS_BYTES`, or have a
+// non-power-of-two length are immediately unmapped via
+// `VirtualMemoryHost::deallocate`. Zero-length empty buffers are retired via
+// `virtual_memory::discard_mapping` without touching the OS or pool.
+
+public const DEFAULT_MAX_POOLED_BYTES: u64 = 8388608u64;
+public const MIN_CLASS_BYTES: u64 = 4096u64;
+public const MAX_CLASS_BYTES: u64 = 2097152u64;
+public const SIZE_CLASS_COUNT: u64 = 10u64;
+
+const CLASS_4K_BYTES: u64 = 4096u64;
+const CLASS_8K_BYTES: u64 = 8192u64;
+const CLASS_16K_BYTES: u64 = 16384u64;
+const CLASS_32K_BYTES: u64 = 32768u64;
+const CLASS_64K_BYTES: u64 = 65536u64;
+const CLASS_128K_BYTES: u64 = 131072u64;
+const CLASS_256K_BYTES: u64 = 262144u64;
+const CLASS_512K_BYTES: u64 = 524288u64;
+const CLASS_1M_BYTES: u64 = 1048576u64;
+const CLASS_2M_BYTES: u64 = 2097152u64;
+const MAX_U64: u64 = 18446744073709551615u64;
+const ERR_INVALID_ARGUMENT: i32 = -22i32;
+const ERR_OUT_OF_MEMORY: i32 = -12i32;
+
+data SizeClass [copy] {
+    case Bytes4K;
+    case Bytes8K;
+    case Bytes16K;
+    case Bytes32K;
+    case Bytes64K;
+    case Bytes128K;
+    case Bytes256K;
+    case Bytes512K;
+    case Bytes1M;
+    case Bytes2M;
+    case Unpooled;
+}
+
+data EmptySlotToken [linear] {}
+
+data PoolSlot [linear] {
+    case Empty(token: EmptySlotToken);
+    case Occupied(storage: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, |virtual_memory|::OsPageTicket>);
+}
+
+data BucketPushOutcome {
+    case Stored(displaced: PoolSlot);
+    case Full(storage: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, |virtual_memory|::OsPageTicket>);
+}
+
+data RunBucket8 [linear]
+    requires self.count <= 8u64
+{
+    slot_0: PoolSlot;
+    slot_1: PoolSlot;
+    slot_2: PoolSlot;
+    slot_3: PoolSlot;
+    slot_4: PoolSlot;
+    slot_5: PoolSlot;
+    slot_6: PoolSlot;
+    slot_7: PoolSlot;
+    count: u64;
+}
+
+data RunBucket4 [linear]
+    requires self.count <= 4u64
+{
+    slot_0: PoolSlot;
+    slot_1: PoolSlot;
+    slot_2: PoolSlot;
+    slot_3: PoolSlot;
+    count: u64;
+}
+
+public data RawRunOutcome {
+    case Ready(storage: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, |virtual_memory|::OsPageTicket>);
+    case Failed(code: i32);
+}
+
+public data PoolStats [copy] {
+    pooled_bytes: u64;
+    max_pooled_bytes: u64;
+    pooled_runs: u64;
+    hits: u64;
+    misses: u64;
+    recycled: u64;
+    evicted: u64;
+}
+
+public data PageRunPool [linear]
+    requires self.pooled_bytes <= self.max_pooled_bytes
+{
+    bucket_4k: RunBucket8;
+    bucket_8k: RunBucket8;
+    bucket_16k: RunBucket8;
+    bucket_32k: RunBucket8;
+    bucket_64k: RunBucket8;
+    bucket_128k: RunBucket8;
+    bucket_256k: RunBucket8;
+    bucket_512k: RunBucket4;
+    bucket_1m: RunBucket4;
+    bucket_2m: RunBucket4;
+    pooled_bytes: u64;
+    max_pooled_bytes: u64;
+    pooled_runs: u64;
+    hits: u64;
+    misses: u64;
+    recycled: u64;
+    evicted: u64;
+}
+
+// ---------------------------------------------------------------------------
+// Internal slot and bucket operations (100% linear, zero Unsafe)
+// ---------------------------------------------------------------------------
+
+machine empty_slot(
+) -> PoolSlot
+    reaches none
+{
+    PoolSlot::Empty { token: EmptySlotToken { } }
+}
+
+machine consume_empty_token(
+    token: EmptySlotToken
+)
+    reaches none
+{
+    let {} = move token;
+}
+
+machine empty_bucket8(
+) -> RunBucket8
+    reaches none
+{
+    RunBucket8 {
+        slot_0: empty_slot(),
+        slot_1: empty_slot(),
+        slot_2: empty_slot(),
+        slot_3: empty_slot(),
+        slot_4: empty_slot(),
+        slot_5: empty_slot(),
+        slot_6: empty_slot(),
+        slot_7: empty_slot(),
+        count: 0u64
+    }
+}
+
+machine empty_bucket4(
+) -> RunBucket4
+    reaches none
+{
+    RunBucket4 {
+        slot_0: empty_slot(),
+        slot_1: empty_slot(),
+        slot_2: empty_slot(),
+        slot_3: empty_slot(),
+        count: 0u64
+    }
+}
+
+machine swap_slot(
+    slot: @mutable PoolSlot,
+    replacement: PoolSlot
+) -> PoolSlot
+    reaches none
+{
+    let previous: PoolSlot = move $slot;
+    $slot = move replacement;
+    move previous
+}
+
+machine release_backing_run(
+    storage: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, |virtual_memory|::OsPageTicket>
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    match storage.length == 0u64 {
+        true -> {
+            _ = |virtual_memory|::discard_mapping(move storage);
+        },
+        false -> |virtual_memory|::VirtualMemoryHost::deallocate(move storage)
+    };
+}
+
+machine deallocate_slot(
+    slot: PoolSlot
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    match move slot {
+        PoolSlot::Empty { token } -> consume_empty_token(move token),
+        PoolSlot::Occupied { storage } -> release_backing_run(move storage)
+    };
+}
+
+machine bucket8_pop(
+    bucket: @mutable RunBucket8
+) -> PoolSlot
+    reaches none
+{
+    let popped: PoolSlot = match bucket.count == 0u64 {
+        true -> empty_slot(),
+        false -> {
+            let slot_index: u64 = bucket.count - 1u64;
+            bucket.count = slot_index;
+            match slot_index < 4u64 {
+                true ->
+                    match slot_index < 2u64 {
+                        true ->
+                            match slot_index == 0u64 {
+                                true -> swap_slot(@mutable bucket.slot_0, empty_slot()),
+                                false -> swap_slot(@mutable bucket.slot_1, empty_slot())
+                            },
+                        false ->
+                            match slot_index == 2u64 {
+                                true -> swap_slot(@mutable bucket.slot_2, empty_slot()),
+                                false -> swap_slot(@mutable bucket.slot_3, empty_slot())
+                            }
+                    },
+                false ->
+                    match slot_index < 6u64 {
+                        true ->
+                            match slot_index == 4u64 {
+                                true -> swap_slot(@mutable bucket.slot_4, empty_slot()),
+                                false -> swap_slot(@mutable bucket.slot_5, empty_slot())
+                            },
+                        false ->
+                            match slot_index == 6u64 {
+                                true -> swap_slot(@mutable bucket.slot_6, empty_slot()),
+                                false -> swap_slot(@mutable bucket.slot_7, empty_slot())
+                            }
+                    }
+            }
+        }
+    };
+    move popped
+}
+
+machine bucket8_push(
+    bucket: @mutable RunBucket8,
+    storage: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, |virtual_memory|::OsPageTicket>
+) -> BucketPushOutcome
+    reaches none
+{
+    let outcome: BucketPushOutcome = match bucket.count >= 8u64 {
+        true -> BucketPushOutcome::Full { storage: move storage },
+        false -> {
+            let slot_index: u64 = bucket.count;
+            bucket.count = slot_index + 1u64;
+            match slot_index < 4u64 {
+                true ->
+                    match slot_index < 2u64 {
+                        true ->
+                            match slot_index == 0u64 {
+                                true -> BucketPushOutcome::Stored {
+                                        displaced: swap_slot(@mutable bucket.slot_0, PoolSlot::Occupied { storage: move storage })
+                                    },
+                                false ->
+                                    BucketPushOutcome::Stored {
+                                        displaced: swap_slot(@mutable bucket.slot_1, PoolSlot::Occupied { storage: move storage })
+                                    }
+                            },
+                        false ->
+                            match slot_index == 2u64 {
+                                true -> BucketPushOutcome::Stored {
+                                        displaced: swap_slot(@mutable bucket.slot_2, PoolSlot::Occupied { storage: move storage })
+                                    },
+                                false ->
+                                    BucketPushOutcome::Stored {
+                                        displaced: swap_slot(@mutable bucket.slot_3, PoolSlot::Occupied { storage: move storage })
+                                    }
+                            }
+                    },
+                false ->
+                    match slot_index < 6u64 {
+                        true ->
+                            match slot_index == 4u64 {
+                                true -> BucketPushOutcome::Stored {
+                                        displaced: swap_slot(@mutable bucket.slot_4, PoolSlot::Occupied { storage: move storage })
+                                    },
+                                false ->
+                                    BucketPushOutcome::Stored {
+                                        displaced: swap_slot(@mutable bucket.slot_5, PoolSlot::Occupied { storage: move storage })
+                                    }
+                            },
+                        false ->
+                            match slot_index == 6u64 {
+                                true -> BucketPushOutcome::Stored {
+                                        displaced: swap_slot(@mutable bucket.slot_6, PoolSlot::Occupied { storage: move storage })
+                                    },
+                                false ->
+                                    BucketPushOutcome::Stored {
+                                        displaced: swap_slot(@mutable bucket.slot_7, PoolSlot::Occupied { storage: move storage })
+                                    }
+                            }
+                    }
+            }
+        }
+    };
+    move outcome
+}
+
+machine bucket8_drain(
+    bucket: @mutable RunBucket8
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    bucket.count = 0u64;
+    deallocate_slot(swap_slot(@mutable bucket.slot_0, empty_slot()));
+    deallocate_slot(swap_slot(@mutable bucket.slot_1, empty_slot()));
+    deallocate_slot(swap_slot(@mutable bucket.slot_2, empty_slot()));
+    deallocate_slot(swap_slot(@mutable bucket.slot_3, empty_slot()));
+    deallocate_slot(swap_slot(@mutable bucket.slot_4, empty_slot()));
+    deallocate_slot(swap_slot(@mutable bucket.slot_5, empty_slot()));
+    deallocate_slot(swap_slot(@mutable bucket.slot_6, empty_slot()));
+    deallocate_slot(swap_slot(@mutable bucket.slot_7, empty_slot()));
+}
+
+machine bucket8_release(
+    bucket: RunBucket8
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let {
+        slot_0,
+        slot_1,
+        slot_2,
+        slot_3,
+        slot_4,
+        slot_5,
+        slot_6,
+        slot_7,
+        count as _
+    } = move bucket;
+    deallocate_slot(move slot_0);
+    deallocate_slot(move slot_1);
+    deallocate_slot(move slot_2);
+    deallocate_slot(move slot_3);
+    deallocate_slot(move slot_4);
+    deallocate_slot(move slot_5);
+    deallocate_slot(move slot_6);
+    deallocate_slot(move slot_7);
+}
+
+machine bucket4_pop(
+    bucket: @mutable RunBucket4
+) -> PoolSlot
+    reaches none
+{
+    let popped: PoolSlot = match bucket.count == 0u64 {
+        true -> empty_slot(),
+        false -> {
+            let slot_index: u64 = bucket.count - 1u64;
+            bucket.count = slot_index;
+            match slot_index < 2u64 {
+                true ->
+                    match slot_index == 0u64 {
+                        true -> swap_slot(@mutable bucket.slot_0, empty_slot()),
+                        false -> swap_slot(@mutable bucket.slot_1, empty_slot())
+                    },
+                false ->
+                    match slot_index == 2u64 {
+                        true -> swap_slot(@mutable bucket.slot_2, empty_slot()),
+                        false -> swap_slot(@mutable bucket.slot_3, empty_slot())
+                    }
+            }
+        }
+    };
+    move popped
+}
+
+machine bucket4_push(
+    bucket: @mutable RunBucket4,
+    storage: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, |virtual_memory|::OsPageTicket>
+) -> BucketPushOutcome
+    reaches none
+{
+    let outcome: BucketPushOutcome = match bucket.count >= 4u64 {
+        true -> BucketPushOutcome::Full { storage: move storage },
+        false -> {
+            let slot_index: u64 = bucket.count;
+            bucket.count = slot_index + 1u64;
+            match slot_index < 2u64 {
+                true ->
+                    match slot_index == 0u64 {
+                        true -> BucketPushOutcome::Stored {
+                                displaced: swap_slot(@mutable bucket.slot_0, PoolSlot::Occupied { storage: move storage })
+                            },
+                        false -> BucketPushOutcome::Stored {
+                                displaced: swap_slot(@mutable bucket.slot_1, PoolSlot::Occupied { storage: move storage })
+                            }
+                    },
+                false ->
+                    match slot_index == 2u64 {
+                        true -> BucketPushOutcome::Stored {
+                                displaced: swap_slot(@mutable bucket.slot_2, PoolSlot::Occupied { storage: move storage })
+                            },
+                        false -> BucketPushOutcome::Stored {
+                                displaced: swap_slot(@mutable bucket.slot_3, PoolSlot::Occupied { storage: move storage })
+                            }
+                    }
+            }
+        }
+    };
+    move outcome
+}
+
+machine bucket4_drain(
+    bucket: @mutable RunBucket4
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    bucket.count = 0u64;
+    deallocate_slot(swap_slot(@mutable bucket.slot_0, empty_slot()));
+    deallocate_slot(swap_slot(@mutable bucket.slot_1, empty_slot()));
+    deallocate_slot(swap_slot(@mutable bucket.slot_2, empty_slot()));
+    deallocate_slot(swap_slot(@mutable bucket.slot_3, empty_slot()));
+}
+
+machine bucket4_release(
+    bucket: RunBucket4
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { slot_0, slot_1, slot_2, slot_3, count as _ } = move bucket;
+    deallocate_slot(move slot_0);
+    deallocate_slot(move slot_1);
+    deallocate_slot(move slot_2);
+    deallocate_slot(move slot_3);
+}
+
+// ---------------------------------------------------------------------------
+// Size-class classification (O(1), 3-4 comparisons worst case)
+// ---------------------------------------------------------------------------
+
+machine classify_request(
+    min_bytes: u64
+) -> SizeClass
+    reaches none
+{
+    let size_class: SizeClass = match min_bytes == 0u64 || min_bytes > CLASS_2M_BYTES {
+        true -> SizeClass::Unpooled,
+        false ->
+            match min_bytes <= CLASS_64K_BYTES {
+                true ->
+                    match min_bytes <= CLASS_8K_BYTES {
+                        true ->
+                            match min_bytes <= CLASS_4K_BYTES {
+                                true -> SizeClass::Bytes4K,
+                                false -> SizeClass::Bytes8K
+                            },
+                        false ->
+                            match min_bytes <= CLASS_16K_BYTES {
+                                true -> SizeClass::Bytes16K,
+                                false ->
+                                    match min_bytes <= CLASS_32K_BYTES {
+                                        true -> SizeClass::Bytes32K,
+                                        false -> SizeClass::Bytes64K
+                                    }
+                            }
+                    },
+                false ->
+                    match min_bytes <= CLASS_256K_BYTES {
+                        true ->
+                            match min_bytes <= CLASS_128K_BYTES {
+                                true -> SizeClass::Bytes128K,
+                                false -> SizeClass::Bytes256K
+                            },
+                        false ->
+                            match min_bytes <= CLASS_512K_BYTES {
+                                true -> SizeClass::Bytes512K,
+                                false ->
+                                    match min_bytes <= CLASS_1M_BYTES {
+                                        true -> SizeClass::Bytes1M,
+                                        false -> SizeClass::Bytes2M
+                                    }
+                            }
+                    }
+            }
+    };
+    size_class
+}
+
+machine classify_exact_length(
+    byte_length: u64
+) -> SizeClass
+    reaches none
+{
+    let size_class: SizeClass = match byte_length <= CLASS_64K_BYTES {
+        true ->
+            match byte_length == CLASS_4K_BYTES {
+                true -> SizeClass::Bytes4K,
+                false ->
+                    match byte_length == CLASS_8K_BYTES {
+                        true -> SizeClass::Bytes8K,
+                        false ->
+                            match byte_length == CLASS_16K_BYTES {
+                                true -> SizeClass::Bytes16K,
+                                false ->
+                                    match byte_length == CLASS_32K_BYTES {
+                                        true -> SizeClass::Bytes32K,
+                                        false ->
+                                            match byte_length == CLASS_64K_BYTES {
+                                                true -> SizeClass::Bytes64K,
+                                                false -> SizeClass::Unpooled
+                                            }
+                                    }
+                            }
+                    }
+            },
+        false ->
+            match byte_length == CLASS_128K_BYTES {
+                true -> SizeClass::Bytes128K,
+                false ->
+                    match byte_length == CLASS_256K_BYTES {
+                        true -> SizeClass::Bytes256K,
+                        false ->
+                            match byte_length == CLASS_512K_BYTES {
+                                true -> SizeClass::Bytes512K,
+                                false ->
+                                    match byte_length == CLASS_1M_BYTES {
+                                        true -> SizeClass::Bytes1M,
+                                        false ->
+                                            match byte_length == CLASS_2M_BYTES {
+                                                true -> SizeClass::Bytes2M,
+                                                false -> SizeClass::Unpooled
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    size_class
+}
+
+machine class_byte_size(
+    size_class: SizeClass
+) -> u64
+    reaches none
+{
+    let bytes: u64 = match size_class {
+        SizeClass::Bytes4K -> CLASS_4K_BYTES,
+        SizeClass::Bytes8K -> CLASS_8K_BYTES,
+        SizeClass::Bytes16K -> CLASS_16K_BYTES,
+        SizeClass::Bytes32K -> CLASS_32K_BYTES,
+        SizeClass::Bytes64K -> CLASS_64K_BYTES,
+        SizeClass::Bytes128K -> CLASS_128K_BYTES,
+        SizeClass::Bytes256K -> CLASS_256K_BYTES,
+        SizeClass::Bytes512K -> CLASS_512K_BYTES,
+        SizeClass::Bytes1M -> CLASS_1M_BYTES,
+        SizeClass::Bytes2M -> CLASS_2M_BYTES,
+        SizeClass::Unpooled -> 0u64
+    };
+    bytes
+}
+
+machine pop_from_class(
+    pool: @mutable PageRunPool,
+    size_class: SizeClass
+) -> PoolSlot
+    reaches none
+{
+    let popped: PoolSlot = match size_class {
+        SizeClass::Bytes4K -> bucket8_pop(@mutable pool.bucket_4k),
+        SizeClass::Bytes8K -> bucket8_pop(@mutable pool.bucket_8k),
+        SizeClass::Bytes16K -> bucket8_pop(@mutable pool.bucket_16k),
+        SizeClass::Bytes32K -> bucket8_pop(@mutable pool.bucket_32k),
+        SizeClass::Bytes64K -> bucket8_pop(@mutable pool.bucket_64k),
+        SizeClass::Bytes128K -> bucket8_pop(@mutable pool.bucket_128k),
+        SizeClass::Bytes256K -> bucket8_pop(@mutable pool.bucket_256k),
+        SizeClass::Bytes512K -> bucket4_pop(@mutable pool.bucket_512k),
+        SizeClass::Bytes1M -> bucket4_pop(@mutable pool.bucket_1m),
+        SizeClass::Bytes2M -> bucket4_pop(@mutable pool.bucket_2m),
+        SizeClass::Unpooled -> empty_slot()
+    };
+    move popped
+}
+
+machine push_into_class(
+    pool: @mutable PageRunPool,
+    size_class: SizeClass,
+    storage: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, |virtual_memory|::OsPageTicket>
+) -> BucketPushOutcome
+    reaches none
+{
+    let outcome: BucketPushOutcome = match size_class {
+        SizeClass::Bytes4K -> bucket8_push(@mutable pool.bucket_4k, move storage),
+        SizeClass::Bytes8K -> bucket8_push(@mutable pool.bucket_8k, move storage),
+        SizeClass::Bytes16K -> bucket8_push(@mutable pool.bucket_16k, move storage),
+        SizeClass::Bytes32K -> bucket8_push(@mutable pool.bucket_32k, move storage),
+        SizeClass::Bytes64K -> bucket8_push(@mutable pool.bucket_64k, move storage),
+        SizeClass::Bytes128K -> bucket8_push(@mutable pool.bucket_128k, move storage),
+        SizeClass::Bytes256K -> bucket8_push(@mutable pool.bucket_256k, move storage),
+        SizeClass::Bytes512K -> bucket4_push(@mutable pool.bucket_512k, move storage),
+        SizeClass::Bytes1M -> bucket4_push(@mutable pool.bucket_1m, move storage),
+        SizeClass::Bytes2M -> bucket4_push(@mutable pool.bucket_2m, move storage),
+        SizeClass::Unpooled -> BucketPushOutcome::Full { storage: move storage }
+    };
+    move outcome
+}
+
+machine subtract_pooled_bytes(
+    pool: @mutable PageRunPool,
+    byte_length: u64
+)
+    reaches none
+{
+    match pool.pooled_bytes >= byte_length {
+        true -> {
+            pool.pooled_bytes = pool.pooled_bytes - byte_length;
+        },
+        false -> {
+            pool.pooled_bytes = 0u64;
+        }
+    };
+    match pool.pooled_runs > 0u64 {
+        true -> {
+            pool.pooled_runs = pool.pooled_runs - 1u64;
+        },
+        false -> {}
+    };
+}
+
+machine record_hit(
+    pool: @mutable PageRunPool,
+    byte_length: u64
+)
+    reaches none
+{
+    subtract_pooled_bytes(pool, byte_length);
+    match pool.hits < MAX_U64 {
+        true -> {
+            pool.hits = pool.hits + 1u64;
+        },
+        false -> {}
+    };
+}
+
+machine record_miss(
+    pool: @mutable PageRunPool
+)
+    reaches none
+{
+    match pool.misses < MAX_U64 {
+        true -> {
+            pool.misses = pool.misses + 1u64;
+        },
+        false -> {}
+    };
+}
+
+machine record_recycled(
+    pool: @mutable PageRunPool,
+    byte_length: u64
+)
+    requires byte_length <= pool.max_pooled_bytes - pool.pooled_bytes
+    reaches none
+{
+    pool.pooled_bytes = pool.pooled_bytes + byte_length;
+    match pool.pooled_runs < MAX_U64 {
+        true -> {
+            pool.pooled_runs = pool.pooled_runs + 1u64;
+        },
+        false -> {}
+    };
+    match pool.recycled < MAX_U64 {
+        true -> {
+            pool.recycled = pool.recycled + 1u64;
+        },
+        false -> {}
+    };
+}
+
+machine record_evicted(
+    pool: @mutable PageRunPool
+)
+    reaches none
+{
+    match pool.evicted < MAX_U64 {
+        true -> {
+            pool.evicted = pool.evicted + 1u64;
+        },
+        false -> {}
+    };
+}
+
+machine discard_displaced(
+    pool: @mutable PageRunPool,
+    displaced: PoolSlot
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    match move displaced {
+        PoolSlot::Empty { token } -> consume_empty_token(move token),
+        PoolSlot::Occupied { storage } -> {
+            subtract_pooled_bytes(pool, storage.length);
+            record_evicted(pool);
+            release_backing_run(move storage);
+        }
+    };
+}
+
+// ---------------------------------------------------------------------------
+// Public API
+// ---------------------------------------------------------------------------
+
+// Creates an empty page-run pool bounded to at most `max_pooled_bytes` cached
+// bytes. Performs zero OS syscalls.
+public machine create(
+    max_pooled_bytes: u64
+) -> PageRunPool
+    reaches none
+    ensures result.pooled_bytes == 0u64, result.max_pooled_bytes == max_pooled_bytes, result.pooled_runs == 0u64
+{
+    PageRunPool {
+        bucket_4k: empty_bucket8(),
+        bucket_8k: empty_bucket8(),
+        bucket_16k: empty_bucket8(),
+        bucket_32k: empty_bucket8(),
+        bucket_64k: empty_bucket8(),
+        bucket_128k: empty_bucket8(),
+        bucket_256k: empty_bucket8(),
+        bucket_512k: empty_bucket4(),
+        bucket_1m: empty_bucket4(),
+        bucket_2m: empty_bucket4(),
+        pooled_bytes: 0u64,
+        max_pooled_bytes: max_pooled_bytes,
+        pooled_runs: 0u64,
+        hits: 0u64,
+        misses: 0u64,
+        recycled: 0u64,
+        evicted: 0u64
+    }
+}
+
+// Creates an empty page-run pool with the default 8 MiB RSS ceiling.
+public machine create_default(
+) -> PageRunPool
+    reaches none
+    ensures result.pooled_bytes == 0u64, result.max_pooled_bytes == DEFAULT_MAX_POOLED_BYTES, result.pooled_runs == 0u64
+{
+    create(DEFAULT_MAX_POOLED_BYTES)
+}
+
+// Returns a snapshot of pool occupancy and hit/miss/eviction counters.
+public machine stats(
+    pool: @PageRunPool
+) -> PoolStats
+    reaches none
+    ensures result.pooled_bytes <= result.max_pooled_bytes
+{
+    PoolStats {
+        pooled_bytes: pool.pooled_bytes,
+        max_pooled_bytes: pool.max_pooled_bytes,
+        pooled_runs: pool.pooled_runs,
+        hits: pool.hits,
+        misses: pool.misses,
+        recycled: pool.recycled,
+        evicted: pool.evicted
+    }
+}
+
+// Returns the power-of-two size class (in bytes) used for a `min_bytes`
+// request, or `0` if `min_bytes == 0` or `min_bytes > MAX_CLASS_BYTES`.
+public machine size_class_bytes(
+    min_bytes: u64
+) -> u64
+    reaches none
+    ensures result == 0u64 || result >= min_bytes
+{
+    let bytes: u64 = match min_bytes == 0u64 || min_bytes > CLASS_2M_BYTES {
+        true -> 0u64,
+        false ->
+            match min_bytes <= CLASS_64K_BYTES {
+                true ->
+                    match min_bytes <= CLASS_8K_BYTES {
+                        true ->
+                            match min_bytes <= CLASS_4K_BYTES {
+                                true -> CLASS_4K_BYTES,
+                                false -> CLASS_8K_BYTES
+                            },
+                        false ->
+                            match min_bytes <= CLASS_16K_BYTES {
+                                true -> CLASS_16K_BYTES,
+                                false ->
+                                    match min_bytes <= CLASS_32K_BYTES {
+                                        true -> CLASS_32K_BYTES,
+                                        false -> CLASS_64K_BYTES
+                                    }
+                            }
+                    },
+                false ->
+                    match min_bytes <= CLASS_256K_BYTES {
+                        true ->
+                            match min_bytes <= CLASS_128K_BYTES {
+                                true -> CLASS_128K_BYTES,
+                                false -> CLASS_256K_BYTES
+                            },
+                        false ->
+                            match min_bytes <= CLASS_512K_BYTES {
+                                true -> CLASS_512K_BYTES,
+                                false ->
+                                    match min_bytes <= CLASS_1M_BYTES {
+                                        true -> CLASS_1M_BYTES,
+                                        false -> CLASS_2M_BYTES
+                                    }
+                            }
+                    }
+            }
+    };
+    bytes
+}
+
+// Acquires an `UnknownFill` OS virtual-memory run of at least `min_bytes`
+// bytes. On a pool hit, pops a warm cached run in O(1) with zero `mmap`, zero
+// page faults, and zero byte writes. On a miss, allocates the power-of-two
+// class size (or `min_bytes` for oversized runs) from `VirtualMemoryHost`.
+public machine acquire_raw(
+    pool: @mutable PageRunPool,
+    min_bytes: u64
+) -> RawRunOutcome
+    reaches |virtual_memory|::OsPageMemory
+    ensures result in RawRunOutcome::Failed || result.storage.length >= min_bytes
+{
+    let outcome: RawRunOutcome = match min_bytes == 0u64 {
+        true -> RawRunOutcome::Failed { code: ERR_INVALID_ARGUMENT },
+        false -> {
+            let size_class: SizeClass = classify_request(min_bytes);
+            let popped: PoolSlot = pop_from_class(pool, size_class);
+            match move popped {
+                PoolSlot::Occupied { storage } -> {
+                    record_hit(pool, storage.length);
+                    match storage.length >= min_bytes {
+                        true -> RawRunOutcome::Ready { storage: move storage },
+                        false -> {
+                            // Defensive fail-closed guard: return undersized run and miss to OS.
+                            recycle_raw(pool, move storage);
+                            allocate_raw_from_os(pool, size_class, min_bytes)
+                        }
+                    }
+                },
+                PoolSlot::Empty { token } -> {
+                    consume_empty_token(move token);
+                    allocate_raw_from_os(pool, size_class, min_bytes)
+                }
+            }
+        }
+    };
+    move outcome
+}
+
+machine allocate_raw_from_os(
+    pool: @mutable PageRunPool,
+    size_class: SizeClass,
+    min_bytes: u64
+) -> RawRunOutcome
+    reaches |virtual_memory|::OsPageMemory
+    ensures result in RawRunOutcome::Failed || result.storage.length >= min_bytes
+{
+    record_miss(pool);
+    let class_bytes: u64 = class_byte_size(size_class);
+    let request_bytes: u64 = match class_bytes >= min_bytes {
+        true -> class_bytes,
+        false -> min_bytes
+    };
+    let outcome: RawRunOutcome = match |virtual_memory|::VirtualMemoryHost::try_allocate(request_bytes) {
+        |virtual_memory|::VirtualMemoryResult::Failed { code } -> RawRunOutcome::Failed { code: code },
+        |virtual_memory|::VirtualMemoryResult::Ok { mapping } ->
+            match mapping.length >= min_bytes {
+                true -> RawRunOutcome::Ready { storage: |virtual_memory|::forget_zeroed(move mapping) },
+                false -> {
+                    |virtual_memory|::deallocate_zeroed(move mapping);
+                    RawRunOutcome::Failed { code: ERR_OUT_OF_MEMORY }
+                }
+            }
+    };
+    move outcome
+}
+
+// Returns an `UnknownFill` OS page run to `pool` if its exact byte length
+// matches a size class, its bucket has a free slot, and caching it stays
+// within `max_pooled_bytes`. Otherwise immediately unmaps it via the OS host.
+public machine recycle_raw(
+    pool: @mutable PageRunPool,
+    storage: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, |virtual_memory|::OsPageTicket>
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let byte_length: u64 = storage.length;
+    match byte_length == 0u64 {
+        true -> {
+            _ = |virtual_memory|::discard_mapping(move storage);
+        },
+        false -> {
+            let size_class: SizeClass = classify_exact_length(byte_length);
+            let remaining_budget: u64 = pool.max_pooled_bytes - pool.pooled_bytes;
+            match byte_length <= remaining_budget {
+                false -> {
+                    record_evicted(pool);
+                    |virtual_memory|::VirtualMemoryHost::deallocate(move storage);
+                },
+                true -> {
+                    let push_result: BucketPushOutcome = push_into_class(pool, size_class, move storage);
+                    match move push_result {
+                        BucketPushOutcome::Full { storage as rejected } -> {
+                            record_evicted(pool);
+                            |virtual_memory|::VirtualMemoryHost::deallocate(move rejected);
+                        },
+                        BucketPushOutcome::Stored { displaced } -> {
+                            record_recycled(pool, byte_length);
+                            discard_displaced(pool, move displaced);
+                        }
+                    };
+                }
+            };
+        }
+    };
+}
+
+machine checked_total_bytes(
+    needed: u64,
+    stride: u64
+) -> |pages|::CheckedProduct
+    reaches none
+{
+    let product: |pages|::CheckedProduct = match stride == 0u64 || needed == 0u64 {
+        true -> |pages|::CheckedProduct { ok: false, total: 0u64 },
+        false ->
+            match needed > MAX_U64 / stride {
+                true -> |pages|::CheckedProduct { ok: false, total: 0u64 },
+                false -> |pages|::CheckedProduct { ok: true, total: needed *% stride }
+            }
+    };
+    product
+}
+
+// Acquires a zero-initialized `PageBuffer<T>` of `needed` elements from `pool`.
+// On a pool hit, reuses cached pages and zeros only the live `needed * size_of::<T>()`
+// bytes via `pages::zero_initialize_mapping<T>` (zero `mmap`, zero page faults).
+// On a miss, allocates fresh zeroed OS pages sized to the matching power-of-two
+// class and adopts them via `pages::adopt_zeroed_mapping<T>` with zero double-zeroing.
+public machine acquire_zeroed<T>(
+    pool: @mutable PageRunPool,
+    needed: u64
+) -> |pages|::ZeroedAllocation<T>
+    reaches |virtual_memory|::OsPageMemory
+    ensures result in |pages|::ZeroedAllocation::Failed || result.storage.count == needed
+{
+    let stride: u64 = size_of::<T>();
+    let align: u64 = align_of::<T>();
+    let product: |pages|::CheckedProduct = checked_total_bytes(needed, stride);
+    let outcome: |pages|::ZeroedAllocation<T> = match align == 0u64 || !product.ok {
+        true -> |pages|::ZeroedAllocation::<T>::Failed,
+        false -> {
+            let total_bytes: u64 = product.total;
+            let size_class: SizeClass = classify_request(total_bytes);
+            let popped: PoolSlot = pop_from_class(pool, size_class);
+            match move popped {
+                PoolSlot::Occupied { storage } -> {
+                    record_hit(pool, storage.length);
+                    let initialized: |pages|::UnknownInitOutcome<T> = |pages|::zero_initialize_mapping::<T>(move storage, needed);
+                    match move initialized {
+                        |pages|::UnknownInitOutcome::Ready { storage as ready } -> |pages|::ZeroedAllocation::<T>::Ready { storage: move ready },
+                        |pages|::UnknownInitOutcome::Rejected { storage as rejected } -> {
+                            recycle_raw(pool, move rejected);
+                            |pages|::ZeroedAllocation::<T>::Failed
+                        }
+                    }
+                },
+                PoolSlot::Empty { token } -> {
+                    consume_empty_token(move token);
+                    allocate_zeroed_from_os::<T>(pool, size_class, needed, total_bytes)
+                }
+            }
+        }
+    };
+    move outcome
+}
+
+machine allocate_zeroed_from_os<T>(
+    pool: @mutable PageRunPool,
+    size_class: SizeClass,
+    needed: u64,
+    total_bytes: u64
+) -> |pages|::ZeroedAllocation<T>
+    reaches |virtual_memory|::OsPageMemory
+    ensures result in |pages|::ZeroedAllocation::Failed || result.storage.count == needed
+{
+    record_miss(pool);
+    let class_bytes: u64 = class_byte_size(size_class);
+    let outcome: |pages|::ZeroedAllocation<T> = match class_bytes >= total_bytes && class_bytes > 0u64 {
+        true -> {
+            let mapped: |virtual_memory|::VirtualMemoryResult = |virtual_memory|::VirtualMemoryHost::try_allocate(class_bytes);
+            match move mapped {
+                |virtual_memory|::VirtualMemoryResult::Failed { code as _ } -> |pages|::ZeroedAllocation::<T>::Failed,
+                |virtual_memory|::VirtualMemoryResult::Ok { mapping } -> {
+                    let adopted: |pages|::ZeroedInitOutcome<T> = |pages|::adopt_zeroed_mapping::<T>(move mapping, needed);
+                    match move adopted {
+                        |pages|::ZeroedInitOutcome::Ready { storage } -> |pages|::ZeroedAllocation::<T>::Ready { storage: move storage },
+                        |pages|::ZeroedInitOutcome::Rejected { storage } -> {
+                            |virtual_memory|::deallocate_zeroed(move storage);
+                            |pages|::ZeroedAllocation::<T>::Failed
+                        }
+                    }
+                }
+            }
+        },
+        false -> |pages|::allocate_zeroed::<T>(needed)
+    };
+    move outcome
+}
+
+// Convenience wrapper acquiring a zero-initialized `PageBuffer<u8>` of
+// `byte_count` elements from `pool`.
+public machine acquire_bytes(
+    pool: @mutable PageRunPool,
+    byte_count: u64
+) -> |pages|::ZeroedAllocation<u8>
+    reaches |virtual_memory|::OsPageMemory
+    ensures result in |pages|::ZeroedAllocation::Failed || result.storage.count == byte_count
+{
+    acquire_zeroed::<u8>(pool, byte_count)
+}
+
+// Retires a plain `PageBuffer<T>` in O(1) via `pages::into_backing_plain<T>`
+// and returns its backing pages to `pool` (or discards/unmaps if empty,
+// non-poolable, full, or over budget).
+public machine recycle_plain<T>(
+    pool: @mutable PageRunPool,
+    buffer: |pages|::PageBuffer<T>
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let backing: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, |virtual_memory|::OsPageTicket> = |pages|::into_backing_plain::<T>(move buffer);
+    recycle_raw(pool, move backing);
+}
+
+// Computes the element capacity filling the chosen power-of-two size class
+// for a `DynamicBuffer<T>` pool acquisition.
+machine dynamic_pool_capacity(
+    requested: u64,
+    stride: u64
+) -> u64
+    reaches none
+{
+    let outcome: u64 = match stride == 0u64 || requested == 0u64 || requested > MAX_U64 / stride {
+        true -> 0u64,
+        false -> {
+            let total_bytes: u64 = requested *% stride;
+            let class_bytes: u64 = size_class_bytes(total_bytes);
+            match class_bytes >= total_bytes && class_bytes > 0u64 {
+                true -> {
+                    let class_elements: u64 = class_bytes / stride;
+                    match class_elements >= requested {
+                        true -> class_elements,
+                        false -> requested
+                    }
+                },
+                false -> requested
+            }
+        }
+    };
+    outcome
+}
+
+// Allocates a growable `DynamicBuffer<T>` backed by a pooled page run when
+// `initial_capacity > 0` (or unmapped empty buffer when `initial_capacity == 0`).
+public machine acquire_dynamic_buffer<T [copy]>(
+    pool: @mutable PageRunPool,
+    initial_capacity: u64
+) -> |dynamic_buffer|::CreateOutcome<T>
+    reaches |virtual_memory|::OsPageMemory
+    ensures result in |dynamic_buffer|::CreateOutcome::Failed || result.buffer.length == 0u64
+{
+    let outcome: |dynamic_buffer|::CreateOutcome<T> = match initial_capacity == 0u64 {
+        true -> |dynamic_buffer|::allocate::<T>(0u64),
+        false -> {
+            let target_capacity: u64 = dynamic_pool_capacity(initial_capacity, size_of::<T>());
+            match target_capacity == 0u64 {
+                true -> |dynamic_buffer|::CreateOutcome::<T>::Failed,
+                false ->
+                    match acquire_zeroed::<T>(pool, target_capacity) {
+                        |pages|::ZeroedAllocation::Failed -> |dynamic_buffer|::CreateOutcome::<T>::Failed,
+                        |pages|::ZeroedAllocation::Ready { storage } ->
+                            |dynamic_buffer|::CreateOutcome::<T>::Ok {
+                                buffer: |dynamic_buffer|::DynamicBuffer::<T> { run: move storage, length: 0u64, high_water: 0u64 }
+                            }
+                    }
+            }
+        }
+    };
+    move outcome
+}
+
+// Allocates a growable `DynamicBuffer<T>` backed by a pooled page run and
+// exposes `initial_length` zero-initialized elements immediately.
+public machine acquire_dynamic_buffer_zeroed<T [copy]>(
+    pool: @mutable PageRunPool,
+    initial_length: u64
+) -> |dynamic_buffer|::CreateOutcome<T>
+    reaches |virtual_memory|::OsPageMemory
+    ensures result in |dynamic_buffer|::CreateOutcome::Failed || result.buffer.length == initial_length
+{
+    let outcome: |dynamic_buffer|::CreateOutcome<T> = match initial_length == 0u64 {
+        true -> |dynamic_buffer|::allocate_zeroed::<T>(0u64),
+        false -> {
+            let target_capacity: u64 = dynamic_pool_capacity(initial_length, size_of::<T>());
+            match target_capacity < initial_length {
+                true -> |dynamic_buffer|::CreateOutcome::<T>::Failed,
+                false ->
+                    match acquire_zeroed::<T>(pool, target_capacity) {
+                        |pages|::ZeroedAllocation::Failed -> |dynamic_buffer|::CreateOutcome::<T>::Failed,
+                        |pages|::ZeroedAllocation::Ready { storage } ->
+                            |dynamic_buffer|::CreateOutcome::<T>::Ok {
+                                buffer: |dynamic_buffer|::DynamicBuffer::<T> {
+                                    run: move storage,
+                                    length: initial_length,
+                                    high_water: initial_length
+                                }
+                            }
+                    }
+            }
+        }
+    };
+    move outcome
+}
+
+// Retires a `DynamicBuffer<T>` and returns its underlying page run to `pool`
+// (or discards empty unmapped buffers without touching the OS).
+public machine recycle_dynamic_buffer<T [copy]>(
+    pool: @mutable PageRunPool,
+    buffer: |dynamic_buffer|::DynamicBuffer<T>
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { run, length as _, high_water as _ } = move buffer;
+    recycle_plain::<T>(pool, move run);
+}
+
+// Unmaps every currently cached page run in `pool`, resetting occupancy to 0
+// while leaving `pool` empty and ready for further acquisitions.
+public machine drain(
+    pool: @mutable PageRunPool
+)
+    reaches |virtual_memory|::OsPageMemory
+    ensures pool.pooled_bytes == 0u64, pool.pooled_runs == 0u64
+{
+    bucket8_drain(@mutable pool.bucket_4k);
+    bucket8_drain(@mutable pool.bucket_8k);
+    bucket8_drain(@mutable pool.bucket_16k);
+    bucket8_drain(@mutable pool.bucket_32k);
+    bucket8_drain(@mutable pool.bucket_64k);
+    bucket8_drain(@mutable pool.bucket_128k);
+    bucket8_drain(@mutable pool.bucket_256k);
+    bucket4_drain(@mutable pool.bucket_512k);
+    bucket4_drain(@mutable pool.bucket_1m);
+    bucket4_drain(@mutable pool.bucket_2m);
+    pool.pooled_bytes = 0u64;
+    pool.pooled_runs = 0u64;
+}
+
+// Consumes `pool` by value and unmaps every cached OS page run.
+public machine release(
+    pool: PageRunPool
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let {
+        bucket_4k,
+        bucket_8k,
+        bucket_16k,
+        bucket_32k,
+        bucket_64k,
+        bucket_128k,
+        bucket_256k,
+        bucket_512k,
+        bucket_1m,
+        bucket_2m,
+        pooled_bytes as _,
+        max_pooled_bytes as _,
+        pooled_runs as _,
+        hits as _,
+        misses as _,
+        recycled as _,
+        evicted as _
+    } = move pool;
+    bucket8_release(move bucket_4k);
+    bucket8_release(move bucket_8k);
+    bucket8_release(move bucket_16k);
+    bucket8_release(move bucket_32k);
+    bucket8_release(move bucket_64k);
+    bucket8_release(move bucket_128k);
+    bucket8_release(move bucket_256k);
+    bucket4_release(move bucket_512k);
+    bucket4_release(move bucket_1m);
+    bucket4_release(move bucket_2m);
+}

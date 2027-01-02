@@ -335,6 +335,11 @@ public data UnknownInitOutcome<T> {
     case Rejected(storage: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, |virtual_memory|::OsPageTicket>);
 }
 
+public data ZeroedInitOutcome<T> {
+    case Ready(storage: PageBuffer<T>);
+    case Rejected(storage: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::ZeroFilled, |virtual_memory|::OsPageTicket>);
+}
+
 machine lemma_no_wrap_lt(
     base: address,
     small: u64,
@@ -373,6 +378,7 @@ public machine allocate_zeroed<T>(
     needed: u64
 ) -> ZeroedAllocation<T>
     reaches |virtual_memory|::OsPageMemory
+    ensures result in ZeroedAllocation::Failed || result.storage.count == needed
 {
     let stride: u64 = size_of::<T>();
     let align: u64 = align_of::<T>();
@@ -389,6 +395,7 @@ machine allocate_elements<T>(
 ) -> ZeroedAllocation<T>
     requires stride == size_of::<T>(), align == align_of::<T>(), align > 0
     reaches |virtual_memory|::OsPageMemory
+    ensures result in ZeroedAllocation::Failed || result.storage.count == needed
 {
     let product: CheckedProduct = checked_byte_count(needed, stride);
     let total: u64 = product.total;
@@ -412,6 +419,7 @@ machine allocate_mapping<T>(
     requires stride == size_of::<T>(), align == align_of::<T>(), align > 0
     requires embed(total) == embed(needed) * embed(stride)
     reaches |virtual_memory|::OsPageMemory
+    ensures result in ZeroedAllocation::Failed || result.storage.count == needed
 {
     let result: |virtual_memory|::VirtualMemoryResult = |virtual_memory|::VirtualMemoryHost::try_allocate(rounded);
     transition result {
@@ -426,6 +434,7 @@ machine reject_mapping<T>(
     mapping: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::ZeroFilled, |virtual_memory|::OsPageTicket>
 ) -> ZeroedAllocation<T>
     reaches |virtual_memory|::OsPageMemory
+    ensures result in ZeroedAllocation::Failed
 {
     |virtual_memory|::deallocate_zeroed(move mapping);
     ZeroedAllocation::<T>::Failed
@@ -552,6 +561,79 @@ public machine allocate_bytes(
     move outcome
 }
 
+// Adopts `needed` zero-initialized elements of plain zero-valid `T` from an
+// already-`ZeroFilled` OS mapping in O(1) without rewriting bytes. Returns the
+// mapping unchanged if `storage` is too small, misaligned, or overflows.
+public machine adopt_zeroed_mapping<T>(
+    storage: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::ZeroFilled, |virtual_memory|::OsPageTicket>,
+    needed: u64
+) -> ZeroedInitOutcome<T>
+    reaches none
+    ensures result in ZeroedInitOutcome::Rejected || result.storage.count == needed
+{
+    let stride: u64 = size_of::<T>();
+    let align: u64 = align_of::<T>();
+    let outcome: ZeroedInitOutcome<T> = match stride == 0u64 || align == 0u64 || needed == 0u64 {
+        true -> ZeroedInitOutcome::<T>::Rejected { storage: move storage },
+        false -> {
+            let product: CheckedProduct = checked_byte_count(needed, stride);
+            match product.ok {
+                false -> ZeroedInitOutcome::<T>::Rejected { storage: move storage },
+                true -> {
+                    let total: u64 = product.total;
+                    match total == 0u64 || storage.length < total || (storage.base as u64) % align != 0u64 {
+                        true -> ZeroedInitOutcome::<T>::Rejected { storage: move storage },
+                        false -> adopt_checked_zeroed::<T>(move storage, needed, stride, total)
+                    }
+                }
+            }
+        }
+    };
+    move outcome
+}
+
+machine adopt_checked_zeroed<T>(
+    mapping: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::ZeroFilled, |virtual_memory|::OsPageTicket>,
+    needed: u64,
+    stride: u64,
+    total: u64
+) -> ZeroedInitOutcome<T>
+    reaches none
+    requires embed(stride) == embed(size_of::<T>()), embed(total) == embed(needed) * embed(stride), embed(total) <= embed(mapping.length), embed(mapping.base) % embed(align_of::<T>()) == 0
+    ensures result in ZeroedInitOutcome::Rejected || result.storage.count == needed
+{
+    let { base, length, region as r, ticket } = move mapping;
+    let element_stride: u64 = stride;
+    let element_count: u64 = needed;
+    let live_total: u64 = total;
+    let tail_length: u64 = length - live_total;
+    let tail_base: address = match live_total < length {
+        true -> {
+            lemma_no_wrap_lt(base, live_total, length);
+            ((base as u64) + live_total) as address
+        },
+        false -> base
+    };
+    let parts: |region|::VacantRegionParts<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::ZeroFilled, base, live_total, tail_base, tail_length> = |region|::split_vacant::<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::ZeroFilled, base, length, live_total, tail_base, tail_length>(move r);
+    let { left, right } = move parts;
+    let live: |each|::EachAt<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable>, base, element_stride, 0u64, element_count> in |each|::EachAt::Custody = |resident|::adopt_zeroed::<|region|::ActiveVirtual, |region|::Access::ReadWrite, T, base, element_stride, element_count, live_total>(move left);
+    let unknown_tail: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, tail_base, tail_length> in |region|::Region::Backed & |region|::Region::Vacant = |region|::forget_zeroed::<|region|::ActiveVirtual, |region|::Access::ReadWrite, tail_base, tail_length>(move right);
+    ZeroedInitOutcome::<T>::Ready {
+        storage: PageBuffer::<T> {
+            base: base,
+            count: element_count,
+            stride: element_stride,
+            live_bytes: live_total,
+            byte_length: length,
+            tail_base: tail_base,
+            tail_length: tail_length,
+            live: move live,
+            tail: move unknown_tail,
+            ticket: move ticket
+        }
+    }
+}
+
 // Zero-initializes `needed` elements of plain zero-valid `T` inside an
 // already-acquired `UnknownFill` mapping (e.g., from `commit` / `commit_range`).
 // Returns the mapping unchanged if `storage` is too small or misaligned.
@@ -560,6 +642,7 @@ public machine zero_initialize_mapping<T>(
     needed: u64
 ) -> UnknownInitOutcome<T>
     reaches none
+    ensures result in UnknownInitOutcome::Rejected || result.storage.count == needed
 {
     let stride: u64 = size_of::<T>();
     let align: u64 = align_of::<T>();
@@ -590,6 +673,7 @@ machine init_checked<T>(
 ) -> UnknownInitOutcome<T>
     reaches none
     requires embed(stride) == embed(size_of::<T>()), embed(total) == embed(needed) * embed(stride), embed(total) <= embed(mapping.length), embed(mapping.base) % embed(align_of::<T>()) == 0
+    ensures result in UnknownInitOutcome::Rejected || result.storage.count == needed
 {
     let { base, length, region as r, ticket } = move mapping;
     let element_stride: u64 = stride;
