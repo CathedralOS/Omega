@@ -1137,3 +1137,116 @@ public machine pow_real_add(base: |real|::Real, left: |nat|::Nat, right: |nat|::
     );
     assert!(!accepted && report.contains("cannot prove"), "{report}");
 }
+
+#[test]
+fn quotient_record_list_identity_induction_and_refusal() {
+    const VALID: &str = "\
+use {omega}/language/core/math/real.omg as real;
+use {omega}/language/core/proof/foundation.omg as proof;
+
+public data PairReal {
+    first: |real|::Real;
+    second: |real|::Real;
+}
+
+public data PairList {
+    case Empty;
+    case Cons(head: PairReal, tail: PairList);
+}
+
+public machine pair_zero() -> PairReal {
+    PairReal { first: |real|::zero(), second: |real|::zero() }
+}
+
+public machine pair_add(left: PairReal, right: PairReal) -> PairReal {
+    PairReal {
+        first: |real|::add(left.first, right.first),
+        second: |real|::add(left.second, right.second)
+    }
+}
+
+public machine append_pairs(left: PairList, right: PairList) -> PairList
+    terminates by left
+{
+    let outcome: PairList = match left {
+        PairList::Empty -> right,
+        PairList::Cons { head, tail } -> PairList::Cons {
+            head: head,
+            tail: append_pairs(tail, right)
+        }
+    };
+    outcome
+}
+
+public machine sum_pairs(items: PairList) -> PairReal
+    terminates by items
+{
+    let outcome: PairReal = match items {
+        PairList::Empty -> pair_zero(),
+        PairList::Cons { head, tail } -> pair_add(head, sum_pairs(tail))
+    };
+    outcome
+}
+
+public machine pair_eq(left: PairReal, right: PairReal)
+    requires
+        |proof|::Identity::<|real|::Real>(left.first, right.first),
+        |proof|::Identity::<|real|::Real>(left.second, right.second)
+    ensures |proof|::Identity::<PairReal>(left, right)
+{
+}
+
+public machine sum_pairs_append(left: PairList, right: PairList)
+    terminates by left
+    ensures |proof|::Identity::<PairReal>(
+        sum_pairs(append_pairs(left, right)),
+        pair_add(sum_pairs(left), sum_pairs(right))
+    )
+{
+    transition left {
+        PairList::Empty -> empty_case(right),
+        PairList::Cons { head, tail } -> cons_case(head, tail, right)
+    }
+
+    machine empty_case(right: PairList) {
+        |real|::add_zero_left(sum_pairs(right).first);
+        |real|::add_zero_left(sum_pairs(right).second);
+        pair_eq(sum_pairs(right), pair_add(pair_zero(), sum_pairs(right)));
+    }
+
+    machine cons_case(head: PairReal, tail: PairList, right: PairList) {
+        sum_pairs_append(tail, right);
+        |real|::add_assoc(head.first, sum_pairs(tail).first, sum_pairs(right).first);
+        |real|::add_assoc(head.second, sum_pairs(tail).second, sum_pairs(right).second);
+        pair_eq(
+            pair_add(head, pair_add(sum_pairs(tail), sum_pairs(right))),
+            pair_add(pair_add(head, sum_pairs(tail)), sum_pairs(right))
+        );
+    }
+}
+
+public machine cite_sum_pairs_append(left: PairList, right: PairList)
+    ensures |proof|::Identity::<|real|::Real>(
+        sum_pairs(append_pairs(left, right)).first,
+        |real|::add(sum_pairs(left).first, sum_pairs(right).first)
+    )
+{
+    sum_pairs_append(left, right);
+}
+";
+    let (accepted, report) = project::check(
+        "quotient_record_list_identity_valid",
+        &[("main.omg", VALID)],
+        &["--check", "--verify", "main.omg"],
+    );
+    assert!(accepted, "{report}");
+
+    // Fail-closed: omitting the inductive hypothesis must be refused.
+    let missing_ih = VALID.replace("        sum_pairs_append(tail, right);\n", "");
+    let (accepted, report) = project::check(
+        "quotient_record_list_identity_missing_ih",
+        &[("main.omg", &missing_ih)],
+        &["--check", "--verify", "main.omg"],
+    );
+    assert!(!accepted && report.contains("cannot prove"), "{report}");
+}

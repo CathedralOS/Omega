@@ -983,8 +983,11 @@ pub(super) fn law_carrier(context: &SideTableContext<'_>, machine: &Machine) -> 
                 }
             })
         });
-    if recursive_carrier.is_some() {
-        return recursive_carrier;
+    if let Some(carrier) = recursive_carrier {
+        if quotient_induct::contains_quotient(context, carrier) {
+            return None;
+        }
+        return Some(carrier);
     }
     if machine.is_public {
         return None;

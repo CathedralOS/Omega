@@ -287,17 +287,55 @@ impl Definitions {
         self.2.set(mode);
     }
 
-    /// Whether `goal` is a `Term::Id` over a quotient carrier (`Real`, etc.),
-    /// either as a named `SignatureEntryKind::Quotient` constant or an applied
-    /// `scheme.quotient`.
-    pub(super) fn is_quotient_equality_goal(&self, arena: &TermArena, goal: TermHandle) -> bool {
+    /// Whether `ty` is (or is a non-recursive `Sigma` record containing) a
+    /// quotient carrier (`Real`, `Complex`, etc.).
+    fn type_contains_quotient(
+        &self,
+        arena: &mut TermArena,
+        signature: &proof_admission::Signature,
+        ty: TermHandle,
+        depth: usize,
+    ) -> bool {
+        if depth == 0 {
+            return false;
+        }
+        let is_quotient_head = |arena: &TermArena, term: TermHandle| {
+            matches!(
+                arena.get(spine_head(arena, term)),
+                Term::Constant { declaration, .. }
+                    if self.5.is_some_and(|scheme| declaration == scheme.quotient)
+                        || self.6.contains(&declaration)
+            )
+        };
+        if is_quotient_head(arena, ty) {
+            return true;
+        }
+        let mut budget = Budget::new(256);
+        let Ok(normalized) = weak_head_normalize(arena, signature, ty, &mut budget) else {
+            return false;
+        };
+        if is_quotient_head(arena, normalized) {
+            return true;
+        }
+        if let Term::Sigma { domain, codomain } = arena.get(normalized) {
+            return self.type_contains_quotient(arena, signature, domain, depth - 1)
+                || self.type_contains_quotient(arena, signature, codomain, depth - 1);
+        }
+        false
+    }
+
+    /// Whether `goal` is a `Term::Id` over a quotient carrier (`Real`, etc.)
+    /// or a `Sigma` record containing one (`Complex`, etc.).
+    pub(super) fn is_quotient_equality_goal(
+        &self,
+        arena: &mut TermArena,
+        signature: &proof_admission::Signature,
+        goal: TermHandle,
+    ) -> bool {
         let Term::Id { ty, .. } = arena.get(goal) else {
             return false;
         };
-        let Term::Constant { declaration, .. } = arena.get(spine_head(arena, ty)) else {
-            return false;
-        };
-        self.5.is_some_and(|scheme| declaration == scheme.quotient) || self.6.contains(&declaration)
+        self.type_contains_quotient(arena, signature, ty, 8)
     }
 
     /// Returns `citations` with `scheme.lift_beta` reduction equations removed.
@@ -322,55 +360,6 @@ impl Definitions {
                 )
             })
             .collect()
-    }
-
-    /// Whether `goal`'s computational endpoints directly reference any
-    /// `Definition::Abbreviation` declaration (ignoring quotient type/relation
-    /// arguments inside `scheme.project` / `scheme.lift`).
-    pub(super) fn mentions_abbreviation(&self, arena: &TermArena, goal: TermHandle) -> bool {
-        let mut stack = if let Term::Id { left, right, .. } = arena.get(goal) {
-            vec![left, right]
-        } else {
-            vec![goal]
-        };
-        let mut visited = std::collections::HashSet::new();
-        const MAX_SCAN_NODES: usize = 4096;
-        while let Some(node) = stack.pop() {
-            if !visited.insert(node) {
-                continue;
-            }
-            if visited.len() > MAX_SCAN_NODES {
-                return true;
-            }
-            if let Some(scheme) = self.5 {
-                let (head, args) = spine(arena, node);
-                if let Term::Constant { declaration, .. } = arena.get(head) {
-                    if declaration == scheme.project && args.len() == 3 {
-                        stack.push(args[2]);
-                        continue;
-                    }
-                    if declaration == scheme.lift && args.len() >= 7 {
-                        stack.push(args[6]);
-                        for &extra in &args[7..] {
-                            stack.push(extra);
-                        }
-                        continue;
-                    }
-                }
-            }
-            if let Term::Constant { declaration, .. } = arena.get(node)
-                && matches!(
-                    self.0.get(declaration as usize),
-                    Some(Definition::Abbreviation)
-                )
-            {
-                return true;
-            }
-            for child in arena.get(node).children() {
-                stack.push(child);
-            }
-        }
-        false
     }
 
     pub(crate) fn retains_in_whnf(&self, declaration: u32) -> bool {
