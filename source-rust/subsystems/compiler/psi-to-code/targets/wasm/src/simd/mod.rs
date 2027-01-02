@@ -1,5 +1,10 @@
-// Support module in `wasm` defining `0xFD` Fixed-Width SIMD subopcodes,
-// instruction constructors, and lowering for `PackedInteger*` and `PackedFloat*` ops.
+// WebAssembly `0xFD` Fixed-Width SIMD subopcodes, instruction constructors,
+// and lowering entrypoints for `PackedInteger*` and `PackedFloat*` operations.
+//
+// All packed vector operands live in linear memory addressed by target-width
+// pointer locals; lowering streams 128-bit `v128` chunks (1, 2, or 4 chunks
+// for 128/256/512-bit vectors) via `integer_unary`, `integer_binary`,
+// `float_ops`, and shared builders in `sequence_emitters`.
 
 use crate::wasm::codec::module::{BlockType, Instruction, MemArg, PrefixedImm, ValType};
 use semantic_vocabulary::{
@@ -197,92 +202,60 @@ pub const fn simd_lane_op(subopcode: u32, lane: u8) -> Instruction {
     simd_instruction(subopcode, None, PrefixedImm::byte(lane))
 }
 
-pub fn v128_load(offset: u64) -> Instruction {
+fn v128_mem_op(subopcode: u32, offset: u64) -> Instruction {
+    simd_instruction(subopcode, Some(MemArg::new(1, offset)), PrefixedImm::NONE)
+}
+
+fn v128_mem_lane_op(subopcode: u32, offset: u64, lane: u8) -> Instruction {
     simd_instruction(
-        SUBOP_V128_LOAD,
+        subopcode,
         Some(MemArg::new(1, offset)),
-        PrefixedImm::NONE,
+        PrefixedImm::byte(lane),
     )
+}
+
+pub fn v128_load(offset: u64) -> Instruction {
+    v128_mem_op(SUBOP_V128_LOAD, offset)
 }
 
 pub fn v128_load8x8_s(offset: u64) -> Instruction {
-    simd_instruction(
-        SUBOP_V128_LOAD8X8_S,
-        Some(MemArg::new(1, offset)),
-        PrefixedImm::NONE,
-    )
+    v128_mem_op(SUBOP_V128_LOAD8X8_S, offset)
 }
 
 pub fn v128_load8x8_u(offset: u64) -> Instruction {
-    simd_instruction(
-        SUBOP_V128_LOAD8X8_U,
-        Some(MemArg::new(1, offset)),
-        PrefixedImm::NONE,
-    )
+    v128_mem_op(SUBOP_V128_LOAD8X8_U, offset)
 }
 
 pub fn v128_load16x4_s(offset: u64) -> Instruction {
-    simd_instruction(
-        SUBOP_V128_LOAD16X4_S,
-        Some(MemArg::new(1, offset)),
-        PrefixedImm::NONE,
-    )
+    v128_mem_op(SUBOP_V128_LOAD16X4_S, offset)
 }
 
 pub fn v128_load16x4_u(offset: u64) -> Instruction {
-    simd_instruction(
-        SUBOP_V128_LOAD16X4_U,
-        Some(MemArg::new(1, offset)),
-        PrefixedImm::NONE,
-    )
+    v128_mem_op(SUBOP_V128_LOAD16X4_U, offset)
 }
 
 pub fn v128_load32_zero(offset: u64) -> Instruction {
-    simd_instruction(
-        SUBOP_V128_LOAD32_ZERO,
-        Some(MemArg::new(1, offset)),
-        PrefixedImm::NONE,
-    )
+    v128_mem_op(SUBOP_V128_LOAD32_ZERO, offset)
 }
 
 pub fn v128_load64_zero(offset: u64) -> Instruction {
-    simd_instruction(
-        SUBOP_V128_LOAD64_ZERO,
-        Some(MemArg::new(1, offset)),
-        PrefixedImm::NONE,
-    )
+    v128_mem_op(SUBOP_V128_LOAD64_ZERO, offset)
 }
 
 pub fn v128_load32_splat(offset: u64) -> Instruction {
-    simd_instruction(
-        SUBOP_V128_LOAD32_SPLAT,
-        Some(MemArg::new(1, offset)),
-        PrefixedImm::NONE,
-    )
+    v128_mem_op(SUBOP_V128_LOAD32_SPLAT, offset)
 }
 
 pub fn v128_store(offset: u64) -> Instruction {
-    simd_instruction(
-        SUBOP_V128_STORE,
-        Some(MemArg::new(1, offset)),
-        PrefixedImm::NONE,
-    )
+    v128_mem_op(SUBOP_V128_STORE, offset)
 }
 
 pub fn v128_store32_lane(offset: u64, lane: u8) -> Instruction {
-    simd_instruction(
-        SUBOP_V128_STORE32_LANE,
-        Some(MemArg::new(1, offset)),
-        PrefixedImm::byte(lane),
-    )
+    v128_mem_lane_op(SUBOP_V128_STORE32_LANE, offset, lane)
 }
 
 pub fn v128_store64_lane(offset: u64, lane: u8) -> Instruction {
-    simd_instruction(
-        SUBOP_V128_STORE64_LANE,
-        Some(MemArg::new(1, offset)),
-        PrefixedImm::byte(lane),
-    )
+    v128_mem_lane_op(SUBOP_V128_STORE64_LANE, offset, lane)
 }
 
 pub const fn v128_const(bytes: [u8; 16]) -> Instruction {

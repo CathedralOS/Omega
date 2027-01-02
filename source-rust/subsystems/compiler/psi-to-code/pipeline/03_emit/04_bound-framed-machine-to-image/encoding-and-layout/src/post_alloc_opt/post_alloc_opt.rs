@@ -963,16 +963,36 @@ fn step_backward_aarch64_liveness(
     *live = (*live & keep) | use_mask;
 }
 
-/// Backward dataflow analysis computing conservative live-out bitmasks (`u32`)
-/// for each block in an AArch64 `FunctionFragment`: bits `0..=30` are GPRs
-/// `x0..=x30` and bit `31` (`AARCH64_LIVE_FLAGS_BIT`) is `NZCV`.
-fn compute_aarch64_live_in_out_into(
+#[inline(always)]
+fn push_unique_successor(
+    blocks: &mut [LivenessBlock],
+    succ_targets: &mut Vec<u32>,
+    destination: u32,
+    stamp: u32,
+) {
+    let destination_index = destination as usize;
+    if blocks[destination_index].succ_seen_stamp != stamp {
+        blocks[destination_index].succ_seen_stamp = stamp;
+        succ_targets.push(destination);
+    }
+}
+
+/// Shared backward dataflow driver computing conservative live-out bitmasks
+/// (`u32`) for each block in a `FunctionFragment`. Uses flat CSR successor
+/// storage to avoid per-block `Vec` allocations and per-block affine
+/// `(pass, gen)` summaries so each instruction is decoded once rather than on
+/// every fixpoint iteration or again inside `optimize_block`.
+fn compute_live_in_out_into<FExit, FTransfer>(
     fragment: &FunctionFragment,
-    return_live_out: u32,
-    ipra_enabled: bool,
+    all_live_mask: u32,
     scratch: &mut LivenessScratch,
     row_transfers: &mut Vec<(u32, u32)>,
-) {
+    mut control_exit_mask: FExit,
+    mut row_transfer: FTransfer,
+) where
+    FExit: FnMut(&FunctionFragmentControlProvenance) -> Option<u32>,
+    FTransfer: FnMut(&FunctionFragmentInstructionSpan) -> (u32, u32),
+{
     scratch.clear_blocks();
     row_transfers.clear();
     let block_count = fragment.blocks.len();
@@ -992,50 +1012,32 @@ fn compute_aarch64_live_in_out_into(
                             self_loop = true;
                             break;
                         }
-                        exit_mask = AARCH64_LIVE_ALL_MASK;
+                        exit_mask = all_live_mask;
                         terminated = true;
                     }
-                    ResolvedBranchEvidence::Conditional(cond) => {
-                        if cond.when_taken_block == block.block
-                            || cond.when_fallthrough_block == block.block
+                    ResolvedBranchEvidence::Conditional(conditional) => {
+                        if conditional.when_taken_block == block.block
+                            || conditional.when_fallthrough_block == block.block
                         {
                             self_loop = true;
                             break;
                         }
-                        exit_mask = AARCH64_LIVE_ALL_MASK;
+                        exit_mask = all_live_mask;
                         terminated = true;
                     }
                 }
             }
-            if matches!(
-                row.control,
-                FunctionFragmentControlProvenance::Return { .. }
-            ) {
-                exit_mask |= return_live_out;
-                terminated = true;
-            } else if matches!(
-                row.control,
-                FunctionFragmentControlProvenance::TailCall { .. }
-                    | FunctionFragmentControlProvenance::EliminateEmpty { .. }
-                    | FunctionFragmentControlProvenance::OperationTrap { .. }
-                    | FunctionFragmentControlProvenance::Crash { .. }
-                    | FunctionFragmentControlProvenance::PrivilegeExit { .. }
-                    | FunctionFragmentControlProvenance::HostedExitProcess { .. }
-                    | FunctionFragmentControlProvenance::InternalCall {
-                        owner: target_vocabulary::CallSiteOwner::InvokeNoNormal(_),
-                        ..
-                    }
-            ) {
-                exit_mask |= AARCH64_ALL_GPRS;
+            if let Some(control_mask) = control_exit_mask(&row.control) {
+                exit_mask |= control_mask;
                 terminated = true;
             }
         }
         if !self_loop {
             if !terminated {
-                exit_mask = AARCH64_LIVE_ALL_MASK;
+                exit_mask = all_live_mask;
             }
             scratch.blocks.push(LivenessBlock {
-                live_in: AARCH64_LIVE_ALL_MASK,
+                live_in: all_live_mask,
                 live_out: exit_mask,
                 ..LivenessBlock::default()
             });
@@ -1043,7 +1045,7 @@ fn compute_aarch64_live_in_out_into(
         }
     }
     if block_count >= u32::MAX as usize {
-        scratch.reset_blocks_all_live(block_count, AARCH64_LIVE_ALL_MASK);
+        scratch.reset_blocks_all_live(block_count, all_live_mask);
         return;
     }
     let blocks_sorted = fragment.blocks.is_sorted_by_key(|block| block.block);
@@ -1054,31 +1056,33 @@ fn compute_aarch64_live_in_out_into(
                 .blocks
                 .iter()
                 .enumerate()
-                .map(|(idx, block)| (block.block, idx as u32)),
+                .map(|(block_index, block)| (block.block, block_index as u32)),
         );
-        scratch.id_to_index.sort_unstable_by_key(|&(id, _)| id);
+        scratch
+            .id_to_index
+            .sort_unstable_by_key(|&(block_id, _)| block_id);
     }
     let id_to_index = &scratch.id_to_index;
-    let index_of = |id: SelectedBlockId| -> Option<u32> {
+    let index_of = |block_id: SelectedBlockId| -> Option<u32> {
         if blocks_sorted {
-            let direct = id.0 as usize;
+            let direct = block_id.0 as usize;
             if fragment
                 .blocks
                 .get(direct)
-                .is_some_and(|block| block.block == id)
+                .is_some_and(|block| block.block == block_id)
             {
-                return Some(id.0);
+                return Some(block_id.0);
             }
             fragment
                 .blocks
-                .binary_search_by_key(&id, |block| block.block)
+                .binary_search_by_key(&block_id, |block| block.block)
                 .ok()
-                .map(|pos| pos as u32)
+                .map(|position| position as u32)
         } else {
             id_to_index
-                .binary_search_by_key(&id, |&(bid, _)| bid)
+                .binary_search_by_key(&block_id, |&(candidate_id, _)| candidate_id)
                 .ok()
-                .map(|pos| id_to_index[pos].1)
+                .map(|position| id_to_index[position].1)
         }
     };
 
@@ -1090,7 +1094,7 @@ fn compute_aarch64_live_in_out_into(
     for (source, block) in fragment.blocks.iter().enumerate() {
         succ_stamp += 1;
         let Ok(edge_start) = u32::try_from(succ_targets.len()) else {
-            scratch.reset_blocks_all_live(block_count, AARCH64_LIVE_ALL_MASK);
+            scratch.reset_blocks_all_live(block_count, all_live_mask);
             return;
         };
         let mut exit_live = 0u32;
@@ -1099,75 +1103,62 @@ fn compute_aarch64_live_in_out_into(
             if let Some(branch) = row.branch.as_deref() {
                 match branch {
                     ResolvedBranchEvidence::Jump(jump) => {
-                        if let Some(dst) = index_of(jump.target_block) {
-                            let destination_index = dst as usize;
-                            if scratch.blocks[destination_index].succ_seen_stamp != succ_stamp {
-                                scratch.blocks[destination_index].succ_seen_stamp = succ_stamp;
-                                succ_targets.push(dst);
-                            }
+                        if let Some(destination) = index_of(jump.target_block) {
+                            push_unique_successor(
+                                &mut scratch.blocks,
+                                succ_targets,
+                                destination,
+                                succ_stamp,
+                            );
                         } else {
-                            exit_live = AARCH64_LIVE_ALL_MASK;
+                            exit_live = all_live_mask;
                         }
                         terminated = true;
                     }
-                    ResolvedBranchEvidence::Conditional(cond) => {
-                        if let Some(taken) = index_of(cond.when_taken_block) {
-                            let taken_index = taken as usize;
-                            if scratch.blocks[taken_index].succ_seen_stamp != succ_stamp {
-                                scratch.blocks[taken_index].succ_seen_stamp = succ_stamp;
-                                succ_targets.push(taken);
-                            }
+                    ResolvedBranchEvidence::Conditional(conditional) => {
+                        if let Some(taken) = index_of(conditional.when_taken_block) {
+                            push_unique_successor(
+                                &mut scratch.blocks,
+                                succ_targets,
+                                taken,
+                                succ_stamp,
+                            );
                         } else {
-                            exit_live = AARCH64_LIVE_ALL_MASK;
+                            exit_live = all_live_mask;
                         }
-                        if let Some(fallthrough) = index_of(cond.when_fallthrough_block) {
-                            let fallthrough_index = fallthrough as usize;
-                            if scratch.blocks[fallthrough_index].succ_seen_stamp != succ_stamp {
-                                scratch.blocks[fallthrough_index].succ_seen_stamp = succ_stamp;
-                                succ_targets.push(fallthrough);
-                            }
+                        if let Some(fallthrough) = index_of(conditional.when_fallthrough_block) {
+                            push_unique_successor(
+                                &mut scratch.blocks,
+                                succ_targets,
+                                fallthrough,
+                                succ_stamp,
+                            );
                         } else {
-                            exit_live = AARCH64_LIVE_ALL_MASK;
+                            exit_live = all_live_mask;
                         }
                         terminated = true;
                     }
                 }
             }
-            if matches!(
-                row.control,
-                FunctionFragmentControlProvenance::Return { .. }
-            ) {
-                exit_live |= return_live_out;
-                terminated = true;
-            } else if matches!(
-                row.control,
-                FunctionFragmentControlProvenance::TailCall { .. }
-                    | FunctionFragmentControlProvenance::EliminateEmpty { .. }
-                    | FunctionFragmentControlProvenance::OperationTrap { .. }
-                    | FunctionFragmentControlProvenance::Crash { .. }
-                    | FunctionFragmentControlProvenance::PrivilegeExit { .. }
-                    | FunctionFragmentControlProvenance::HostedExitProcess { .. }
-                    | FunctionFragmentControlProvenance::InternalCall {
-                        owner: target_vocabulary::CallSiteOwner::InvokeNoNormal(_),
-                        ..
-                    }
-            ) {
-                exit_live |= AARCH64_ALL_GPRS;
+            if let Some(control_mask) = control_exit_mask(&row.control) {
+                exit_live |= control_mask;
                 terminated = true;
             }
         }
         if !terminated {
             if source + 1 < block_count {
-                if scratch.blocks[source + 1].succ_seen_stamp != succ_stamp {
-                    scratch.blocks[source + 1].succ_seen_stamp = succ_stamp;
-                    succ_targets.push((source + 1) as u32);
-                }
+                push_unique_successor(
+                    &mut scratch.blocks,
+                    succ_targets,
+                    (source + 1) as u32,
+                    succ_stamp,
+                );
             } else {
-                exit_live = AARCH64_LIVE_ALL_MASK;
+                exit_live = all_live_mask;
             }
         }
         let Ok(edge_end) = u32::try_from(succ_targets.len()) else {
-            scratch.reset_blocks_all_live(block_count, AARCH64_LIVE_ALL_MASK);
+            scratch.reset_blocks_all_live(block_count, all_live_mask);
             return;
         };
 
@@ -1177,14 +1168,13 @@ fn compute_aarch64_live_in_out_into(
         if transfers_ok {
             row_transfers.resize(block_row_start + block.instructions.len(), (u32::MAX, 0));
         }
-        for (rev_offset, row) in block.instructions.iter().rev().enumerate() {
-            let (keep, use_mask) =
-                aarch64_row_liveness_transfer(row, return_live_out, ipra_enabled);
+        for (reverse_offset, row) in block.instructions.iter().rev().enumerate() {
+            let (keep, use_mask) = row_transfer(row);
             pass &= keep;
             gen_mask = (gen_mask & keep) | use_mask;
             if transfers_ok {
-                let dst = block_row_start + (block.instructions.len() - 1 - rev_offset);
-                row_transfers[dst] = (keep, use_mask);
+                let row_slot = block_row_start + (block.instructions.len() - 1 - reverse_offset);
+                row_transfers[row_slot] = (keep, use_mask);
             }
         }
         let mut row_transfer_start = 0u32;
@@ -1215,6 +1205,46 @@ fn compute_aarch64_live_in_out_into(
 }
 
 /// Backward dataflow analysis computing conservative live-out bitmasks (`u32`)
+/// for each block in an AArch64 `FunctionFragment`: bits `0..=30` are GPRs
+/// `x0..=x30` and bit `31` (`AARCH64_LIVE_FLAGS_BIT`) is `NZCV`.
+fn compute_aarch64_live_in_out_into(
+    fragment: &FunctionFragment,
+    return_live_out: u32,
+    ipra_enabled: bool,
+    scratch: &mut LivenessScratch,
+    row_transfers: &mut Vec<(u32, u32)>,
+) {
+    compute_live_in_out_into(
+        fragment,
+        AARCH64_LIVE_ALL_MASK,
+        scratch,
+        row_transfers,
+        |control| {
+            if matches!(control, FunctionFragmentControlProvenance::Return { .. }) {
+                Some(return_live_out)
+            } else if matches!(
+                control,
+                FunctionFragmentControlProvenance::TailCall { .. }
+                    | FunctionFragmentControlProvenance::EliminateEmpty { .. }
+                    | FunctionFragmentControlProvenance::OperationTrap { .. }
+                    | FunctionFragmentControlProvenance::Crash { .. }
+                    | FunctionFragmentControlProvenance::PrivilegeExit { .. }
+                    | FunctionFragmentControlProvenance::HostedExitProcess { .. }
+                    | FunctionFragmentControlProvenance::InternalCall {
+                        owner: target_vocabulary::CallSiteOwner::InvokeNoNormal(_),
+                        ..
+                    }
+            ) {
+                Some(AARCH64_ALL_GPRS)
+            } else {
+                None
+            }
+        },
+        |row| aarch64_row_liveness_transfer(row, return_live_out, ipra_enabled),
+    );
+}
+
+/// Backward dataflow analysis computing conservative live-out bitmasks (`u32`)
 /// for each block in an x86-64 `FunctionFragment`: bits `0..15` are GPRs and
 /// bit `16` (`LIVE_FLAGS_BIT`) is `RFLAGS`. Reuses `scratch` buffers and saves
 /// per-row `(keep, use_mask)` transfer pairs for `optimize_block`.
@@ -1226,56 +1256,23 @@ fn compute_x86_64_live_in_out_into(
     scratch: &mut LivenessScratch,
     row_transfers: &mut Vec<(u32, u32)>,
 ) {
-    scratch.clear_blocks();
-    row_transfers.clear();
-    let block_count = fragment.blocks.len();
-    if block_count == 0 {
-        return;
-    }
-    if block_count == 1 {
-        let block = &fragment.blocks[0];
-        let mut self_loop = false;
-        let mut exit_mask = 0u32;
-        let mut terminated = false;
-        for row in &block.instructions {
-            if let Some(branch) = row.branch.as_deref() {
-                match branch {
-                    ResolvedBranchEvidence::Jump(jump) => {
-                        if jump.target_block == block.block {
-                            self_loop = true;
-                            break;
-                        }
-                        exit_mask = LIVE_ALL_MASK;
-                        terminated = true;
-                    }
-                    ResolvedBranchEvidence::Conditional(cond) => {
-                        if cond.when_taken_block == block.block
-                            || cond.when_fallthrough_block == block.block
-                        {
-                            self_loop = true;
-                            break;
-                        }
-                        exit_mask = LIVE_ALL_MASK;
-                        terminated = true;
-                    }
-                }
-            }
-            if matches!(
-                row.control,
-                FunctionFragmentControlProvenance::Return { .. }
-            ) {
-                exit_mask |= return_live_out;
-                terminated = true;
+    compute_live_in_out_into(
+        fragment,
+        LIVE_ALL_MASK,
+        scratch,
+        row_transfers,
+        |control| {
+            if matches!(control, FunctionFragmentControlProvenance::Return { .. }) {
+                Some(return_live_out)
             } else if matches!(
-                row.control,
+                control,
                 FunctionFragmentControlProvenance::EliminateEmpty { .. }
                     | FunctionFragmentControlProvenance::OperationTrap { .. }
                     | FunctionFragmentControlProvenance::Crash { .. }
             ) {
-                exit_mask |= X86_64_CALLEE_SAVED_UNION_AND_RSP;
-                terminated = true;
+                Some(X86_64_CALLEE_SAVED_UNION_AND_RSP)
             } else if matches!(
-                row.control,
+                control,
                 FunctionFragmentControlProvenance::TailCall { .. }
                     | FunctionFragmentControlProvenance::PrivilegeExit { .. }
                     | FunctionFragmentControlProvenance::HostedExitProcess { .. }
@@ -1284,200 +1281,13 @@ fn compute_x86_64_live_in_out_into(
                         ..
                     }
             ) {
-                exit_mask |= 0xffff;
-                terminated = true;
-            }
-        }
-        if !self_loop {
-            if !terminated {
-                exit_mask = LIVE_ALL_MASK;
-            }
-            scratch.blocks.push(LivenessBlock {
-                live_in: LIVE_ALL_MASK,
-                live_out: exit_mask,
-                ..LivenessBlock::default()
-            });
-            return;
-        }
-    }
-    if block_count >= u32::MAX as usize {
-        scratch.reset_blocks_all_live(block_count, LIVE_ALL_MASK);
-        return;
-    }
-    let blocks_sorted = fragment.blocks.is_sorted_by_key(|block| block.block);
-    scratch.id_to_index.clear();
-    if !blocks_sorted {
-        scratch.id_to_index.extend(
-            fragment
-                .blocks
-                .iter()
-                .enumerate()
-                .map(|(idx, block)| (block.block, idx as u32)),
-        );
-        scratch.id_to_index.sort_unstable_by_key(|&(id, _)| id);
-    }
-    let id_to_index = &scratch.id_to_index;
-    let index_of = |id: SelectedBlockId| -> Option<u32> {
-        if blocks_sorted {
-            let direct = id.0 as usize;
-            if fragment
-                .blocks
-                .get(direct)
-                .is_some_and(|block| block.block == id)
-            {
-                return Some(id.0);
-            }
-            fragment
-                .blocks
-                .binary_search_by_key(&id, |block| block.block)
-                .ok()
-                .map(|pos| pos as u32)
-        } else {
-            id_to_index
-                .binary_search_by_key(&id, |&(bid, _)| bid)
-                .ok()
-                .map(|pos| id_to_index[pos].1)
-        }
-    };
-
-    // Flat CSR successor storage avoids N per-block Vec allocations, and
-    // per-block affine `(pass, gen)` summaries decode each instruction once
-    // instead of once per fixpoint iteration or again inside `optimize_block`.
-    scratch.blocks.resize(block_count, LivenessBlock::default());
-    let succ_targets = &mut scratch.succ_targets;
-    succ_targets.clear();
-    let mut succ_stamp: u32 = 0;
-    let mut transfers_ok = true;
-    for (source, block) in fragment.blocks.iter().enumerate() {
-        succ_stamp += 1;
-        let Ok(edge_start) = u32::try_from(succ_targets.len()) else {
-            scratch.reset_blocks_all_live(block_count, LIVE_ALL_MASK);
-            return;
-        };
-        let mut exit_live = 0u32;
-        let mut terminated = false;
-        for row in &block.instructions {
-            if let Some(branch) = row.branch.as_deref() {
-                match branch {
-                    ResolvedBranchEvidence::Jump(jump) => {
-                        if let Some(dst) = index_of(jump.target_block) {
-                            let destination_index = dst as usize;
-                            if scratch.blocks[destination_index].succ_seen_stamp != succ_stamp {
-                                scratch.blocks[destination_index].succ_seen_stamp = succ_stamp;
-                                succ_targets.push(dst);
-                            }
-                        } else {
-                            exit_live = LIVE_ALL_MASK;
-                        }
-                        terminated = true;
-                    }
-                    ResolvedBranchEvidence::Conditional(cond) => {
-                        if let Some(t) = index_of(cond.when_taken_block) {
-                            let t_idx = t as usize;
-                            if scratch.blocks[t_idx].succ_seen_stamp != succ_stamp {
-                                scratch.blocks[t_idx].succ_seen_stamp = succ_stamp;
-                                succ_targets.push(t);
-                            }
-                        } else {
-                            exit_live = LIVE_ALL_MASK;
-                        }
-                        if let Some(f) = index_of(cond.when_fallthrough_block) {
-                            let f_idx = f as usize;
-                            if scratch.blocks[f_idx].succ_seen_stamp != succ_stamp {
-                                scratch.blocks[f_idx].succ_seen_stamp = succ_stamp;
-                                succ_targets.push(f);
-                            }
-                        } else {
-                            exit_live = LIVE_ALL_MASK;
-                        }
-                        terminated = true;
-                    }
-                }
-            }
-            if matches!(
-                row.control,
-                FunctionFragmentControlProvenance::Return { .. }
-            ) {
-                exit_live |= return_live_out;
-                terminated = true;
-            } else if matches!(
-                row.control,
-                FunctionFragmentControlProvenance::EliminateEmpty { .. }
-                    | FunctionFragmentControlProvenance::OperationTrap { .. }
-                    | FunctionFragmentControlProvenance::Crash { .. }
-            ) {
-                exit_live |= X86_64_CALLEE_SAVED_UNION_AND_RSP;
-                terminated = true;
-            } else if matches!(
-                row.control,
-                FunctionFragmentControlProvenance::TailCall { .. }
-                    | FunctionFragmentControlProvenance::PrivilegeExit { .. }
-                    | FunctionFragmentControlProvenance::HostedExitProcess { .. }
-                    | FunctionFragmentControlProvenance::InternalCall {
-                        owner: target_vocabulary::CallSiteOwner::InvokeNoNormal(_),
-                        ..
-                    }
-            ) {
-                exit_live |= 0xffff;
-                terminated = true;
-            }
-        }
-        if !terminated {
-            if source + 1 < block_count {
-                if scratch.blocks[source + 1].succ_seen_stamp != succ_stamp {
-                    scratch.blocks[source + 1].succ_seen_stamp = succ_stamp;
-                    succ_targets.push((source + 1) as u32);
-                }
+                Some(0xffff)
             } else {
-                exit_live = LIVE_ALL_MASK;
+                None
             }
-        }
-        let Ok(edge_end) = u32::try_from(succ_targets.len()) else {
-            scratch.reset_blocks_all_live(block_count, LIVE_ALL_MASK);
-            return;
-        };
-
-        let mut pass = u32::MAX;
-        let mut gen_mask = 0u32;
-        let block_row_start = row_transfers.len();
-        if transfers_ok {
-            row_transfers.resize(block_row_start + block.instructions.len(), (u32::MAX, 0));
-        }
-        for (rev_offset, row) in block.instructions.iter().rev().enumerate() {
-            let (keep, use_mask) =
-                x86_64_row_liveness_transfer(row, return_live_out, contracts, ipra_enabled);
-            pass &= keep;
-            gen_mask = (gen_mask & keep) | use_mask;
-            if transfers_ok {
-                let dst = block_row_start + (block.instructions.len() - 1 - rev_offset);
-                row_transfers[dst] = (keep, use_mask);
-            }
-        }
-        let mut row_transfer_start = 0u32;
-        let mut row_transfer_end = 0u32;
-        if transfers_ok {
-            if let (Ok(start), Ok(end)) = (
-                u32::try_from(block_row_start),
-                u32::try_from(row_transfers.len()),
-            ) {
-                row_transfer_start = start;
-                row_transfer_end = end;
-            } else {
-                transfers_ok = false;
-            }
-        }
-        let entry = &mut scratch.blocks[source];
-        entry.exit_live = exit_live;
-        entry.succ_start = edge_start;
-        entry.succ_end = edge_end;
-        entry.transfer_pass = pass;
-        entry.transfer_gen = gen_mask;
-        entry.row_transfer_start = row_transfer_start;
-        entry.row_transfer_end = row_transfer_end;
-    }
-    scratch.has_row_transfers = transfers_ok;
-
-    solve_liveness_worklist_into(succ_targets, &mut scratch.blocks);
+        },
+        |row| x86_64_row_liveness_transfer(row, return_live_out, contracts, ipra_enabled),
+    );
 }
 
 #[cfg(test)]

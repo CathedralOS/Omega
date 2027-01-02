@@ -20,11 +20,11 @@ macro_rules! define_sse_tables {
                         $(Self::$flt_variant {
                             destination_xmm,
                             source_xmm,
-                        } => return encode_unprefixed_0f($flt_opcode, destination_xmm, source_xmm),)+
+                        } => return encode_0f_reg(None, None, $flt_opcode, destination_xmm, source_xmm),)+
                         $(Self::$ext38_variant {
                             destination_xmm,
                             source_xmm,
-                        } => return encode_prefixed_0f38($ext38_opcode, destination_xmm, source_xmm),)+
+                        } => return encode_0f_reg(Some(0x66), Some(0x38), $ext38_opcode, destination_xmm, source_xmm),)+
                         $(Self::$reg66_variant {
                             destination_xmm,
                             source_xmm,
@@ -503,7 +503,9 @@ macro_rules! define_sse_tables {
     };
 }
 
-const fn encode_unprefixed_0f(
+const fn encode_0f_reg(
+    prefix: Option<u8>,
+    escape_two: Option<u8>,
     opcode: u8,
     destination_xmm: u8,
     source_xmm: u8,
@@ -513,42 +515,25 @@ const fn encode_unprefixed_0f(
     }
     let mut instruction_bytes = [0_u8; 15];
     let mut encoded_byte_count: usize = 0;
+    if let Some(prefix_byte) = prefix {
+        instruction_bytes[encoded_byte_count] = prefix_byte;
+        encoded_byte_count += 1;
+    }
     let rex = 0x40 | ((destination_xmm >> 3) << 2) | (source_xmm >> 3);
     if rex != 0x40 {
         instruction_bytes[encoded_byte_count] = rex;
         encoded_byte_count += 1;
     }
     instruction_bytes[encoded_byte_count] = 0x0f;
-    instruction_bytes[encoded_byte_count + 1] = opcode;
-    instruction_bytes[encoded_byte_count + 2] =
-        0xc0 | ((destination_xmm & 7) << 3) | (source_xmm & 7);
-    encoded_byte_count += 3;
-    Some((instruction_bytes, encoded_byte_count as u8))
-}
-
-const fn encode_prefixed_0f38(
-    opcode_three: u8,
-    destination_xmm: u8,
-    source_xmm: u8,
-) -> Option<([u8; 15], u8)> {
-    if destination_xmm >= 16 || source_xmm >= 16 {
-        return None;
-    }
-    let mut instruction_bytes = [0_u8; 15];
-    let mut encoded_byte_count: usize = 0;
-    instruction_bytes[encoded_byte_count] = 0x66;
     encoded_byte_count += 1;
-    let rex = 0x40 | ((destination_xmm >> 3) << 2) | (source_xmm >> 3);
-    if rex != 0x40 {
-        instruction_bytes[encoded_byte_count] = rex;
+    if let Some(escape_byte) = escape_two {
+        instruction_bytes[encoded_byte_count] = escape_byte;
         encoded_byte_count += 1;
     }
-    instruction_bytes[encoded_byte_count] = 0x0f;
-    instruction_bytes[encoded_byte_count + 1] = 0x38;
-    instruction_bytes[encoded_byte_count + 2] = opcode_three;
-    instruction_bytes[encoded_byte_count + 3] =
+    instruction_bytes[encoded_byte_count] = opcode;
+    instruction_bytes[encoded_byte_count + 1] =
         0xc0 | ((destination_xmm & 7) << 3) | (source_xmm & 7);
-    encoded_byte_count += 4;
+    encoded_byte_count += 2;
     Some((instruction_bytes, encoded_byte_count as u8))
 }
 
@@ -712,363 +697,23 @@ impl Instruction {
             ];
             return Some((instruction_bytes, 10));
         }
-        // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
-        match self {
-            Self::VpgatherddYmm {
-                destination_ymm,
-                base_gpr,
-                indices_ymm,
-                mask_ymm,
-            } => {
-                return Self::encode_gather(0x90, destination_ymm, base_gpr, indices_ymm, mask_ymm);
-            }
-            Self::VgatherdpsYmm {
-                destination_ymm,
-                base_gpr,
-                indices_ymm,
-                mask_ymm,
-            } => {
-                return Self::encode_gather(0x92, destination_ymm, base_gpr, indices_ymm, mask_ymm);
-            }
-            Self::BroadcastGprZmm { .. }
-            | Self::BinaryZmm { .. }
-            | Self::CompareZmmToMask { .. }
-            | Self::MaskToZmm { .. }
-            | Self::UnaryZmm { .. }
-            | Self::ShiftZmm { .. }
-            | Self::InsertI64x4 { .. }
-            | Self::ExtractI64x4 { .. }
-            | Self::LoadIntegerZmm { .. }
-            | Self::StoreIntegerZmm { .. }
-            | Self::Vpternlogd { .. }
-            | Self::Vfmadd231psZmm { .. }
-            | Self::VpdpbusdZmm { .. }
-            | Self::VaddpsZmm { .. }
-            | Self::VmulpsZmm { .. }
-            | Self::VmovupsZmm { .. }
-            | Self::VmovupsLoadZmm { .. }
-            | Self::VmovupsStoreZmm { .. }
-            | Self::Crypto(_)
-            | Self::LoadUnaligned { .. }
-            | Self::StoreUnaligned { .. }
-            | Self::LoadQuad { .. }
-            | Self::StoreQuad { .. }
-            | Self::LoadDword { .. }
-            | Self::StoreDword { .. }
-            | Self::AddWords { .. }
-            | Self::SubWords { .. }
-            | Self::MulLowWords { .. }
-            | Self::MulHighWords { .. }
-            | Self::MulHighRoundScaleWords { .. }
-            | Self::CompareEqualWords { .. }
-            | Self::AddBytes { .. }
-            | Self::AddDoublewords { .. }
-            | Self::SubDoublewords { .. }
-            | Self::MulLowDoublewords { .. }
-            | Self::AddQuadwords { .. }
-            | Self::SubQuadwords { .. }
-            | Self::MinWordsSigned { .. }
-            | Self::MaxWordsSigned { .. }
-            | Self::AddBytesUnsignedSaturating { .. }
-            | Self::SubBytesUnsignedSaturating { .. }
-            | Self::AddBytesSignedSaturating { .. }
-            | Self::SubBytesSignedSaturating { .. }
-            | Self::AddWordsSignedSaturating { .. }
-            | Self::SubWordsSignedSaturating { .. }
-            | Self::AddWordsUnsignedSaturating { .. }
-            | Self::SubWordsUnsignedSaturating { .. }
-            | Self::MinBytesSigned { .. }
-            | Self::MaxBytesSigned { .. }
-            | Self::MinWordsUnsigned { .. }
-            | Self::MaxWordsUnsigned { .. }
-            | Self::MinDoublewordsSigned { .. }
-            | Self::MaxDoublewordsSigned { .. }
-            | Self::MinDoublewordsUnsigned { .. }
-            | Self::MaxDoublewordsUnsigned { .. }
-            | Self::AvgBytesUnsigned { .. }
-            | Self::AvgWordsUnsigned { .. }
-            | Self::MulHighWordsUnsigned { .. }
-            | Self::MulAddWordsSigned { .. }
-            | Self::CompareEqualQuadwords { .. }
-            | Self::CompareGreaterQuadwordsSigned { .. }
-            | Self::CompareGreaterWordsSigned { .. }
-            | Self::CompareEqualBytes { .. }
-            | Self::CompareGreaterBytesSigned { .. }
-            | Self::SubBytes { .. }
-            | Self::MinBytesUnsigned { .. }
-            | Self::MaxBytesUnsigned { .. }
-            | Self::CompareEqualDoublewords { .. }
-            | Self::CompareGreaterDoublewordsSigned { .. }
-            | Self::MoveMaskBytes { .. }
-            | Self::StoreDwordFromGpr { .. }
-            | Self::BitwiseAndPacked { .. }
-            | Self::BitwiseAndNotPacked { .. }
-            | Self::BitwiseOrPacked { .. }
-            | Self::AbsWordsSigned { .. }
-            | Self::UnpackLowBytes { .. }
-            | Self::UnpackLowWords { .. }
-            | Self::UnpackHighWords { .. }
-            | Self::UnpackLowDoublewords { .. }
-            | Self::UnpackHighDoublewords { .. }
-            | Self::UnpackLowQuadwords { .. }
-            | Self::UnpackHighQuadwords { .. }
-            | Self::XorPacked { .. }
-            | Self::PackUnsignedSaturatingWordsToBytes { .. }
-            | Self::ShiftRightArithmeticWords { .. }
-            | Self::ShiftLeftWords { .. }
-            | Self::ShiftLeftWordsUniform { .. }
-            | Self::SadUnsignedBytes { .. }
-            | Self::AbsDoublewordsSigned { .. }
-            | Self::SignExtendWordsToDoublewords { .. }
-            | Self::ZeroExtendBytesToWords { .. }
-            | Self::ZeroExtendBytesToDoublewords { .. }
-            | Self::AddFloat32 { .. }
-            | Self::SubFloat32 { .. }
-            | Self::MulFloat32 { .. }
-            | Self::MoveDwordToGpr { .. }
-            | Self::MoveQuadFromGpr { .. }
-            | Self::CopyPacked { .. }
-            | Self::CopyLowQuadZeroExtend { .. }
-            | Self::ShuffleLowWords { .. }
-            | Self::ShuffleHighWords { .. }
-            | Self::ShuffleDoublewords { .. }
-            | Self::ShiftRightLogicalWords { .. }
-            | Self::ShiftLeftQuadwords { .. }
-            | Self::ShiftRightLogicalQuadwords { .. }
-            | Self::ShiftLeftDoublewords { .. }
-            | Self::ShiftRightArithmeticDoublewords { .. }
-            | Self::ShiftRightLogicalDoublewords { .. }
-            | Self::ExtractWord { .. }
-            | Self::InsertWord { .. }
-            | Self::VmovdquLoad { .. }
-            | Self::VmovdquStore { .. }
-            | Self::VmovntdqStore { .. }
-            | Self::VmovntpsYmmStore { .. }
-            | Self::VmovqLoad { .. }
-            | Self::VmovqStore { .. }
-            | Self::VmovdLoad { .. }
-            | Self::VmovdStore { .. }
-            | Self::VmovqFromGpr { .. }
-            | Self::VmovqToGpr { .. }
-            | Self::Vpextrq { .. }
-            | Self::Vpinsrq { .. }
-            | Self::Vpxor { .. }
-            | Self::Vpaddw { .. }
-            | Self::Vpsubw { .. }
-            | Self::VpsllwUniform { .. }
-            | Self::Vpmullw { .. }
-            | Self::Vpmaddubsw { .. }
-            | Self::Vpmulhw { .. }
-            | Self::Vpmulhrsw { .. }
-            | Self::Vpcmpeqw { .. }
-            | Self::Vpaddb { .. }
-            | Self::Vpaddd { .. }
-            | Self::Vpaddq { .. }
-            | Self::Vpsubq { .. }
-            | Self::Vpminsw { .. }
-            | Self::Vpmaxsw { .. }
-            | Self::Vpaddusb { .. }
-            | Self::Vpsubusb { .. }
-            | Self::Vpaddsb { .. }
-            | Self::Vpsubsb { .. }
-            | Self::Vpaddsw { .. }
-            | Self::Vpsubsw { .. }
-            | Self::Vpaddusw { .. }
-            | Self::Vpsubusw { .. }
-            | Self::Vpminsb { .. }
-            | Self::Vpmaxsb { .. }
-            | Self::Vpminuw { .. }
-            | Self::Vpmaxuw { .. }
-            | Self::Vpminsd { .. }
-            | Self::Vpmaxsd { .. }
-            | Self::Vpminud { .. }
-            | Self::Vpmaxud { .. }
-            | Self::Vpavgb { .. }
-            | Self::Vpavgw { .. }
-            | Self::Vpmulhuw { .. }
-            | Self::Vpcmpeqq { .. }
-            | Self::Vpcmpgtq { .. }
-            | Self::Vpcmpgtw { .. }
-            | Self::Vpshufb { .. }
-            | Self::Vpcmpeqb { .. }
-            | Self::Vpcmpgtb { .. }
-            | Self::Vpsubb { .. }
-            | Self::Vpminub { .. }
-            | Self::Vpmaxub { .. }
-            | Self::Vpcmpeqd { .. }
-            | Self::Vpcmpgtd { .. }
-            | Self::Vpand { .. }
-            | Self::Vpandn { .. }
-            | Self::Vpor { .. }
-            | Self::Vpabsw { .. }
-            | Self::Vpabsb { .. }
-            | Self::Vpabsd { .. }
-            | Self::VpsrawImm { .. }
-            | Self::VpsllwImm { .. }
-            | Self::VpsrlwImm { .. }
-            | Self::VpsllqImm { .. }
-            | Self::VpsrlqImm { .. }
-            | Self::VpslldImm { .. }
-            | Self::VpsradImm { .. }
-            | Self::VpsrldImm { .. }
-            | Self::VpslldqImm { .. }
-            | Self::VpsrldqImm { .. }
-            | Self::Vpextrw { .. }
-            | Self::Vpinsrw { .. }
-            | Self::MovabsGprImm64 { .. }
-            | Self::Vpunpcklbw { .. }
-            | Self::Vpunpckhbw { .. }
-            | Self::Vpunpcklwd { .. }
-            | Self::Vpunpckhwd { .. }
-            | Self::Vpunpckldq { .. }
-            | Self::Vpunpckhdq { .. }
-            | Self::Vpunpcklqdq { .. }
-            | Self::Vpunpckhqdq { .. }
-            | Self::Vpmovsxwd { .. }
-            | Self::Vpmovzxbw { .. }
-            | Self::Vpmaddwd { .. }
-            | Self::Vpmulld { .. }
-            | Self::Vpsubd { .. }
-            | Self::Vphaddd { .. }
-            | Self::Vpackssdw { .. }
-            | Self::Vpackuswb { .. }
-            | Self::Vaddps { .. }
-            | Self::Vsubps { .. }
-            | Self::Vmulps { .. }
-            | Self::Vdivps { .. }
-            | Self::Vaddpd { .. }
-            | Self::Vsubpd { .. }
-            | Self::Vmulpd { .. }
-            | Self::Vdivpd { .. }
-            | Self::Vminps { .. }
-            | Self::Vmaxps { .. }
-            | Self::Vminpd { .. }
-            | Self::Vmaxpd { .. }
-            | Self::Vcmpps { .. }
-            | Self::Vcmppd { .. }
-            | Self::Vsqrtps { .. }
-            | Self::Vsqrtpd { .. }
-            | Self::Vcvtph2ps { .. }
-            | Self::Vcvtps2ph { .. }
-            | Self::Vcvtdq2ps { .. }
-            | Self::Vcvttps2dq { .. }
-            | Self::VmovapsReg { .. }
-            | Self::Vpclmulqdq { .. }
-            | Self::Vpalignr { .. }
-            | Self::Vpmovmskb { .. }
-            | Self::VpmovmskbYmm { .. }
-            | Self::Vmovmskps { .. }
-            | Self::Vmovmskpd { .. }
-            | Self::Vpshufd { .. }
-            | Self::Vfmadd231ps { .. }
-            | Self::Vfmadd132ps { .. }
-            | Self::Vfmadd231pd { .. }
-            | Self::Vfmadd132pd { .. }
-            | Self::Vzeroupper
-            | Self::VmovdquYmmLoad { .. }
-            | Self::VmovdquYmmStore { .. }
-            | Self::VmovupsYmmLoad { .. }
-            | Self::VmovupsYmmStore { .. }
-            | Self::VmovapsYmmReg { .. }
-            | Self::VbroadcastssYmm { .. }
-            | Self::VaddpsYmm { .. }
-            | Self::VsubpsYmm { .. }
-            | Self::VmulpsYmm { .. }
-            | Self::Vfmadd231psYmm { .. }
-            | Self::Vfmadd132psYmm { .. }
-            | Self::Vextractf128Hi { .. }
-            | Self::Vinserti128Hi { .. }
-            | Self::Vhaddps { .. }
-            | Self::VpaddwYmm { .. }
-            | Self::VpsubwYmm { .. }
-            | Self::VpmaddubswYmm { .. }
-            | Self::Vcvtph2psYmm { .. }
-            | Self::Vcvtps2phYmm { .. }
-            | Self::VpmaddwdYmm { .. }
-            | Self::VpadddYmm { .. }
-            | Self::VpsubdYmm { .. }
-            | Self::VpmulldYmm { .. }
-            | Self::VpackssdwYmm { .. }
-            | Self::VpackuswbYmm { .. }
-            | Self::VpermqYmm { .. }
-            | Self::VpsrawImmYmm { .. }
-            | Self::VpsradImmYmm { .. }
-            | Self::VpsrldImmYmm { .. }
-            | Self::VpminsdYmm { .. }
-            | Self::VpmaxsdYmm { .. }
-            | Self::VpermdYmm { .. }
-            | Self::VpalignrYmm { .. }
-            | Self::Vperm2i128Ymm { .. }
-            | Self::VpminswYmm { .. }
-            | Self::VpmaxswYmm { .. }
-            | Self::VpminuwYmm { .. }
-            | Self::VpmaxuwYmm { .. }
-            | Self::VpminudYmm { .. }
-            | Self::VpmaxudYmm { .. }
-            | Self::VpsadbwYmm { .. }
-            | Self::VpabsbYmm { .. }
-            | Self::VpabswYmm { .. }
-            | Self::VpabsdYmm { .. }
-            | Self::VpcmpgtwYmm { .. }
-            | Self::VpmovzxbwYmm { .. }
-            | Self::VpmovsxwdYmm { .. }
-            | Self::VpmovzxbdYmm { .. }
-            | Self::VpaddbYmm { .. }
-            | Self::VpsubbYmm { .. }
-            | Self::VpaddsbYmm { .. }
-            | Self::VpadduswYmm { .. }
-            | Self::VpsubuswYmm { .. }
-            | Self::VpaddqYmm { .. }
-            | Self::VpsubqYmm { .. }
-            | Self::VpcmpeqqYmm { .. }
-            | Self::VpcmpgtqYmm { .. }
-            | Self::VpsubsbYmm { .. }
-            | Self::VpminsbYmm { .. }
-            | Self::VpmaxsbYmm { .. }
-            | Self::VpaddusbYmm { .. }
-            | Self::VpsubusbYmm { .. }
-            | Self::VpaddswYmm { .. }
-            | Self::VpsubswYmm { .. }
-            | Self::VpxorYmm { .. }
-            | Self::VpandYmm { .. }
-            | Self::VporYmm { .. }
-            | Self::VpminubYmm { .. }
-            | Self::VpshufbYmm { .. }
-            | Self::VpmaxubYmm { .. }
-            | Self::VpcmpeqbYmm { .. }
-            | Self::VpunpcklwdYmm { .. }
-            | Self::VpunpckhwdYmm { .. }
-            | Self::VpunpckldqYmm { .. }
-            | Self::VpunpckhdqYmm { .. }
-            | Self::VpunpcklqdqYmm { .. }
-            | Self::VpunpckhqdqYmm { .. }
-            | Self::VpunpcklbwYmm { .. }
-            | Self::VpunpckhbwYmm { .. }
-            | Self::VpsrlwImmYmm { .. }
-            | Self::VpsllwImmYmm { .. }
-            | Self::VpmullwYmm { .. }
-            | Self::VpmulhwYmm { .. }
-            | Self::VpmulhrswYmm { .. }
-            | Self::VpcmpeqwYmm { .. }
-            | Self::VpblenddYmm { .. }
-            | Self::VpbroadcastbYmmXmm { .. }
-            | Self::VpbroadcastwYmmXmm { .. }
-            | Self::VpbroadcastdYmmXmm { .. }
-            | Self::VpbroadcastqYmmXmm { .. }
-            | Self::VpbroadcastqYmmLoad { .. }
-            | Self::Vbroadcasti128Load { .. }
-            | Self::VminpsYmm { .. }
-            | Self::VmaxpsYmm { .. }
-            | Self::VcmppsYmm { .. }
-            | Self::VpsignbYmm { .. }
-            | Self::VpcmpgtbYmm { .. }
-            | Self::EvexVpdpbusdYmm { .. }
-            | Self::VpdpbusdYmm { .. }
-            | Self::VpandnYmm { .. }
-            | Self::VpcmpeqdYmm { .. }
-            | Self::VpslldImmYmm { .. }
-            | Self::Vcvtdq2psYmm { .. }
-            | Self::Vcvttps2dqYmm { .. } => {}
+        if let Self::VpgatherddYmm {
+            destination_ymm,
+            base_gpr,
+            indices_ymm,
+            mask_ymm,
+        } = self
+        {
+            return Self::encode_gather(0x90, destination_ymm, base_gpr, indices_ymm, mask_ymm);
+        }
+        if let Self::VgatherdpsYmm {
+            destination_ymm,
+            base_gpr,
+            indices_ymm,
+            mask_ymm,
+        } = self
+        {
+            return Self::encode_gather(0x92, destination_ymm, base_gpr, indices_ymm, mask_ymm);
         }
         if let Some(vex) = self.vex_spec() {
             return Self::encode_vex_fixed(vex);

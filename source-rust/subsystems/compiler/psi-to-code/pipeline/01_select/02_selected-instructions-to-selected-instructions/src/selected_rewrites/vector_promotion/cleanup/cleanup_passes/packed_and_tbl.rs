@@ -1,6 +1,296 @@
-// Packed register fusion, x86 TBL/mul-high passes, and AArch64 128-bit frame-transfer pairing.
+//! Post-promotion packed-register fusions, x86-64 TBL index sanitization and
+//! Q15 saturating multiply-high clamp elision, and AArch64 128-bit frame
+//! transfer pairing (`ldp q` / `stp q`).
 
 use super::*;
+
+fn rewrite_instruction_row(
+    instruction: &mut SelectedInstruction,
+    kind: SelectedInstructionKind,
+    constraint: RegisterConstraintKey,
+    row: &RegisterInstructionConstraint,
+    operands: &[VirtualRegisterId],
+) {
+    instruction.kind = kind;
+    instruction.constraint = constraint;
+    instruction.operands = make_operands(row, operands).into();
+    instruction.implicit_uses = row.implicit_uses.as_slice().into();
+    instruction.implicit_defs = row.implicit_defs.as_slice().into();
+    instruction.clobbers = row.clobbers.as_slice().into();
+}
+
+fn can_transfer_producers(
+    instructions: &[SelectedInstruction],
+    producers: &[usize],
+    consumer_index: usize,
+) -> bool {
+    if !instructions[consumer_index]
+        .provenance
+        .work_settles_only_claimed_sites()
+    {
+        return false;
+    }
+    for &producer_index in producers {
+        if producer_index >= consumer_index {
+            return false;
+        }
+        let producer = &instructions[producer_index];
+        if producer.provenance.has_any_obligations()
+            || !producer.provenance.edges_slice().is_empty()
+            || !producer.provenance.work_settles_only_claimed_sites()
+        {
+            return false;
+        }
+        if !producer.provenance.work_slice().is_empty()
+            && instructions[producer_index + 1..consumer_index]
+                .iter()
+                .any(|mid| {
+                    mid.kind.effect().may_trap
+                        || mid.kind.is_call_or_barrier()
+                        || mid.provenance.has_any_obligations()
+                })
+        {
+            return false;
+        }
+    }
+    true
+}
+
+fn registers_redefined_between(
+    instructions: &[SelectedInstruction],
+    producer_index: usize,
+    consumer_index: usize,
+    source_registers: &[VirtualRegisterId],
+) -> bool {
+    instructions[producer_index + 1..consumer_index]
+        .iter()
+        .any(|instruction| {
+            instruction.operands.iter().any(|operand| {
+                matches!(
+                    operand.access,
+                    RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
+                ) && source_registers.contains(&operand.virtual_register)
+            })
+        })
+}
+
+fn transfer_producers(
+    instructions: &mut [SelectedInstruction],
+    producers: &[usize],
+    consumer_index: usize,
+) {
+    for &producer_index in producers {
+        let producer_provenance = std::mem::take(&mut instructions[producer_index].provenance);
+        merge_provenance_into(
+            &mut instructions[consumer_index].provenance,
+            producer_provenance,
+        );
+    }
+}
+
+fn try_fuse_pair_producers(
+    block: &mut SelectedBlock,
+    consumer_index: usize,
+    operand_class: RegisterClassId,
+    target_row: Option<(RegisterConstraintKey, &RegisterInstructionConstraint)>,
+    producers: [(usize, VirtualRegisterId); 2],
+    (fused_kind, fused_operands): (SelectedInstructionKind, &[VirtualRegisterId]),
+    clobbers_safe_at: &impl Fn(&SelectedBlock, usize, &[register_model::RegisterUnitId]) -> bool,
+) -> bool {
+    let Some((key, row)) = target_row else {
+        return false;
+    };
+    let [(left_index, left_source), (right_index, right_source)] = producers;
+    if row.operands[0].class != operand_class
+        || registers_redefined_between(
+            &block.instructions,
+            left_index,
+            consumer_index,
+            &[left_source],
+        )
+        || registers_redefined_between(
+            &block.instructions,
+            right_index,
+            consumer_index,
+            &[right_source],
+        )
+        || !clobbers_safe_at(block, consumer_index, &row.clobbers)
+        || !can_transfer_producers(
+            &block.instructions,
+            &[left_index, right_index],
+            consumer_index,
+        )
+    {
+        return false;
+    }
+    rewrite_instruction_row(
+        &mut block.instructions[consumer_index],
+        fused_kind,
+        key,
+        row,
+        fused_operands,
+    );
+    transfer_producers(
+        &mut block.instructions,
+        &[left_index, right_index],
+        consumer_index,
+    );
+    true
+}
+
+fn try_fuse_widen_pair(
+    block: &mut SelectedBlock,
+    consumer_index: usize,
+    operand_class: RegisterClassId,
+    target_row: Option<(RegisterConstraintKey, &RegisterInstructionConstraint)>,
+    widen_defs: &StampMap<(usize, VirtualRegisterId)>,
+    fused_kind: SelectedInstructionKind,
+    clobbers_safe_at: &impl Fn(&SelectedBlock, usize, &[register_model::RegisterUnitId]) -> bool,
+) -> Option<(VirtualRegisterId, VirtualRegisterId)> {
+    let (left, right, third, destination) = {
+        let instruction = &block.instructions[consumer_index];
+        let operand_count = instruction.operands.len();
+        (
+            instruction.operands[0].virtual_register,
+            instruction.operands[1].virtual_register,
+            (operand_count == 4).then(|| instruction.operands[2].virtual_register),
+            instruction.operands[operand_count - 1].virtual_register,
+        )
+    };
+    if left == right {
+        return None;
+    }
+    let (&(left_index, left_source), &(right_index, right_source)) =
+        (widen_defs.get(left.0)?, widen_defs.get(right.0)?);
+    let fused_operands_3 = [left_source, right_source, destination];
+    let fused_operands_4 = [
+        left_source,
+        right_source,
+        third.unwrap_or(destination),
+        destination,
+    ];
+    let fused_operands: &[VirtualRegisterId] = if third.is_some() {
+        &fused_operands_4
+    } else {
+        &fused_operands_3
+    };
+    try_fuse_pair_producers(
+        block,
+        consumer_index,
+        operand_class,
+        target_row,
+        [(left_index, left_source), (right_index, right_source)],
+        (fused_kind, fused_operands),
+        clobbers_safe_at,
+    )
+    .then_some((left_source, right_source))
+}
+
+fn try_fuse_counted_pair(
+    block: &mut SelectedBlock,
+    consumer_index: usize,
+    operand_class: RegisterClassId,
+    target_row: Option<(RegisterConstraintKey, &RegisterInstructionConstraint)>,
+    counted_defs: &StampMap<(usize, u8, VirtualRegisterId)>,
+    build_kind: impl FnOnce(u8) -> SelectedInstructionKind,
+    clobbers_safe_at: &impl Fn(&SelectedBlock, usize, &[register_model::RegisterUnitId]) -> bool,
+) -> bool {
+    let (left, right, destination) = {
+        let instruction = &block.instructions[consumer_index];
+        (
+            instruction.operands[0].virtual_register,
+            instruction.operands[1].virtual_register,
+            instruction.operands[2].virtual_register,
+        )
+    };
+    if left == right {
+        return false;
+    }
+    let (
+        Some(&(left_index, left_count, left_source)),
+        Some(&(right_index, right_count, right_source)),
+    ) = (counted_defs.get(left.0), counted_defs.get(right.0))
+    else {
+        return false;
+    };
+    left_count == right_count
+        && try_fuse_pair_producers(
+            block,
+            consumer_index,
+            operand_class,
+            target_row,
+            [(left_index, left_source), (right_index, right_source)],
+            (
+                build_kind(left_count),
+                &[left_source, right_source, destination],
+            ),
+            clobbers_safe_at,
+        )
+}
+
+fn try_fuse_mul_accumulate(
+    block: &mut SelectedBlock,
+    consumer_index: usize,
+    operand_class: RegisterClassId,
+    target_row: Option<(RegisterConstraintKey, &RegisterInstructionConstraint)>,
+    mul_defs: &StampMap<(usize, VirtualRegisterId, VirtualRegisterId)>,
+    (commutative, fused_kind): (bool, SelectedInstructionKind),
+    (origin_index, rehomed_origins, clobbers_safe_at): (
+        &selected_instructions::compaction::OriginInstructionIndex,
+        &mut Vec<(VirtualRegisterId, SelectedInstructionId, u16)>,
+        &impl Fn(&SelectedBlock, usize, &[register_model::RegisterUnitId]) -> bool,
+    ),
+) -> bool {
+    let Some((key, row)) = target_row else {
+        return false;
+    };
+    if row.operands[0].class != operand_class {
+        return false;
+    }
+    let (left, right, destination, consumer_id) = {
+        let instruction = &block.instructions[consumer_index];
+        (
+            instruction.operands[0].virtual_register,
+            instruction.operands[1].virtual_register,
+            instruction.operands[2].virtual_register,
+            instruction.id,
+        )
+    };
+    let matched = if let Some(&(mul_index, first_factor, second_factor)) = mul_defs.get(right.0) {
+        Some((mul_index, first_factor, second_factor, left))
+    } else if commutative
+        && let Some(&(mul_index, first_factor, second_factor)) = mul_defs.get(left.0)
+    {
+        Some((mul_index, first_factor, second_factor, right))
+    } else {
+        None
+    };
+    let Some((mul_index, first_factor, second_factor, accumulator)) = matched else {
+        return false;
+    };
+    if origin_index.has_other(consumer_id, destination)
+        || registers_redefined_between(
+            &block.instructions,
+            mul_index,
+            consumer_index,
+            &[first_factor, second_factor],
+        )
+        || !clobbers_safe_at(block, consumer_index, &row.clobbers)
+        || !can_transfer_producers(&block.instructions, &[mul_index], consumer_index)
+    {
+        return false;
+    }
+    rehomed_origins.push((destination, consumer_id, 3));
+    rewrite_instruction_row(
+        &mut block.instructions[consumer_index],
+        fused_kind,
+        key,
+        row,
+        &[first_factor, second_factor, accumulator, destination],
+    );
+    transfer_producers(&mut block.instructions, &[mul_index], consumer_index);
+    true
+}
 
 /// Post-promotion packed register fusions.
 ///
@@ -81,30 +371,32 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_packed_reg_ops(
             })
     };
     let neon_constraint = |key: Option<RegisterConstraintKey>, expected_operands: usize| {
-        key.filter(|_| is_aarch64)
-            .and_then(|key| environment.constraint(key))
-            .filter(|row| clean_row_effects(row, expected_operands))
+        key.filter(|_| is_aarch64).and_then(|key| {
+            environment
+                .constraint(key)
+                .filter(|row| clean_row_effects(row, expected_operands))
+                .map(|row| (key, row))
+        })
     };
-    let fma_key = packed_keys.fma_f32x4_reg;
-    let fma_row = neon_constraint(fma_key, 4);
-    let mla16_key = packed_keys.mul_add_i16x8_reg;
-    let mla16_row = neon_constraint(mla16_key, 4);
-    let uaddl_key = packed_keys.abs_diff_i16x8_reg;
-    let uaddl_row = neon_constraint(uaddl_key, 3);
-    let pack_key = packed_keys.round_pack_i32x4_pair_to_i16x8_reg;
-    let pack_row = pack_key
-        .and_then(|key| environment.constraint(key))
-        .filter(|row| clean_row_effects(row, 3));
-    let narrow_pair_key = packed_keys.narrow_pair_i16x8_to_u8x16_reg;
-    let narrow_pair_row = neon_constraint(narrow_pair_key, 3);
-    let narrow_u8x8_key = packed_keys.narrow_u8x8_reg;
-    let narrow_u8x8_row = neon_constraint(Some(narrow_u8x8_key), 2);
-    if fma_row.is_none()
-        && mla16_row.is_none()
-        && uaddl_row.is_none()
-        && pack_row.is_none()
-        && narrow_pair_row.is_none()
-        && narrow_u8x8_row.is_none()
+    let fma_target = neon_constraint(packed_keys.fma_f32x4_reg, 4);
+    let mla16_target = neon_constraint(packed_keys.mul_add_i16x8_reg, 4);
+    let uaddl_target = neon_constraint(packed_keys.abs_diff_i16x8_reg, 3);
+    let pack_target = packed_keys
+        .round_pack_i32x4_pair_to_i16x8_reg
+        .and_then(|key| {
+            environment
+                .constraint(key)
+                .filter(|row| clean_row_effects(row, 3))
+                .map(|row| (key, row))
+        });
+    let narrow_pair_target = neon_constraint(packed_keys.narrow_pair_i16x8_to_u8x16_reg, 3);
+    let narrow_u8x8_target = neon_constraint(Some(packed_keys.narrow_u8x8_reg), 2);
+    if fma_target.is_none()
+        && mla16_target.is_none()
+        && uaddl_target.is_none()
+        && pack_target.is_none()
+        && narrow_pair_target.is_none()
+        && narrow_u8x8_target.is_none()
     {
         return false;
     }
@@ -210,60 +502,6 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_packed_reg_ops(
         }
         true
     };
-    let can_transfer_producers =
-        |instructions: &[SelectedInstruction], producers: &[usize], consumer_idx: usize| -> bool {
-            if !instructions[consumer_idx]
-                .provenance
-                .work_settles_only_claimed_sites()
-            {
-                return false;
-            }
-            for &prod_idx in producers {
-                if prod_idx >= consumer_idx {
-                    return false;
-                }
-                let prod = &instructions[prod_idx];
-                if prod.provenance.has_any_obligations()
-                    || !prod.provenance.edges_slice().is_empty()
-                    || !prod.provenance.work_settles_only_claimed_sites()
-                {
-                    return false;
-                }
-                if !prod.provenance.work_slice().is_empty()
-                    && instructions[prod_idx + 1..consumer_idx].iter().any(|mid| {
-                        mid.kind.effect().may_trap
-                            || mid.kind.is_call_or_barrier()
-                            || mid.provenance.has_any_obligations()
-                    })
-                {
-                    return false;
-                }
-            }
-            true
-        };
-    let registers_redefined_between = |instructions: &[SelectedInstruction],
-                                       producer_index: usize,
-                                       consumer_index: usize,
-                                       source_registers: &[VirtualRegisterId]|
-     -> bool {
-        instructions[producer_index + 1..consumer_index]
-            .iter()
-            .any(|instruction| {
-                instruction.operands.iter().any(|operand| {
-                    matches!(
-                        operand.access,
-                        RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
-                    ) && source_registers.contains(&operand.virtual_register)
-                })
-            })
-    };
-    let transfer_producers =
-        |instructions: &mut [SelectedInstruction], producers: &[usize], consumer_idx: usize| {
-            for &prod_idx in producers {
-                let prod_prov = std::mem::take(&mut instructions[prod_idx].provenance);
-                merge_provenance_into(&mut instructions[consumer_idx].provenance, prod_prov);
-            }
-        };
 
     let use_counts = collect_vreg_use_counts(function);
     let origin_index =
@@ -304,648 +542,358 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_packed_reg_ops(
         sshr16_defs.clear();
         sqrshrun16_defs.clear();
 
-        for i_idx in 0..block.instructions.len() {
+        for instruction_index in 0..block.instructions.len() {
             // `PackedConcatU8x8Reg` marks its Def operand `early_clobber` on AArch64;
             // fusing it into the paired `sqrshrun` form replaces the constraint with
-            // `narrow_pair_row` (which uses q30/q31 scratch verified by `clobbers_safe_at`).
+            // `narrow_pair_target` (which uses q30/q31 scratch verified by `clobbers_safe_at`).
             let allow_def_early_clobber = is_aarch64
                 && matches!(
-                    block.instructions[i_idx].kind,
+                    block.instructions[instruction_index].kind,
                     SelectedInstructionKind::PackedConcatU8x8Reg
                 );
-            if !inst_is_unconstrained(&block.instructions[i_idx], allow_def_early_clobber) {
+            if !inst_is_unconstrained(
+                &block.instructions[instruction_index],
+                allow_def_early_clobber,
+            ) {
                 continue;
             }
-            let (kind, op_len, op_class) = {
-                let inst = &block.instructions[i_idx];
-                (inst.kind, inst.operands.len(), inst.operands[0].class)
+            let (kind, operand_count, operand_class) = {
+                let instruction = &block.instructions[instruction_index];
+                (
+                    instruction.kind,
+                    instruction.operands.len(),
+                    instruction.operands[0].class,
+                )
             };
-            let trackable_producer = |inst: &SelectedInstruction,
-                                      destination: VirtualRegisterId,
-                                      _srcs: &[VirtualRegisterId]|
-             -> bool {
-                inst.provenance.edges_slice().is_empty()
-                    && !inst.provenance.has_any_obligations()
-                    && inst.provenance.work_settles_only_claimed_sites()
-                    && !is_multi_def(destination)
-                    && use_counts.get(destination.0).copied() == Some(1)
-            };
-            // Targeted fused-shift/mask peephole match; unmatched instructions are left unchanged.
+            let trackable_producer =
+                |instruction: &SelectedInstruction, destination: VirtualRegisterId| -> bool {
+                    instruction.provenance.edges_slice().is_empty()
+                        && !instruction.provenance.has_any_obligations()
+                        && instruction.provenance.work_settles_only_claimed_sites()
+                        && !is_multi_def(destination)
+                        && use_counts.get(destination.0).copied() == Some(1)
+                };
             match kind {
-                SelectedInstructionKind::PackedMulI32x4Reg if is_aarch64 && op_len == 3 => {
-                    let inst = &block.instructions[i_idx];
-                    let first_operand = inst.operands[0].virtual_register;
-                    let second_operand = inst.operands[1].virtual_register;
-                    let destination = inst.operands[2].virtual_register;
-                    if trackable_producer(inst, destination, &[first_operand, second_operand]) {
-                        mul_defs.insert(destination.0, (i_idx, first_operand, second_operand));
+                SelectedInstructionKind::PackedMulI32x4Reg if is_aarch64 && operand_count == 3 => {
+                    let instruction = &block.instructions[instruction_index];
+                    let first_operand = instruction.operands[0].virtual_register;
+                    let second_operand = instruction.operands[1].virtual_register;
+                    let destination = instruction.operands[2].virtual_register;
+                    if trackable_producer(instruction, destination) {
+                        mul_defs.insert(
+                            destination.0,
+                            (instruction_index, first_operand, second_operand),
+                        );
                     }
                 }
-                SelectedInstructionKind::PackedMulI16x8Reg if is_aarch64 && op_len == 3 => {
+                SelectedInstructionKind::PackedMulI16x8Reg if is_aarch64 && operand_count == 3 => {
                     let (first_operand, second_operand, destination) = {
-                        let inst = &block.instructions[i_idx];
+                        let instruction = &block.instructions[instruction_index];
                         (
-                            inst.operands[0].virtual_register,
-                            inst.operands[1].virtual_register,
-                            inst.operands[2].virtual_register,
+                            instruction.operands[0].virtual_register,
+                            instruction.operands[1].virtual_register,
+                            instruction.operands[2].virtual_register,
                         )
                     };
-                    if first_operand != second_operand
-                        && let (Some(key), Some(row)) = (uaddl_key, uaddl_row)
-                        && row.operands[0].class == op_class
-                        && let (Some(&(l_idx, l_src)), Some(&(r_idx, r_src))) = (
-                            widen_u8x8_defs.get(first_operand.0),
-                            widen_u8x8_defs.get(second_operand.0),
-                        )
-                        && !registers_redefined_between(&block.instructions, l_idx, i_idx, &[l_src])
-                        && !registers_redefined_between(&block.instructions, r_idx, i_idx, &[r_src])
-                        && clobbers_safe_at(block, i_idx, &row.clobbers)
-                        && can_transfer_producers(&block.instructions, &[l_idx, r_idx], i_idx)
-                    {
-                        {
-                            let inst = &mut block.instructions[i_idx];
-                            inst.kind = SelectedInstructionKind::PackedWidenMulU8x8ToU16x8Reg;
-                            inst.constraint = key;
-                            inst.operands = make_operands(row, &[l_src, r_src, destination]).into();
-                            inst.implicit_uses = (row.implicit_uses.as_slice()).into();
-                            inst.implicit_defs = (row.implicit_defs.as_slice()).into();
-                            inst.clobbers = (row.clobbers.as_slice()).into();
-                        }
-                        transfer_producers(&mut block.instructions, &[l_idx, r_idx], i_idx);
+                    if let Some((left_source, right_source)) = try_fuse_widen_pair(
+                        block,
+                        instruction_index,
+                        operand_class,
+                        uaddl_target,
+                        &widen_u8x8_defs,
+                        SelectedInstructionKind::PackedWidenMulU8x8ToU16x8Reg,
+                        &clobbers_safe_at,
+                    ) {
                         changed = true;
-                        let inst = &block.instructions[i_idx];
-                        if trackable_producer(inst, destination, &[l_src, r_src]) {
-                            umull_defs.insert(destination.0, (i_idx, l_src, r_src));
+                        if trackable_producer(&block.instructions[instruction_index], destination) {
+                            umull_defs.insert(
+                                destination.0,
+                                (instruction_index, left_source, right_source),
+                            );
                         }
                     } else if trackable_producer(
-                        &block.instructions[i_idx],
+                        &block.instructions[instruction_index],
                         destination,
-                        &[first_operand, second_operand],
                     ) {
-                        mul16_defs.insert(destination.0, (i_idx, first_operand, second_operand));
+                        mul16_defs.insert(
+                            destination.0,
+                            (instruction_index, first_operand, second_operand),
+                        );
                     }
                 }
                 SelectedInstructionKind::PackedWidenMulU8x8ToU16x8Reg
-                    if is_aarch64 && op_len == 3 =>
+                    if is_aarch64 && operand_count == 3 =>
                 {
-                    let inst = &block.instructions[i_idx];
-                    let first_operand = inst.operands[0].virtual_register;
-                    let second_operand = inst.operands[1].virtual_register;
-                    let destination = inst.operands[2].virtual_register;
-                    if trackable_producer(inst, destination, &[first_operand, second_operand]) {
-                        umull_defs.insert(destination.0, (i_idx, first_operand, second_operand));
+                    let instruction = &block.instructions[instruction_index];
+                    let first_operand = instruction.operands[0].virtual_register;
+                    let second_operand = instruction.operands[1].virtual_register;
+                    let destination = instruction.operands[2].virtual_register;
+                    if trackable_producer(instruction, destination) {
+                        umull_defs.insert(
+                            destination.0,
+                            (instruction_index, first_operand, second_operand),
+                        );
                     }
                 }
-                SelectedInstructionKind::PackedMulAddI16x8Reg if is_aarch64 && op_len == 4 => {
-                    let (first_operand, second_operand, third_operand, destination) = {
-                        let inst = &block.instructions[i_idx];
-                        (
-                            inst.operands[0].virtual_register,
-                            inst.operands[1].virtual_register,
-                            inst.operands[2].virtual_register,
-                            inst.operands[3].virtual_register,
-                        )
-                    };
-                    if first_operand != second_operand
-                        && let (Some(key), Some(row)) = (mla16_key, mla16_row)
-                        && row.operands[0].class == op_class
-                        && let (Some(&(l_idx, l_src)), Some(&(r_idx, r_src))) = (
-                            widen_u8x8_defs.get(first_operand.0),
-                            widen_u8x8_defs.get(second_operand.0),
-                        )
-                        && !registers_redefined_between(&block.instructions, l_idx, i_idx, &[l_src])
-                        && !registers_redefined_between(&block.instructions, r_idx, i_idx, &[r_src])
-                        && clobbers_safe_at(block, i_idx, &row.clobbers)
-                        && can_transfer_producers(&block.instructions, &[l_idx, r_idx], i_idx)
+                SelectedInstructionKind::PackedMulAddI16x8Reg
+                    if is_aarch64 && operand_count == 4 =>
+                {
+                    if try_fuse_widen_pair(
+                        block,
+                        instruction_index,
+                        operand_class,
+                        mla16_target,
+                        &widen_u8x8_defs,
+                        SelectedInstructionKind::PackedWidenMulAddU8x8ToU16x8Reg,
+                        &clobbers_safe_at,
+                    )
+                    .is_some()
                     {
-                        {
-                            let inst = &mut block.instructions[i_idx];
-                            inst.kind = SelectedInstructionKind::PackedWidenMulAddU8x8ToU16x8Reg;
-                            inst.constraint = key;
-                            inst.operands =
-                                make_operands(row, &[l_src, r_src, third_operand, destination])
-                                    .into();
-                            inst.implicit_uses = (row.implicit_uses.as_slice()).into();
-                            inst.implicit_defs = (row.implicit_defs.as_slice()).into();
-                            inst.clobbers = (row.clobbers.as_slice()).into();
-                        }
-                        transfer_producers(&mut block.instructions, &[l_idx, r_idx], i_idx);
                         changed = true;
                     }
                 }
-                SelectedInstructionKind::PackedWidenU8x8ToI16x8Reg if is_aarch64 && op_len == 2 => {
-                    let inst = &block.instructions[i_idx];
-                    let source = inst.operands[0].virtual_register;
-                    let destination = inst.operands[1].virtual_register;
-                    if trackable_producer(inst, destination, &[source]) {
-                        widen_u8x8_defs.insert(destination.0, (i_idx, source));
+                SelectedInstructionKind::PackedWidenU8x8ToI16x8Reg
+                    if is_aarch64 && operand_count == 2 =>
+                {
+                    let instruction = &block.instructions[instruction_index];
+                    let source = instruction.operands[0].virtual_register;
+                    let destination = instruction.operands[1].virtual_register;
+                    if trackable_producer(instruction, destination) {
+                        widen_u8x8_defs.insert(destination.0, (instruction_index, source));
                     }
                 }
                 SelectedInstructionKind::PackedWidenHighU8x16ToI16x8Reg
-                    if is_aarch64 && op_len == 2 =>
+                    if is_aarch64 && operand_count == 2 =>
                 {
-                    let inst = &block.instructions[i_idx];
-                    let source = inst.operands[0].virtual_register;
-                    let destination = inst.operands[1].virtual_register;
-                    if trackable_producer(inst, destination, &[source]) {
-                        widen_high_u8x16_defs.insert(destination.0, (i_idx, source));
+                    let instruction = &block.instructions[instruction_index];
+                    let source = instruction.operands[0].virtual_register;
+                    let destination = instruction.operands[1].virtual_register;
+                    if trackable_producer(instruction, destination) {
+                        widen_high_u8x16_defs.insert(destination.0, (instruction_index, source));
                     }
                 }
                 SelectedInstructionKind::PackedRoundingShiftRightArithmeticI32x4Reg { count }
-                    if rounding_pack_counts.contains(&count) && op_len == 2 =>
+                    if rounding_pack_counts.contains(&count) && operand_count == 2 =>
                 {
-                    let inst = &block.instructions[i_idx];
-                    let source = inst.operands[0].virtual_register;
-                    let destination = inst.operands[1].virtual_register;
-                    if trackable_producer(inst, destination, &[source]) {
-                        srshr_defs.insert(destination.0, (i_idx, count, source));
+                    let instruction = &block.instructions[instruction_index];
+                    let source = instruction.operands[0].virtual_register;
+                    let destination = instruction.operands[1].virtual_register;
+                    if trackable_producer(instruction, destination) {
+                        srshr_defs.insert(destination.0, (instruction_index, count, source));
                     }
                 }
                 SelectedInstructionKind::PackedShiftRightArithmeticI16x8Reg { count }
-                    if is_aarch64 && (1..=8).contains(&count) && op_len == 2 =>
+                    if is_aarch64 && (1..=8).contains(&count) && operand_count == 2 =>
                 {
-                    let inst = &block.instructions[i_idx];
-                    let source = inst.operands[0].virtual_register;
-                    let destination = inst.operands[1].virtual_register;
-                    if trackable_producer(inst, destination, &[source]) {
-                        sshr16_defs.insert(destination.0, (i_idx, count, source));
+                    let instruction = &block.instructions[instruction_index];
+                    let source = instruction.operands[0].virtual_register;
+                    let destination = instruction.operands[1].virtual_register;
+                    if trackable_producer(instruction, destination) {
+                        sshr16_defs.insert(destination.0, (instruction_index, count, source));
                     }
                 }
                 SelectedInstructionKind::PackedRoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg {
                     count,
-                } if is_aarch64 && (1..=8).contains(&count) && op_len == 2 => {
-                    let inst = &block.instructions[i_idx];
-                    let source = inst.operands[0].virtual_register;
-                    let destination = inst.operands[1].virtual_register;
-                    if trackable_producer(inst, destination, &[source]) {
-                        sqrshrun16_defs.insert(destination.0, (i_idx, count, source));
+                } if is_aarch64 && (1..=8).contains(&count) && operand_count == 2 => {
+                    let instruction = &block.instructions[instruction_index];
+                    let source = instruction.operands[0].virtual_register;
+                    let destination = instruction.operands[1].virtual_register;
+                    if trackable_producer(instruction, destination) {
+                        sqrshrun16_defs.insert(destination.0, (instruction_index, count, source));
                     }
                 }
-                SelectedInstructionKind::PackedAddU32x4Reg if op_len == 3 => {
-                    if let (Some(key), Some(row)) = (fma_key, fma_row)
-                        && row.operands[0].class == op_class
-                    {
-                        let (lhs, rhs, destination) = {
-                            let inst = &block.instructions[i_idx];
-                            (
-                                inst.operands[0].virtual_register,
-                                inst.operands[1].virtual_register,
-                                inst.operands[2].virtual_register,
-                            )
-                        };
-                        let matched = if let Some(&(mul_idx, first_factor, second_factor)) =
-                            mul_defs.get(rhs.0)
-                        {
-                            Some((mul_idx, first_factor, second_factor, lhs))
-                        } else if let Some(&(mul_idx, first_factor, second_factor)) =
-                            mul_defs.get(lhs.0)
-                        {
-                            Some((mul_idx, first_factor, second_factor, rhs))
-                        } else {
-                            None
-                        };
-                        if let Some((mul_idx, first_factor, second_factor, addend)) = matched
-                            && !origin_index.has_other(block.instructions[i_idx].id, destination)
-                            && !registers_redefined_between(
-                                &block.instructions,
-                                mul_idx,
-                                i_idx,
-                                &[first_factor, second_factor],
-                            )
-                            && clobbers_safe_at(block, i_idx, &row.clobbers)
-                            && can_transfer_producers(&block.instructions, &[mul_idx], i_idx)
-                        {
-                            {
-                                let inst = &mut block.instructions[i_idx];
-                                rehomed_origins.push((destination, inst.id, 3));
-                                inst.kind = SelectedInstructionKind::PackedMulAddI32x4Reg;
-                                inst.constraint = key;
-                                inst.operands = make_operands(
-                                    row,
-                                    &[first_factor, second_factor, addend, destination],
-                                )
-                                .into();
-                                inst.implicit_uses = (row.implicit_uses.as_slice()).into();
-                                inst.implicit_defs = (row.implicit_defs.as_slice()).into();
-                                inst.clobbers = (row.clobbers.as_slice()).into();
-                            }
-                            transfer_producers(&mut block.instructions, &[mul_idx], i_idx);
-                            changed = true;
-                        }
-                    }
-                }
-                SelectedInstructionKind::PackedAddI16x8Reg if is_aarch64 && op_len == 3 => {
-                    let (lhs, rhs, destination) = {
-                        let inst = &block.instructions[i_idx];
-                        (
-                            inst.operands[0].virtual_register,
-                            inst.operands[1].virtual_register,
-                            inst.operands[2].virtual_register,
-                        )
-                    };
-                    if lhs != rhs
-                        && let (Some(key), Some(row)) = (uaddl_key, uaddl_row)
-                        && row.operands[0].class == op_class
-                        && let (Some(&(l_idx, l_src)), Some(&(r_idx, r_src))) =
-                            (widen_u8x8_defs.get(lhs.0), widen_u8x8_defs.get(rhs.0))
-                        && !registers_redefined_between(&block.instructions, l_idx, i_idx, &[l_src])
-                        && !registers_redefined_between(&block.instructions, r_idx, i_idx, &[r_src])
-                        && clobbers_safe_at(block, i_idx, &row.clobbers)
-                        && can_transfer_producers(&block.instructions, &[l_idx, r_idx], i_idx)
-                    {
-                        {
-                            let inst = &mut block.instructions[i_idx];
-                            inst.kind = SelectedInstructionKind::PackedWidenAddU8x8ToI16x8Reg;
-                            inst.constraint = key;
-                            inst.operands = make_operands(row, &[l_src, r_src, destination]).into();
-                            inst.implicit_uses = (row.implicit_uses.as_slice()).into();
-                            inst.implicit_defs = (row.implicit_defs.as_slice()).into();
-                            inst.clobbers = (row.clobbers.as_slice()).into();
-                        }
-                        transfer_producers(&mut block.instructions, &[l_idx, r_idx], i_idx);
+                SelectedInstructionKind::PackedAddU32x4Reg if operand_count == 3 => {
+                    if try_fuse_mul_accumulate(
+                        block,
+                        instruction_index,
+                        operand_class,
+                        fma_target,
+                        &mul_defs,
+                        (true, SelectedInstructionKind::PackedMulAddI32x4Reg),
+                        (&origin_index, &mut rehomed_origins, &clobbers_safe_at),
+                    ) {
                         changed = true;
-                    } else if lhs != rhs
-                        && let (Some(key), Some(row)) = (uaddl_key, uaddl_row)
-                        && row.operands[0].class == op_class
-                        && let (Some(&(l_idx, l_src)), Some(&(r_idx, r_src))) = (
-                            widen_high_u8x16_defs.get(lhs.0),
-                            widen_high_u8x16_defs.get(rhs.0),
-                        )
-                        && !registers_redefined_between(&block.instructions, l_idx, i_idx, &[l_src])
-                        && !registers_redefined_between(&block.instructions, r_idx, i_idx, &[r_src])
-                        && clobbers_safe_at(block, i_idx, &row.clobbers)
-                        && can_transfer_producers(&block.instructions, &[l_idx, r_idx], i_idx)
-                    {
-                        {
-                            let inst = &mut block.instructions[i_idx];
-                            inst.kind = SelectedInstructionKind::PackedWidenAddHighU8x16ToI16x8Reg;
-                            inst.constraint = key;
-                            inst.operands = make_operands(row, &[l_src, r_src, destination]).into();
-                            inst.implicit_uses = (row.implicit_uses.as_slice()).into();
-                            inst.implicit_defs = (row.implicit_defs.as_slice()).into();
-                            inst.clobbers = (row.clobbers.as_slice()).into();
-                        }
-                        transfer_producers(&mut block.instructions, &[l_idx, r_idx], i_idx);
-                        changed = true;
-                    } else if let (Some(key), Some(row)) = (mla16_key, mla16_row)
-                        && row.operands[0].class == op_class
-                        && clobbers_safe_at(block, i_idx, &row.clobbers)
-                    {
-                        let matched_umull = if let Some(&(mul_idx, first_factor, second_factor)) =
-                            umull_defs.get(rhs.0)
-                        {
-                            Some((mul_idx, first_factor, second_factor, lhs))
-                        } else if let Some(&(mul_idx, first_factor, second_factor)) =
-                            umull_defs.get(lhs.0)
-                        {
-                            Some((mul_idx, first_factor, second_factor, rhs))
-                        } else {
-                            None
-                        };
-                        if let Some((mul_idx, first_factor, second_factor, addend)) = matched_umull
-                            && !origin_index.has_other(block.instructions[i_idx].id, destination)
-                            && !registers_redefined_between(
-                                &block.instructions,
-                                mul_idx,
-                                i_idx,
-                                &[first_factor, second_factor],
-                            )
-                            && can_transfer_producers(&block.instructions, &[mul_idx], i_idx)
-                        {
-                            {
-                                let inst = &mut block.instructions[i_idx];
-                                rehomed_origins.push((destination, inst.id, 3));
-                                inst.kind =
-                                    SelectedInstructionKind::PackedWidenMulAddU8x8ToU16x8Reg;
-                                inst.constraint = key;
-                                inst.operands = make_operands(
-                                    row,
-                                    &[first_factor, second_factor, addend, destination],
-                                )
-                                .into();
-                                inst.implicit_uses = (row.implicit_uses.as_slice()).into();
-                                inst.implicit_defs = (row.implicit_defs.as_slice()).into();
-                                inst.clobbers = (row.clobbers.as_slice()).into();
-                            }
-                            transfer_producers(&mut block.instructions, &[mul_idx], i_idx);
-                            changed = true;
-                        } else {
-                            let matched = if let Some(&(mul_idx, first_factor, second_factor)) =
-                                mul16_defs.get(rhs.0)
-                            {
-                                Some((mul_idx, first_factor, second_factor, lhs))
-                            } else if let Some(&(mul_idx, first_factor, second_factor)) =
-                                mul16_defs.get(lhs.0)
-                            {
-                                Some((mul_idx, first_factor, second_factor, rhs))
-                            } else {
-                                None
-                            };
-                            if let Some((mul_idx, first_factor, second_factor, addend)) = matched
-                                && !origin_index
-                                    .has_other(block.instructions[i_idx].id, destination)
-                                && !registers_redefined_between(
-                                    &block.instructions,
-                                    mul_idx,
-                                    i_idx,
-                                    &[first_factor, second_factor],
-                                )
-                                && can_transfer_producers(&block.instructions, &[mul_idx], i_idx)
-                            {
-                                {
-                                    let inst = &mut block.instructions[i_idx];
-                                    rehomed_origins.push((destination, inst.id, 3));
-                                    inst.kind = SelectedInstructionKind::PackedMulAddI16x8Reg;
-                                    inst.constraint = key;
-                                    inst.operands = make_operands(
-                                        row,
-                                        &[first_factor, second_factor, addend, destination],
-                                    )
-                                    .into();
-                                    inst.implicit_uses = (row.implicit_uses.as_slice()).into();
-                                    inst.implicit_defs = (row.implicit_defs.as_slice()).into();
-                                    inst.clobbers = (row.clobbers.as_slice()).into();
-                                }
-                                transfer_producers(&mut block.instructions, &[mul_idx], i_idx);
-                                changed = true;
-                            }
-                        }
                     }
                 }
-                SelectedInstructionKind::PackedSubI16x8Reg if is_aarch64 && op_len == 3 => {
-                    if let (Some(key), Some(row)) = (mla16_key, mla16_row)
-                        && row.operands[0].class == op_class
+                SelectedInstructionKind::PackedAddI16x8Reg
+                    if is_aarch64 && operand_count == 3 =>
+                {
+                    if try_fuse_widen_pair(
+                        block,
+                        instruction_index,
+                        operand_class,
+                        uaddl_target,
+                        &widen_u8x8_defs,
+                        SelectedInstructionKind::PackedWidenAddU8x8ToI16x8Reg,
+                        &clobbers_safe_at,
+                    )
+                    .is_some()
+                        || try_fuse_widen_pair(
+                            block,
+                            instruction_index,
+                            operand_class,
+                            uaddl_target,
+                            &widen_high_u8x16_defs,
+                            SelectedInstructionKind::PackedWidenAddHighU8x16ToI16x8Reg,
+                            &clobbers_safe_at,
+                        )
+                        .is_some()
+                        || try_fuse_mul_accumulate(
+                            block,
+                            instruction_index,
+                            operand_class,
+                            mla16_target,
+                            &umull_defs,
+                            (true, SelectedInstructionKind::PackedWidenMulAddU8x8ToU16x8Reg),
+                            (&origin_index, &mut rehomed_origins, &clobbers_safe_at),
+                        )
+                        || try_fuse_mul_accumulate(
+                            block,
+                            instruction_index,
+                            operand_class,
+                            mla16_target,
+                            &mul16_defs,
+                            (true, SelectedInstructionKind::PackedMulAddI16x8Reg),
+                            (&origin_index, &mut rehomed_origins, &clobbers_safe_at),
+                        )
                     {
-                        let (lhs, rhs, destination) = {
-                            let inst = &block.instructions[i_idx];
-                            (
-                                inst.operands[0].virtual_register,
-                                inst.operands[1].virtual_register,
-                                inst.operands[2].virtual_register,
-                            )
-                        };
-                        if let Some(&(mul_idx, first_factor, second_factor)) = mul16_defs.get(rhs.0)
-                            && !origin_index.has_other(block.instructions[i_idx].id, destination)
-                            && !registers_redefined_between(
-                                &block.instructions,
-                                mul_idx,
-                                i_idx,
-                                &[first_factor, second_factor],
-                            )
-                            && clobbers_safe_at(block, i_idx, &row.clobbers)
-                            && can_transfer_producers(&block.instructions, &[mul_idx], i_idx)
-                        {
-                            {
-                                let inst = &mut block.instructions[i_idx];
-                                rehomed_origins.push((destination, inst.id, 3));
-                                inst.kind = SelectedInstructionKind::PackedMulSubI16x8Reg;
-                                inst.constraint = key;
-                                inst.operands = make_operands(
-                                    row,
-                                    &[first_factor, second_factor, lhs, destination],
-                                )
-                                .into();
-                                inst.implicit_uses = (row.implicit_uses.as_slice()).into();
-                                inst.implicit_defs = (row.implicit_defs.as_slice()).into();
-                                inst.clobbers = (row.clobbers.as_slice()).into();
-                            }
-                            transfer_producers(&mut block.instructions, &[mul_idx], i_idx);
-                            changed = true;
-                        }
+                        changed = true;
+                    }
+                }
+                SelectedInstructionKind::PackedSubI16x8Reg
+                    if is_aarch64 && operand_count == 3 =>
+                {
+                    if try_fuse_mul_accumulate(
+                        block,
+                        instruction_index,
+                        operand_class,
+                        mla16_target,
+                        &mul16_defs,
+                        (false, SelectedInstructionKind::PackedMulSubI16x8Reg),
+                        (&origin_index, &mut rehomed_origins, &clobbers_safe_at),
+                    ) {
+                        changed = true;
                     }
                 }
                 // `sub.4s(minuend, mul.4s(lhs, rhs))` -> `mls.4s`. Wrapping i32 lanes make the
                 // fused form bit-exact. Only the subtrahend may be the product: `mls` computes
                 // `minuend - lhs * rhs`, never `lhs * rhs - minuend`. Float `fmul` + `fsub`
                 // never reach this arm because fusing them would skip an intermediate rounding.
-                SelectedInstructionKind::PackedSubI32x4Reg if is_aarch64 && op_len == 3 => {
-                    if let (Some(key), Some(row)) = (fma_key, fma_row)
-                        && row.operands[0].class == op_class
-                    {
-                        let (minuend, subtrahend, destination) = {
-                            let inst = &block.instructions[i_idx];
-                            (
-                                inst.operands[0].virtual_register,
-                                inst.operands[1].virtual_register,
-                                inst.operands[2].virtual_register,
-                            )
-                        };
-                        if let Some(&(mul_idx, first_factor, second_factor)) =
-                            mul_defs.get(subtrahend.0)
-                            && !origin_index.has_other(block.instructions[i_idx].id, destination)
-                            && !registers_redefined_between(
-                                &block.instructions,
-                                mul_idx,
-                                i_idx,
-                                &[first_factor, second_factor],
-                            )
-                            && clobbers_safe_at(block, i_idx, &row.clobbers)
-                            && can_transfer_producers(&block.instructions, &[mul_idx], i_idx)
-                        {
-                            {
-                                let inst = &mut block.instructions[i_idx];
-                                rehomed_origins.push((destination, inst.id, 3));
-                                inst.kind = SelectedInstructionKind::PackedMulSubI32x4Reg;
-                                inst.constraint = key;
-                                inst.operands = make_operands(
-                                    row,
-                                    &[first_factor, second_factor, minuend, destination],
-                                )
-                                .into();
-                                inst.implicit_uses = (row.implicit_uses.as_slice()).into();
-                                inst.implicit_defs = (row.implicit_defs.as_slice()).into();
-                                inst.clobbers = (row.clobbers.as_slice()).into();
-                            }
-                            transfer_producers(&mut block.instructions, &[mul_idx], i_idx);
-                            changed = true;
-                        }
+                SelectedInstructionKind::PackedSubI32x4Reg
+                    if is_aarch64 && operand_count == 3 =>
+                {
+                    if try_fuse_mul_accumulate(
+                        block,
+                        instruction_index,
+                        operand_class,
+                        fma_target,
+                        &mul_defs,
+                        (false, SelectedInstructionKind::PackedMulSubI32x4Reg),
+                        (&origin_index, &mut rehomed_origins, &clobbers_safe_at),
+                    ) {
+                        changed = true;
                     }
                 }
-                SelectedInstructionKind::PackedPackI32x4PairToI16x8SaturatingReg if op_len == 3 => {
-                    if let (Some(key), Some(row)) = (pack_key, pack_row)
-                        && row.operands[0].class == op_class
-                    {
-                        let (left, right, destination) = {
-                            let inst = &block.instructions[i_idx];
-                            (
-                                inst.operands[0].virtual_register,
-                                inst.operands[1].virtual_register,
-                                inst.operands[2].virtual_register,
-                            )
-                        };
-                        if left != right
-                            && let (Some(&(l_idx, l_count, l_src)), Some(&(r_idx, r_count, r_src))) =
-                                (srshr_defs.get(left.0), srshr_defs.get(right.0))
-                            && l_count == r_count
-                            && !registers_redefined_between(
-                                &block.instructions,
-                                l_idx,
-                                i_idx,
-                                &[l_src],
-                            )
-                            && !registers_redefined_between(
-                                &block.instructions,
-                                r_idx,
-                                i_idx,
-                                &[r_src],
-                            )
-                            && clobbers_safe_at(block, i_idx, &row.clobbers)
-                            && can_transfer_producers(&block.instructions, &[l_idx, r_idx], i_idx)
-                        {
-                            {
-                                let inst = &mut block.instructions[i_idx];
-                                inst.kind =
-                                    SelectedInstructionKind::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg {
-                                        count: l_count,
-                                    };
-                                inst.constraint = key;
-                                inst.operands =
-                                    make_operands(row, &[l_src, r_src, destination]).into();
-                                inst.implicit_uses = (row.implicit_uses.as_slice()).into();
-                                inst.implicit_defs = (row.implicit_defs.as_slice()).into();
-                                inst.clobbers = (row.clobbers.as_slice()).into();
+                SelectedInstructionKind::PackedPackI32x4PairToI16x8SaturatingReg
+                    if operand_count == 3 =>
+                {
+                    if try_fuse_counted_pair(
+                        block,
+                        instruction_index,
+                        operand_class,
+                        pack_target,
+                        &srshr_defs,
+                        |count| {
+                            SelectedInstructionKind::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg {
+                                count,
                             }
-                            transfer_producers(&mut block.instructions, &[l_idx, r_idx], i_idx);
-                            changed = true;
-                        }
+                        },
+                        &clobbers_safe_at,
+                    ) {
+                        changed = true;
                     }
                 }
                 SelectedInstructionKind::PackedNarrowPairI16x8ToU8x16SaturatingReg
-                    if op_len == 3 =>
+                    if operand_count == 3 =>
                 {
-                    if let (Some(key), Some(row)) = (narrow_pair_key, narrow_pair_row)
-                        && row.operands[0].class == op_class
-                    {
-                        let (left, right, destination) = {
-                            let inst = &block.instructions[i_idx];
-                            (
-                                inst.operands[0].virtual_register,
-                                inst.operands[1].virtual_register,
-                                inst.operands[2].virtual_register,
-                            )
-                        };
-                        if left != right
-                            && let (Some(&(l_idx, l_count, l_src)), Some(&(r_idx, r_count, r_src))) =
-                                (sshr16_defs.get(left.0), sshr16_defs.get(right.0))
-                            && l_count == r_count
-                            && !registers_redefined_between(
-                                &block.instructions,
-                                l_idx,
-                                i_idx,
-                                &[l_src],
-                            )
-                            && !registers_redefined_between(
-                                &block.instructions,
-                                r_idx,
-                                i_idx,
-                                &[r_src],
-                            )
-                            && clobbers_safe_at(block, i_idx, &row.clobbers)
-                            && can_transfer_producers(&block.instructions, &[l_idx, r_idx], i_idx)
-                        {
-                            {
-                                let inst = &mut block.instructions[i_idx];
-                                inst.kind =
-                                    SelectedInstructionKind::PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg {
-                                        count: l_count,
-                                    };
-                                inst.constraint = key;
-                                inst.operands =
-                                    make_operands(row, &[l_src, r_src, destination]).into();
-                                inst.implicit_uses = (row.implicit_uses.as_slice()).into();
-                                inst.implicit_defs = (row.implicit_defs.as_slice()).into();
-                                inst.clobbers = (row.clobbers.as_slice()).into();
+                    if try_fuse_counted_pair(
+                        block,
+                        instruction_index,
+                        operand_class,
+                        narrow_pair_target,
+                        &sshr16_defs,
+                        |count| {
+                            SelectedInstructionKind::PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg {
+                                count,
                             }
-                            transfer_producers(&mut block.instructions, &[l_idx, r_idx], i_idx);
-                            changed = true;
-                        }
+                        },
+                        &clobbers_safe_at,
+                    ) {
+                        changed = true;
                     }
                 }
-                SelectedInstructionKind::PackedNarrowI16x8ToU8x8SaturatingReg if op_len == 2 => {
-                    if let Some(row) = narrow_u8x8_row
-                        && row.operands[0].class == op_class
+                SelectedInstructionKind::PackedNarrowI16x8ToU8x8SaturatingReg
+                    if operand_count == 2 =>
+                {
+                    if let Some((key, row)) = narrow_u8x8_target
+                        && row.operands[0].class == operand_class
                     {
                         let (source, destination) = {
-                            let inst = &block.instructions[i_idx];
+                            let instruction = &block.instructions[instruction_index];
                             (
-                                inst.operands[0].virtual_register,
-                                inst.operands[1].virtual_register,
+                                instruction.operands[0].virtual_register,
+                                instruction.operands[1].virtual_register,
                             )
                         };
-                        if let Some(&(s_idx, count, raw_src)) = sshr16_defs.get(source.0)
+                        if let Some(&(shift_index, count, raw_source)) = sshr16_defs.get(source.0)
                             && !registers_redefined_between(
                                 &block.instructions,
-                                s_idx,
-                                i_idx,
-                                &[raw_src],
+                                shift_index,
+                                instruction_index,
+                                &[raw_source],
                             )
-                            && clobbers_safe_at(block, i_idx, &row.clobbers)
-                            && can_transfer_producers(&block.instructions, &[s_idx], i_idx)
+                            && clobbers_safe_at(block, instruction_index, &row.clobbers)
+                            && can_transfer_producers(
+                                &block.instructions,
+                                &[shift_index],
+                                instruction_index,
+                            )
                         {
-                            {
-                                let inst = &mut block.instructions[i_idx];
-                                inst.kind =
-                                    SelectedInstructionKind::PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg {
-                                        count,
-                                    };
-                                inst.constraint = narrow_u8x8_key;
-                                inst.operands = make_operands(row, &[raw_src, destination]).into();
-                                inst.implicit_uses = (row.implicit_uses.as_slice()).into();
-                                inst.implicit_defs = (row.implicit_defs.as_slice()).into();
-                                inst.clobbers = (row.clobbers.as_slice()).into();
-                            }
-                            transfer_producers(&mut block.instructions, &[s_idx], i_idx);
+                            rewrite_instruction_row(
+                                &mut block.instructions[instruction_index],
+                                SelectedInstructionKind::PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg {
+                                    count,
+                                },
+                                key,
+                                row,
+                                &[raw_source, destination],
+                            );
+                            transfer_producers(
+                                &mut block.instructions,
+                                &[shift_index],
+                                instruction_index,
+                            );
                             changed = true;
                         }
                     }
                 }
-                SelectedInstructionKind::PackedConcatU8x8Reg if is_aarch64 && op_len == 3 => {
-                    if let (Some(key), Some(row)) = (narrow_pair_key, narrow_pair_row)
-                        && row.operands[0].class == op_class
-                    {
-                        let (left, right, destination) = {
-                            let inst = &block.instructions[i_idx];
-                            (
-                                inst.operands[0].virtual_register,
-                                inst.operands[1].virtual_register,
-                                inst.operands[2].virtual_register,
-                            )
-                        };
-                        if left != right
-                            && let (Some(&(l_idx, l_count, l_src)), Some(&(r_idx, r_count, r_src))) =
-                                (sqrshrun16_defs.get(left.0), sqrshrun16_defs.get(right.0))
-                            && l_count == r_count
-                            && !registers_redefined_between(
-                                &block.instructions,
-                                l_idx,
-                                i_idx,
-                                &[l_src],
-                            )
-                            && !registers_redefined_between(
-                                &block.instructions,
-                                r_idx,
-                                i_idx,
-                                &[r_src],
-                            )
-                            && clobbers_safe_at(block, i_idx, &row.clobbers)
-                            && can_transfer_producers(&block.instructions, &[l_idx, r_idx], i_idx)
-                        {
-                            {
-                                let inst = &mut block.instructions[i_idx];
-                                inst.kind =
-                                    SelectedInstructionKind::PackedRoundingShiftRightNarrowI16x8PairToU8x16UnsignedSaturatingReg {
-                                        count: l_count,
-                                    };
-                                inst.constraint = key;
-                                inst.operands =
-                                    make_operands(row, &[l_src, r_src, destination]).into();
-                                inst.implicit_uses = (row.implicit_uses.as_slice()).into();
-                                inst.implicit_defs = (row.implicit_defs.as_slice()).into();
-                                inst.clobbers = (row.clobbers.as_slice()).into();
+                SelectedInstructionKind::PackedConcatU8x8Reg
+                    if is_aarch64 && operand_count == 3 =>
+                {
+                    if try_fuse_counted_pair(
+                        block,
+                        instruction_index,
+                        operand_class,
+                        narrow_pair_target,
+                        &sqrshrun16_defs,
+                        |count| {
+                            SelectedInstructionKind::PackedRoundingShiftRightNarrowI16x8PairToU8x16UnsignedSaturatingReg {
+                                count,
                             }
-                            transfer_producers(&mut block.instructions, &[l_idx, r_idx], i_idx);
-                            changed = true;
-                        }
+                        },
+                        &clobbers_safe_at,
+                    ) {
+                        changed = true;
                     }
                 }
                 SelectedInstructionKind::MaterializeI64 { .. }
@@ -1173,8 +1121,13 @@ pub(in crate::selected_rewrites::vector_promotion) fn split_x86_tbl_u8x16(
                 );
             }
             VirtualRegisterOrigin::BlockParameter { block, .. } => {
-                if let Some(&b_idx) = block_index_by_id.get(block.0) {
-                    def_sites.insert(vreg.id.0, DefSite::BlockStart { block_idx: b_idx });
+                if let Some(&block_index) = block_index_by_id.get(block.0) {
+                    def_sites.insert(
+                        vreg.id.0,
+                        DefSite::BlockStart {
+                            block_idx: block_index,
+                        },
+                    );
                 }
             }
             VirtualRegisterOrigin::ActivationOwner
@@ -1188,8 +1141,8 @@ pub(in crate::selected_rewrites::vector_promotion) fn split_x86_tbl_u8x16(
         }
     }
     let mut any_seeded = false;
-    for (b_idx, block) in function.blocks.iter().enumerate() {
-        for (i_pos, inst) in block.instructions.iter().enumerate() {
+    for (block_index, block) in function.blocks.iter().enumerate() {
+        for (instruction_position, inst) in block.instructions.iter().enumerate() {
             for operand in &inst.operands {
                 if matches!(
                     operand.access,
@@ -1198,8 +1151,8 @@ pub(in crate::selected_rewrites::vector_promotion) fn split_x86_tbl_u8x16(
                 {
                     def_sites.get_or_insert_with(operand.virtual_register.0, || {
                         DefSite::AfterInst {
-                            block_idx: b_idx,
-                            inst_pos: i_pos,
+                            block_idx: block_index,
+                            inst_pos: instruction_position,
                         }
                     });
                 }
@@ -1247,11 +1200,11 @@ pub(in crate::selected_rewrites::vector_promotion) fn split_x86_tbl_u8x16(
                     let low_part = inst.operands[0].virtual_register;
                     let destination = inst.operands[1].virtual_register;
                     if !is_multi_def(destination)
-                        && let Some(&c_lo) = const_gpr.get(low_part.0)
-                        && bytes_already_valid(c_lo)
+                        && let Some(&low_constant) = const_gpr.get(low_part.0)
+                        && bytes_already_valid(low_constant)
                     {
                         already_sanitized.insert(destination.0);
-                        if c_lo & high_bits == 0 {
+                        if low_constant & high_bits == 0 {
                             low_nibbles.insert(destination.0);
                         }
                         any_seeded = true;
@@ -1262,13 +1215,13 @@ pub(in crate::selected_rewrites::vector_promotion) fn split_x86_tbl_u8x16(
                     let high_part = inst.operands[1].virtual_register;
                     let destination = inst.operands[2].virtual_register;
                     if !is_multi_def(destination)
-                        && let (Some(&c_lo), Some(&c_hi)) =
+                        && let (Some(&low_constant), Some(&high_constant)) =
                             (const_gpr.get(low_part.0), const_gpr.get(high_part.0))
-                        && bytes_already_valid(c_lo)
-                        && bytes_already_valid(c_hi)
+                        && bytes_already_valid(low_constant)
+                        && bytes_already_valid(high_constant)
                     {
                         already_sanitized.insert(destination.0);
-                        if (c_lo | c_hi) & high_bits == 0 {
+                        if (low_constant | high_constant) & high_bits == 0 {
                             low_nibbles.insert(destination.0);
                         }
                         any_seeded = true;
@@ -1385,14 +1338,14 @@ pub(in crate::selected_rewrites::vector_promotion) fn split_x86_tbl_u8x16(
         let Some(&site) = def_sites.get(tbl_index.0) else {
             continue;
         };
-        let (b_idx, inst_position) = match site {
+        let (block_index, inst_position) = match site {
             DefSite::AfterInst {
                 block_idx,
                 inst_pos,
             } => (block_idx, inst_pos + 1),
             DefSite::BlockStart { block_idx } => (block_idx, 0),
         };
-        if has_settlements && settled_blocks.contains(function.blocks[b_idx].id.0) {
+        if has_settlements && settled_blocks.contains(function.blocks[block_index].id.0) {
             continue;
         }
         let san_id = SelectedInstructionId(*next_inst_id);
@@ -1420,7 +1373,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn split_x86_tbl_u8x16(
             clobbers: (sanitize_row.clobbers.as_slice()).into(),
             provenance: SelectedInstructionProvenance::default(),
         };
-        insertions.push((b_idx, inst_position, san_inst));
+        insertions.push((block_index, inst_position, san_inst));
         sanitized_map.insert(tbl_index.0, san_vreg);
         has_sanitized = true;
     }
@@ -1446,12 +1399,13 @@ pub(in crate::selected_rewrites::vector_promotion) fn split_x86_tbl_u8x16(
                     // The full literal window was proved readable above.
                     // Let DCE check remaining uses and transfer provenance.
                     folded_loads.insert(load);
-                    inst.kind = SelectedInstructionKind::PackedWidenU8x8ToI16x8Reg;
-                    inst.constraint = key;
-                    inst.operands = make_operands(row, &[table, destination]).into();
-                    inst.implicit_uses = (row.implicit_uses.as_slice()).into();
-                    inst.implicit_defs = (row.implicit_defs.as_slice()).into();
-                    inst.clobbers = (row.clobbers.as_slice()).into();
+                    rewrite_instruction_row(
+                        inst,
+                        SelectedInstructionKind::PackedWidenU8x8ToI16x8Reg,
+                        key,
+                        row,
+                        &[table, destination],
+                    );
                     changed = true;
                     continue;
                 }
@@ -1460,13 +1414,13 @@ pub(in crate::selected_rewrites::vector_promotion) fn split_x86_tbl_u8x16(
                     .iter()
                     .all(|unit| inst.clobbers.contains(unit))
                 {
-                    inst.kind = SelectedInstructionKind::PackedTblU8x16RawReg;
-                    inst.constraint = raw_key;
-                    inst.operands =
-                        make_operands(raw_row, &[table, mapped_idx, destination]).into();
-                    inst.implicit_uses = (raw_row.implicit_uses.as_slice()).into();
-                    inst.implicit_defs = (raw_row.implicit_defs.as_slice()).into();
-                    inst.clobbers = (raw_row.clobbers.as_slice()).into();
+                    rewrite_instruction_row(
+                        inst,
+                        SelectedInstructionKind::PackedTblU8x16RawReg,
+                        raw_key,
+                        raw_row,
+                        &[table, mapped_idx, destination],
+                    );
                     changed = true;
                 }
             }
@@ -1475,9 +1429,10 @@ pub(in crate::selected_rewrites::vector_promotion) fn split_x86_tbl_u8x16(
     if !insertions.is_empty() {
         insertions.reverse();
         if insertions.len() > 1
-            && !insertions.is_sorted_by_key(|&(b_idx, inst_position, _)| (b_idx, inst_position))
+            && !insertions
+                .is_sorted_by_key(|&(block_index, inst_position, _)| (block_index, inst_position))
         {
-            insertions.sort_by_key(|&(b_idx, inst_position, _)| (b_idx, inst_position));
+            insertions.sort_by_key(|&(block_index, inst_position, _)| (block_index, inst_position));
         }
         let mut cursor = insertions.into_iter().peekable();
         while let Some(&(block_index, _, _)) = cursor.peek() {
@@ -1908,18 +1863,266 @@ pub(in crate::selected_rewrites::vector_promotion) fn elide_x86_mul_high_round_s
                 let left_register = inst.operands[0].virtual_register;
                 let right_register = inst.operands[1].virtual_register;
                 let destination = inst.operands[2].virtual_register;
-                inst.kind = new_kind;
-                inst.constraint = new_key;
-                inst.operands =
-                    make_operands(new_row, &[left_register, right_register, destination]).into();
-                inst.implicit_uses = (new_row.implicit_uses.as_slice()).into();
-                inst.implicit_defs = (new_row.implicit_defs.as_slice()).into();
-                inst.clobbers = (new_row.clobbers.as_slice()).into();
+                rewrite_instruction_row(
+                    inst,
+                    new_kind,
+                    new_key,
+                    new_row,
+                    &[left_register, right_register, destination],
+                );
                 changed = true;
             }
         }
     }
     changed
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FrameTransferDirection {
+    Load,
+    Store,
+}
+
+fn inst_is_pairable_frame_transfer(instruction: &SelectedInstruction) -> bool {
+    instruction.operands.len() == 2
+        && instruction.provenance.edges_slice().is_empty()
+        && instruction.provenance.work_settles_only_claimed_sites()
+        && instruction.implicit_defs.is_empty()
+        && instruction.clobbers.is_empty()
+        && instruction
+            .operands
+            .iter()
+            .all(|operand| operand.fixed_view.is_none() && operand.tied_to.is_none())
+}
+
+fn touches_vreg(instruction: &SelectedInstruction, register: VirtualRegisterId) -> bool {
+    instruction
+        .operands
+        .iter()
+        .any(|operand| operand.virtual_register == register)
+}
+
+fn defines_vreg(instruction: &SelectedInstruction, register: VirtualRegisterId) -> bool {
+    instruction.operands.iter().any(|operand| {
+        operand.virtual_register == register
+            && matches!(
+                operand.access,
+                RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
+            )
+    })
+}
+
+fn merge_paired_provenance(
+    destination: &mut SelectedInstructionProvenance,
+    source: SelectedInstructionProvenance,
+) {
+    for value in source.values_slice() {
+        if !destination.values_slice().contains(value) {
+            destination.extend_values([*value]);
+        }
+    }
+    merge_provenance_into(destination, source);
+}
+
+fn has_ordered_evidence(instruction: &SelectedInstruction) -> bool {
+    instruction.provenance.has_any_obligations() || !instruction.provenance.work_slice().is_empty()
+}
+
+/// Attempts to pair `block.instructions[first_index]` with a consecutive 16-byte
+/// frame transfer in the same slot within `MAX_PAIR_WINDOW` instructions.
+/// Loads hoist the second transfer to `first_index` (allowing intervening reads);
+/// stores sink the first transfer to `second_index` (requiring memory-free gaps).
+fn try_pair_frame_transfer(
+    block: &mut SelectedBlock,
+    first_index: usize,
+    direction: FrameTransferDirection,
+    target_row: Option<(RegisterConstraintKey, &RegisterInstructionConstraint)>,
+    (consumed, removed): (&mut [bool], &mut [bool]),
+    (def_counts, can_drop_scratch): (
+        &StampMap<u32>,
+        &impl Fn(VirtualRegisterId, SelectedInstructionId) -> bool,
+    ),
+    (mem_remap_entries, vreg_rebinds, dropped_scratch_vregs): (
+        &mut Vec<(SelectedInstructionId, (bool, SelectedInstructionId))>,
+        &mut Vec<(
+            VirtualRegisterId,
+            SelectedInstructionId,
+            SelectedInstructionId,
+            u16,
+        )>,
+        &mut Vec<(VirtualRegisterId, SelectedInstructionId)>,
+    ),
+) -> bool {
+    const MAX_PAIR_WINDOW: usize = 12;
+
+    let Some((key, row)) = target_row else {
+        return false;
+    };
+    let extract_frame = |kind: SelectedInstructionKind| match direction {
+        FrameTransferDirection::Load => {
+            if let SelectedInstructionKind::PackedLoad128Frame { slot, byte_offset } = kind {
+                Some((slot, byte_offset))
+            } else {
+                None
+            }
+        }
+        FrameTransferDirection::Store => {
+            if let SelectedInstructionKind::PackedStore128Frame { slot, byte_offset } = kind {
+                Some((slot, byte_offset))
+            } else {
+                None
+            }
+        }
+    };
+    let Some((first_slot, first_offset)) = extract_frame(block.instructions[first_index].kind)
+    else {
+        return false;
+    };
+    if block.instructions[first_index].operands[0].class != row.operands[0].class
+        || block.instructions[first_index].operands[1].class != row.operands[2].class
+    {
+        return false;
+    }
+    let first_data = block.instructions[first_index].operands[0].virtual_register;
+    let first_scratch = block.instructions[first_index].operands[1].virtual_register;
+    let first_id = block.instructions[first_index].id;
+    if direction == FrameTransferDirection::Store && !can_drop_scratch(first_scratch, first_id) {
+        return false;
+    }
+    let first_has_evidence = has_ordered_evidence(&block.instructions[first_index]);
+    let limit = (first_index + 1 + MAX_PAIR_WINDOW).min(block.instructions.len());
+    let memory_allowed = |memory: selected_instructions::MemoryEffect| match direction {
+        FrameTransferDirection::Load => matches!(
+            memory,
+            selected_instructions::MemoryEffect::None | selected_instructions::MemoryEffect::Read
+        ),
+        FrameTransferDirection::Store => memory == selected_instructions::MemoryEffect::None,
+    };
+
+    for second_index in (first_index + 1)..limit {
+        if consumed[second_index] || removed[second_index] {
+            continue;
+        }
+        if let Some((second_slot, second_offset)) =
+            extract_frame(block.instructions[second_index].kind)
+            && inst_is_pairable_frame_transfer(&block.instructions[second_index])
+            && second_slot == first_slot
+            && block.instructions[second_index].operands[0].class == row.operands[1].class
+            && block.instructions[second_index].operands[1].class == row.operands[2].class
+        {
+            let second_data = block.instructions[second_index].operands[0].virtual_register;
+            let second_scratch = block.instructions[second_index].operands[1].virtual_register;
+            let second_id = block.instructions[second_index].id;
+            let pair = if first_offset.checked_add(16) == Some(second_offset) {
+                Some((first_offset, first_data, second_data))
+            } else if second_offset.checked_add(16) == Some(first_offset) {
+                Some((second_offset, second_data, first_data))
+            } else {
+                None
+            };
+            let move_has_evidence = match direction {
+                FrameTransferDirection::Load => {
+                    has_ordered_evidence(&block.instructions[second_index])
+                }
+                FrameTransferDirection::Store => first_has_evidence,
+            };
+            let registers_compatible = match direction {
+                FrameTransferDirection::Load => {
+                    first_data != second_data
+                        && second_data != first_scratch
+                        && second_scratch != first_scratch
+                        && second_scratch != first_data
+                        && second_scratch != second_data
+                        && can_drop_scratch(second_scratch, second_id)
+                }
+                FrameTransferDirection::Store => {
+                    first_data != second_scratch
+                        && first_scratch != second_data
+                        && first_scratch != second_scratch
+                }
+            };
+            if let Some((low_offset, low_register, high_register)) = pair
+                && registers_compatible
+                && (first_index + 1..second_index).all(|between_index| {
+                    if removed[between_index] {
+                        return true;
+                    }
+                    let mid = &block.instructions[between_index];
+                    let effect = mid.kind.effect();
+                    let register_safe = match direction {
+                        FrameTransferDirection::Load => !touches_vreg(mid, second_data),
+                        FrameTransferDirection::Store => !defines_vreg(mid, first_data),
+                    };
+                    memory_allowed(effect.memory)
+                        && !effect.may_trap
+                        && !mid.kind.is_call_or_barrier()
+                        && (!move_has_evidence || !has_ordered_evidence(mid))
+                        && register_safe
+                })
+            {
+                let (kept_index, removed_index, kept_scratch, dropped_scratch, fused_kind, is_load) =
+                    match direction {
+                        FrameTransferDirection::Load => (
+                            first_index,
+                            second_index,
+                            first_scratch,
+                            second_scratch,
+                            SelectedInstructionKind::PackedLoad128FramePair {
+                                slot: first_slot,
+                                byte_offset: low_offset,
+                            },
+                            true,
+                        ),
+                        FrameTransferDirection::Store => (
+                            second_index,
+                            first_index,
+                            second_scratch,
+                            first_scratch,
+                            SelectedInstructionKind::PackedStore128FramePair {
+                                slot: first_slot,
+                                byte_offset: low_offset,
+                            },
+                            false,
+                        ),
+                    };
+                let kept_id = block.instructions[kept_index].id;
+                let removed_id = block.instructions[removed_index].id;
+                let removed_provenance =
+                    std::mem::take(&mut block.instructions[removed_index].provenance);
+                let kept_instruction = &mut block.instructions[kept_index];
+                rewrite_instruction_row(
+                    kept_instruction,
+                    fused_kind,
+                    key,
+                    row,
+                    &[low_register, high_register, kept_scratch],
+                );
+                merge_paired_provenance(&mut kept_instruction.provenance, removed_provenance);
+                mem_remap_entries.push((removed_id, (is_load, kept_id)));
+                if is_load {
+                    vreg_rebinds.push((low_register, removed_id, kept_id, 0));
+                    vreg_rebinds.push((high_register, removed_id, kept_id, 1));
+                }
+                vreg_rebinds.push((kept_scratch, removed_id, kept_id, 2));
+                if def_counts.get(dropped_scratch.0).copied() == Some(1) {
+                    dropped_scratch_vregs.push((dropped_scratch, removed_id));
+                }
+                consumed[first_index] = true;
+                consumed[second_index] = true;
+                removed[removed_index] = true;
+                return true;
+            }
+        }
+        let effect = block.instructions[second_index].kind.effect();
+        let stop_window = !memory_allowed(effect.memory)
+            || effect.may_trap
+            || (direction == FrameTransferDirection::Store
+                && defines_vreg(&block.instructions[second_index], first_data));
+        if stop_window {
+            break;
+        }
+    }
+    false
 }
 
 /// Pair adjacent AArch64 16-byte stack-frame SIMD loads and stores sharing a
@@ -1934,34 +2137,25 @@ pub(in crate::selected_rewrites::vector_promotion) fn pair_aarch64_packed_128_fr
     if environment.physical().model().architecture != target::Architecture::Aarch64 {
         return mem_remap_entries;
     }
-    let load_frame_pair_key = keys.packed_load_128_frame_pair;
-    let store_frame_pair_key = keys.packed_store_128_frame_pair;
     let valid_pair_row = |row: &RegisterInstructionConstraint| {
         row.operands.len() == 3 && row.implicit_defs.is_empty() && row.clobbers.is_empty()
     };
-    let load_frame_pair_row = load_frame_pair_key
-        .and_then(|key| environment.constraint(key))
-        .filter(|row| valid_pair_row(row));
-    let store_frame_pair_row = store_frame_pair_key
-        .and_then(|key| environment.constraint(key))
-        .filter(|row| valid_pair_row(row));
-    if load_frame_pair_row.is_none() && store_frame_pair_row.is_none() {
+    let load_frame_pair_target = keys.packed_load_128_frame_pair.and_then(|key| {
+        environment
+            .constraint(key)
+            .filter(|row| valid_pair_row(row))
+            .map(|row| (key, row))
+    });
+    let store_frame_pair_target = keys.packed_store_128_frame_pair.and_then(|key| {
+        environment
+            .constraint(key)
+            .filter(|row| valid_pair_row(row))
+            .map(|row| (key, row))
+    });
+    if load_frame_pair_target.is_none() && store_frame_pair_target.is_none() {
         return mem_remap_entries;
     }
 
-    const MAX_PAIR_WINDOW: usize = 12;
-
-    let inst_is_pairable = |inst: &SelectedInstruction| -> bool {
-        inst.operands.len() == 2
-            && inst.provenance.edges_slice().is_empty()
-            && inst.provenance.work_settles_only_claimed_sites()
-            && inst.implicit_defs.is_empty()
-            && inst.clobbers.is_empty()
-            && inst
-                .operands
-                .iter()
-                .all(|operand| operand.fixed_view.is_none() && operand.tied_to.is_none())
-    };
     let use_counts = collect_vreg_use_counts(function);
     let mut def_counts: StampMap<u32> = StampMap::new();
     for block in &function.blocks {
@@ -2004,33 +2198,6 @@ pub(in crate::selected_rewrites::vector_promotion) fn pair_aarch64_packed_128_fr
                     || scratch_origin_instruction.get(scratch.0).copied() != Some(removed_id))
         };
 
-    let touches_vreg = |inst: &SelectedInstruction, vreg: VirtualRegisterId| -> bool {
-        inst.operands
-            .iter()
-            .any(|operand| operand.virtual_register == vreg)
-    };
-    let defines_vreg = |inst: &SelectedInstruction, vreg: VirtualRegisterId| -> bool {
-        inst.operands.iter().any(|operand| {
-            operand.virtual_register == vreg
-                && matches!(
-                    operand.access,
-                    RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
-                )
-        })
-    };
-    let merge_provenance = |destination: &mut SelectedInstructionProvenance,
-                            source: SelectedInstructionProvenance| {
-        for value in source.values_slice() {
-            if !destination.values_slice().contains(value) {
-                destination.extend_values([*value]);
-            }
-        }
-        merge_provenance_into(destination, source);
-    };
-    let has_ordered_evidence = |inst: &SelectedInstruction| -> bool {
-        inst.provenance.has_any_obligations() || !inst.provenance.work_slice().is_empty()
-    };
-
     let (has_settlements, settled_blocks) = collect_settled_blocks(function);
     let mut any_changed = false;
     let mut vreg_rebinds: Vec<(
@@ -2052,248 +2219,42 @@ pub(in crate::selected_rewrites::vector_promotion) fn pair_aarch64_packed_128_fr
         for first_index in 0..len {
             if consumed[first_index]
                 || removed[first_index]
-                || !inst_is_pairable(&block.instructions[first_index])
+                || !inst_is_pairable_frame_transfer(&block.instructions[first_index])
             {
                 continue;
             }
-            // Read-only peephole recognizer for adjacent PackedLoad128Frame/PackedStore128Frame pairs.
-            match block.instructions[first_index].kind {
-                SelectedInstructionKind::PackedLoad128Frame {
-                    slot: slot0,
-                    byte_offset: o0,
-                } if !matches!(slot0.expand(), FrameStorageSlotId::ActivationBase) => {
-                    let (Some(key), Some(row)) = (load_frame_pair_key, load_frame_pair_row) else {
-                        continue;
-                    };
-                    if block.instructions[first_index].operands[0].class != row.operands[0].class
-                        || block.instructions[first_index].operands[1].class
-                            != row.operands[2].class
-                    {
-                        continue;
-                    }
-                    let dst0 = block.instructions[first_index].operands[0].virtual_register;
-                    let scratch0 = block.instructions[first_index].operands[1].virtual_register;
-                    let limit = (first_index + 1 + MAX_PAIR_WINDOW).min(len);
-                    for second_index in (first_index + 1)..limit {
-                        if consumed[second_index] || removed[second_index] {
-                            continue;
-                        }
-                        if let SelectedInstructionKind::PackedLoad128Frame {
-                            slot: slot1,
-                            byte_offset: o1,
-                        } = block.instructions[second_index].kind
-                            && inst_is_pairable(&block.instructions[second_index])
-                            && slot1 == slot0
-                            && block.instructions[second_index].operands[0].class
-                                == row.operands[1].class
-                            && block.instructions[second_index].operands[1].class
-                                == row.operands[2].class
-                        {
-                            let dst1 =
-                                block.instructions[second_index].operands[0].virtual_register;
-                            let scratch1 =
-                                block.instructions[second_index].operands[1].virtual_register;
-                            let pair = if o0.checked_add(16) == Some(o1) {
-                                Some((o0, dst0, dst1))
-                            } else if o1.checked_add(16) == Some(o0) {
-                                Some((o1, dst1, dst0))
-                            } else {
-                                None
-                            };
-                            let move_has_evidence =
-                                has_ordered_evidence(&block.instructions[second_index]);
-                            if let Some((low, t0, t1)) = pair
-                                && dst0 != dst1
-                                && dst1 != scratch0
-                                && scratch1 != scratch0
-                                && scratch1 != dst0
-                                && scratch1 != dst1
-                                && can_drop_scratch(scratch1, block.instructions[second_index].id)
-                                && (first_index + 1..second_index).all(|between_index| {
-                                    if removed[between_index] {
-                                        return true;
-                                    }
-                                    let mid = &block.instructions[between_index];
-                                    let eff = mid.kind.effect();
-                                    matches!(
-                                        eff.memory,
-                                        selected_instructions::MemoryEffect::None
-                                            | selected_instructions::MemoryEffect::Read
-                                    ) && !eff.may_trap
-                                        && !mid.kind.is_call_or_barrier()
-                                        && (!move_has_evidence || !has_ordered_evidence(mid))
-                                        && !touches_vreg(mid, dst1)
-                                })
-                            {
-                                let kept_id = block.instructions[first_index].id;
-                                let removed_id = block.instructions[second_index].id;
-                                let removed_prov = std::mem::take(
-                                    &mut block.instructions[second_index].provenance,
-                                );
-                                let inst_i = &mut block.instructions[first_index];
-                                inst_i.kind = SelectedInstructionKind::PackedLoad128FramePair {
-                                    slot: slot0,
-                                    byte_offset: low,
-                                };
-                                inst_i.constraint = key;
-                                inst_i.operands = make_operands(row, &[t0, t1, scratch0]).into();
-                                inst_i.implicit_uses = (row.implicit_uses.as_slice()).into();
-                                inst_i.implicit_defs = (row.implicit_defs.as_slice()).into();
-                                inst_i.clobbers = (row.clobbers.as_slice()).into();
-                                merge_provenance(&mut inst_i.provenance, removed_prov);
-                                mem_remap_entries.push((removed_id, (true, kept_id)));
-                                vreg_rebinds.push((t0, removed_id, kept_id, 0));
-                                vreg_rebinds.push((t1, removed_id, kept_id, 1));
-                                vreg_rebinds.push((scratch0, removed_id, kept_id, 2));
-                                if def_counts.get(scratch1.0).copied() == Some(1) {
-                                    dropped_scratch_vregs.push((scratch1, removed_id));
-                                }
-                                consumed[first_index] = true;
-                                consumed[second_index] = true;
-                                removed[second_index] = true;
-                                block_changed = true;
-                                break;
-                            }
-                        }
-                        let eff = block.instructions[second_index].kind.effect();
-                        if !matches!(
-                            eff.memory,
-                            selected_instructions::MemoryEffect::None
-                                | selected_instructions::MemoryEffect::Read
-                        ) || eff.may_trap
-                        {
-                            break;
-                        }
-                    }
-                }
-                SelectedInstructionKind::PackedStore128Frame {
-                    slot: slot0,
-                    byte_offset: o0,
-                } if !matches!(
-                    slot0.expand(),
+            let pair_target = if let SelectedInstructionKind::PackedLoad128Frame { slot, .. } =
+                block.instructions[first_index].kind
+                && !matches!(slot.expand(), FrameStorageSlotId::ActivationBase)
+            {
+                Some((FrameTransferDirection::Load, load_frame_pair_target))
+            } else if let SelectedInstructionKind::PackedStore128Frame { slot, .. } =
+                block.instructions[first_index].kind
+                && !matches!(
+                    slot.expand(),
                     FrameStorageSlotId::ActivationBase | FrameStorageSlotId::Incoming { .. }
-                ) =>
-                {
-                    let (Some(key), Some(row)) = (store_frame_pair_key, store_frame_pair_row)
-                    else {
-                        continue;
-                    };
-                    if block.instructions[first_index].operands[0].class != row.operands[0].class
-                        || block.instructions[first_index].operands[1].class
-                            != row.operands[2].class
-                    {
-                        continue;
-                    }
-                    let src0 = block.instructions[first_index].operands[0].virtual_register;
-                    let scratch0 = block.instructions[first_index].operands[1].virtual_register;
-                    if !can_drop_scratch(scratch0, block.instructions[first_index].id) {
-                        continue;
-                    }
-                    let move_has_evidence = has_ordered_evidence(&block.instructions[first_index]);
-                    let limit = (first_index + 1 + MAX_PAIR_WINDOW).min(len);
-                    for second_index in (first_index + 1)..limit {
-                        if consumed[second_index] || removed[second_index] {
-                            continue;
-                        }
-                        if let SelectedInstructionKind::PackedStore128Frame {
-                            slot: slot1,
-                            byte_offset: o1,
-                        } = block.instructions[second_index].kind
-                            && inst_is_pairable(&block.instructions[second_index])
-                            && slot1 == slot0
-                            && block.instructions[second_index].operands[0].class
-                                == row.operands[1].class
-                            && block.instructions[second_index].operands[1].class
-                                == row.operands[2].class
-                        {
-                            let src1 =
-                                block.instructions[second_index].operands[0].virtual_register;
-                            let scratch1 =
-                                block.instructions[second_index].operands[1].virtual_register;
-                            let pair = if o0.checked_add(16) == Some(o1) {
-                                Some((o0, src0, src1))
-                            } else if o1.checked_add(16) == Some(o0) {
-                                Some((o1, src1, src0))
-                            } else {
-                                None
-                            };
-                            if let Some((low, s0, s1)) = pair
-                                && src0 != scratch1
-                                && scratch0 != src1
-                                && scratch0 != scratch1
-                                && (first_index + 1..second_index).all(|between_index| {
-                                    if removed[between_index] {
-                                        return true;
-                                    }
-                                    let mid = &block.instructions[between_index];
-                                    let eff = mid.kind.effect();
-                                    eff.memory == selected_instructions::MemoryEffect::None
-                                        && !eff.may_trap
-                                        && !mid.kind.is_call_or_barrier()
-                                        && (!move_has_evidence || !has_ordered_evidence(mid))
-                                        && !defines_vreg(mid, src0)
-                                })
-                            {
-                                let kept_id = block.instructions[second_index].id;
-                                let removed_id = block.instructions[first_index].id;
-                                let removed_prov =
-                                    std::mem::take(&mut block.instructions[first_index].provenance);
-                                let inst_j = &mut block.instructions[second_index];
-                                inst_j.kind = SelectedInstructionKind::PackedStore128FramePair {
-                                    slot: slot0,
-                                    byte_offset: low,
-                                };
-                                inst_j.constraint = key;
-                                inst_j.operands = make_operands(row, &[s0, s1, scratch1]).into();
-                                inst_j.implicit_uses = (row.implicit_uses.as_slice()).into();
-                                inst_j.implicit_defs = (row.implicit_defs.as_slice()).into();
-                                inst_j.clobbers = (row.clobbers.as_slice()).into();
-                                merge_provenance(&mut inst_j.provenance, removed_prov);
-                                mem_remap_entries.push((removed_id, (false, kept_id)));
-                                vreg_rebinds.push((scratch1, removed_id, kept_id, 2));
-                                if def_counts.get(scratch0.0).copied() == Some(1) {
-                                    dropped_scratch_vregs.push((scratch0, removed_id));
-                                }
-                                consumed[first_index] = true;
-                                consumed[second_index] = true;
-                                removed[first_index] = true;
-                                block_changed = true;
-                                break;
-                            }
-                        }
-                        let eff = block.instructions[second_index].kind.effect();
-                        if eff.memory != selected_instructions::MemoryEffect::None
-                            || eff.may_trap
-                            || defines_vreg(&block.instructions[second_index], src0)
-                        {
-                            break;
-                        }
-                    }
-                }
-                SelectedInstructionKind::MaterializeI64 { .. }
-                | SelectedInstructionKind::CopyI64
-                | selected_instructions::selected_instruction_family!(packed_memory)
-                | selected_instructions::selected_instruction_family!(packed_float)
-                | selected_instructions::selected_instruction_family!(packed_integer_arithmetic)
-                | selected_instructions::selected_instruction_family!(packed_shifts)
-                | selected_instructions::selected_instruction_family!(packed_width_changes)
-                | selected_instructions::selected_instruction_family!(packed_permutation)
-                | selected_instructions::selected_instruction_family!(packed_bitwise)
-                | selected_instructions::selected_instruction_family!(packed_register)
-                | selected_instructions::selected_instruction_family!(scalar_float)
-                | selected_instructions::selected_instruction_family!(system)
-                | selected_instructions::selected_instruction_family!(byte_sequence)
-                | selected_instructions::selected_instruction_family!(frame_access)
-                | selected_instructions::selected_instruction_family!(memory)
-                | selected_instructions::selected_instruction_family!(branch)
-                | selected_instructions::selected_instruction_family!(call_return)
-                | selected_instructions::selected_instruction_family!(comparison)
-                | selected_instructions::selected_instruction_family!(bit_count)
-                | selected_instructions::selected_instruction_family!(shift)
-                | selected_instructions::selected_instruction_family!(extension)
-                | selected_instructions::selected_instruction_family!(bitwise)
-                | selected_instructions::selected_instruction_family!(division)
-                | selected_instructions::selected_instruction_family!(integer_arithmetic) => {}
+                )
+            {
+                Some((FrameTransferDirection::Store, store_frame_pair_target))
+            } else {
+                None
+            };
+            if let Some((direction, target_row)) = pair_target
+                && try_pair_frame_transfer(
+                    block,
+                    first_index,
+                    direction,
+                    target_row,
+                    (&mut consumed, &mut removed),
+                    (&def_counts, &can_drop_scratch),
+                    (
+                        &mut mem_remap_entries,
+                        &mut vreg_rebinds,
+                        &mut dropped_scratch_vregs,
+                    ),
+                )
+            {
+                block_changed = true;
             }
         }
 

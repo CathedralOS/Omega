@@ -878,9 +878,9 @@ fn encode_const_expr(output_bytes: &mut Vec<u8>, expression: &ConstExpr) {
                 output_bytes.push(0x23);
                 encode_u32(output_bytes, *target_index);
             }
-            ConstInstruction::RefNull(rt) => {
+            ConstInstruction::RefNull(ref_type) => {
                 output_bytes.push(0xD0);
-                output_bytes.push(rt.byte());
+                output_bytes.push(ref_type.byte());
             }
             ConstInstruction::RefFunc(target_index) => {
                 output_bytes.push(0xD2);
@@ -919,10 +919,10 @@ fn encode_function_body_into(function: &DefinedFunction, output_bytes: &mut Vec<
     output_bytes.push(0x0B);
 }
 
-fn encode_block_type(output_bytes: &mut Vec<u8>, bt: BlockType) {
-    match bt {
+fn encode_block_type(output_bytes: &mut Vec<u8>, block_type: BlockType) {
+    match block_type {
         BlockType::Empty => output_bytes.push(0x40),
-        BlockType::Val(vt) => output_bytes.push(vt.byte()),
+        BlockType::Val(val_type) => output_bytes.push(val_type.byte()),
         BlockType::TypeIdx(type_index) => encode_i33(output_bytes, i64::from(type_index)),
     }
 }
@@ -932,45 +932,51 @@ fn encode_memarg(output_bytes: &mut Vec<u8>, memarg: MemArg) {
     encode_u64(output_bytes, memarg.offset);
 }
 
+#[inline]
+fn emit_block_op(output_bytes: &mut Vec<u8>, opcode: u8, block_type: BlockType) {
+    output_bytes.push(opcode);
+    encode_block_type(output_bytes, block_type);
+}
+
+#[inline]
+fn emit_u32_op(output_bytes: &mut Vec<u8>, opcode: u8, operand: u32) {
+    output_bytes.push(opcode);
+    encode_u32(output_bytes, operand);
+}
+
+#[inline]
+fn emit_mem_op(output_bytes: &mut Vec<u8>, opcode: u8, memarg: MemArg) {
+    output_bytes.push(opcode);
+    encode_memarg(output_bytes, memarg);
+}
+
+#[inline]
+fn emit_fc_op(output_bytes: &mut Vec<u8>, subopcode: u32) {
+    output_bytes.push(0xFC);
+    encode_u32(output_bytes, subopcode);
+}
+
 fn encode_instruction(output_bytes: &mut Vec<u8>, instruction: &Instruction) {
     match instruction {
         Instruction::Unreachable => output_bytes.push(0x00),
         Instruction::Nop => output_bytes.push(0x01),
-        Instruction::Block(bt) => {
-            output_bytes.push(0x02);
-            encode_block_type(output_bytes, *bt);
-        }
-        Instruction::Loop(bt) => {
-            output_bytes.push(0x03);
-            encode_block_type(output_bytes, *bt);
-        }
-        Instruction::If(bt) => {
-            output_bytes.push(0x04);
-            encode_block_type(output_bytes, *bt);
-        }
+        Instruction::Block(block_type) => emit_block_op(output_bytes, 0x02, *block_type),
+        Instruction::Loop(block_type) => emit_block_op(output_bytes, 0x03, *block_type),
+        Instruction::If(block_type) => emit_block_op(output_bytes, 0x04, *block_type),
         Instruction::Else => output_bytes.push(0x05),
         Instruction::End => output_bytes.push(0x0B),
-        Instruction::Br(depth) => {
-            output_bytes.push(0x0C);
-            encode_u32(output_bytes, *depth);
-        }
-        Instruction::BrIf(depth) => {
-            output_bytes.push(0x0D);
-            encode_u32(output_bytes, *depth);
-        }
+        Instruction::Br(depth) => emit_u32_op(output_bytes, 0x0C, *depth),
+        Instruction::BrIf(depth) => emit_u32_op(output_bytes, 0x0D, *depth),
         Instruction::BrTable { labels, default } => {
             output_bytes.push(0x0E);
             encode_u32(output_bytes, labels.len() as u32);
-            for &lbl in labels {
-                encode_u32(output_bytes, lbl);
+            for &label in labels {
+                encode_u32(output_bytes, label);
             }
             encode_u32(output_bytes, *default);
         }
         Instruction::Return => output_bytes.push(0x0F),
-        Instruction::Call(target_index) => {
-            output_bytes.push(0x10);
-            encode_u32(output_bytes, *target_index);
-        }
+        Instruction::Call(target_index) => emit_u32_op(output_bytes, 0x10, *target_index),
         Instruction::CallIndirect {
             type_idx,
             table_idx,
@@ -979,10 +985,7 @@ fn encode_instruction(output_bytes: &mut Vec<u8>, instruction: &Instruction) {
             encode_u32(output_bytes, *type_idx);
             encode_u32(output_bytes, *table_idx);
         }
-        Instruction::ReturnCall(target_index) => {
-            output_bytes.push(0x12);
-            encode_u32(output_bytes, *target_index);
-        }
+        Instruction::ReturnCall(target_index) => emit_u32_op(output_bytes, 0x12, *target_index),
         Instruction::ReturnCallIndirect {
             type_idx,
             table_idx,
@@ -1000,126 +1003,36 @@ fn encode_instruction(output_bytes: &mut Vec<u8>, instruction: &Instruction) {
                 output_bytes.push(val_type.byte());
             }
         }
-        Instruction::LocalGet(target_index) => {
-            output_bytes.push(0x20);
-            encode_u32(output_bytes, *target_index);
-        }
-        Instruction::LocalSet(target_index) => {
-            output_bytes.push(0x21);
-            encode_u32(output_bytes, *target_index);
-        }
-        Instruction::LocalTee(target_index) => {
-            output_bytes.push(0x22);
-            encode_u32(output_bytes, *target_index);
-        }
-        Instruction::GlobalGet(target_index) => {
-            output_bytes.push(0x23);
-            encode_u32(output_bytes, *target_index);
-        }
-        Instruction::GlobalSet(target_index) => {
-            output_bytes.push(0x24);
-            encode_u32(output_bytes, *target_index);
-        }
-        Instruction::I32Load(memarg) => {
-            output_bytes.push(0x28);
-            encode_memarg(output_bytes, *memarg);
-        }
-        Instruction::I64Load(memarg) => {
-            output_bytes.push(0x29);
-            encode_memarg(output_bytes, *memarg);
-        }
-        Instruction::F32Load(memarg) => {
-            output_bytes.push(0x2A);
-            encode_memarg(output_bytes, *memarg);
-        }
-        Instruction::F64Load(memarg) => {
-            output_bytes.push(0x2B);
-            encode_memarg(output_bytes, *memarg);
-        }
-        Instruction::I32Load8S(memarg) => {
-            output_bytes.push(0x2C);
-            encode_memarg(output_bytes, *memarg);
-        }
-        Instruction::I32Load8U(memarg) => {
-            output_bytes.push(0x2D);
-            encode_memarg(output_bytes, *memarg);
-        }
-        Instruction::I32Load16S(memarg) => {
-            output_bytes.push(0x2E);
-            encode_memarg(output_bytes, *memarg);
-        }
-        Instruction::I32Load16U(memarg) => {
-            output_bytes.push(0x2F);
-            encode_memarg(output_bytes, *memarg);
-        }
-        Instruction::I64Load8S(memarg) => {
-            output_bytes.push(0x30);
-            encode_memarg(output_bytes, *memarg);
-        }
-        Instruction::I64Load8U(memarg) => {
-            output_bytes.push(0x31);
-            encode_memarg(output_bytes, *memarg);
-        }
-        Instruction::I64Load16S(memarg) => {
-            output_bytes.push(0x32);
-            encode_memarg(output_bytes, *memarg);
-        }
-        Instruction::I64Load16U(memarg) => {
-            output_bytes.push(0x33);
-            encode_memarg(output_bytes, *memarg);
-        }
-        Instruction::I64Load32S(memarg) => {
-            output_bytes.push(0x34);
-            encode_memarg(output_bytes, *memarg);
-        }
-        Instruction::I64Load32U(memarg) => {
-            output_bytes.push(0x35);
-            encode_memarg(output_bytes, *memarg);
-        }
-        Instruction::I32Store(memarg) => {
-            output_bytes.push(0x36);
-            encode_memarg(output_bytes, *memarg);
-        }
-        Instruction::I64Store(memarg) => {
-            output_bytes.push(0x37);
-            encode_memarg(output_bytes, *memarg);
-        }
-        Instruction::F32Store(memarg) => {
-            output_bytes.push(0x38);
-            encode_memarg(output_bytes, *memarg);
-        }
-        Instruction::F64Store(memarg) => {
-            output_bytes.push(0x39);
-            encode_memarg(output_bytes, *memarg);
-        }
-        Instruction::I32Store8(memarg) => {
-            output_bytes.push(0x3A);
-            encode_memarg(output_bytes, *memarg);
-        }
-        Instruction::I32Store16(memarg) => {
-            output_bytes.push(0x3B);
-            encode_memarg(output_bytes, *memarg);
-        }
-        Instruction::I64Store8(memarg) => {
-            output_bytes.push(0x3C);
-            encode_memarg(output_bytes, *memarg);
-        }
-        Instruction::I64Store16(memarg) => {
-            output_bytes.push(0x3D);
-            encode_memarg(output_bytes, *memarg);
-        }
-        Instruction::I64Store32(memarg) => {
-            output_bytes.push(0x3E);
-            encode_memarg(output_bytes, *memarg);
-        }
-        Instruction::MemorySize(mem) => {
-            output_bytes.push(0x3F);
-            encode_u32(output_bytes, *mem);
-        }
-        Instruction::MemoryGrow(mem) => {
-            output_bytes.push(0x40);
-            encode_u32(output_bytes, *mem);
-        }
+        Instruction::LocalGet(target_index) => emit_u32_op(output_bytes, 0x20, *target_index),
+        Instruction::LocalSet(target_index) => emit_u32_op(output_bytes, 0x21, *target_index),
+        Instruction::LocalTee(target_index) => emit_u32_op(output_bytes, 0x22, *target_index),
+        Instruction::GlobalGet(target_index) => emit_u32_op(output_bytes, 0x23, *target_index),
+        Instruction::GlobalSet(target_index) => emit_u32_op(output_bytes, 0x24, *target_index),
+        Instruction::I32Load(memarg) => emit_mem_op(output_bytes, 0x28, *memarg),
+        Instruction::I64Load(memarg) => emit_mem_op(output_bytes, 0x29, *memarg),
+        Instruction::F32Load(memarg) => emit_mem_op(output_bytes, 0x2A, *memarg),
+        Instruction::F64Load(memarg) => emit_mem_op(output_bytes, 0x2B, *memarg),
+        Instruction::I32Load8S(memarg) => emit_mem_op(output_bytes, 0x2C, *memarg),
+        Instruction::I32Load8U(memarg) => emit_mem_op(output_bytes, 0x2D, *memarg),
+        Instruction::I32Load16S(memarg) => emit_mem_op(output_bytes, 0x2E, *memarg),
+        Instruction::I32Load16U(memarg) => emit_mem_op(output_bytes, 0x2F, *memarg),
+        Instruction::I64Load8S(memarg) => emit_mem_op(output_bytes, 0x30, *memarg),
+        Instruction::I64Load8U(memarg) => emit_mem_op(output_bytes, 0x31, *memarg),
+        Instruction::I64Load16S(memarg) => emit_mem_op(output_bytes, 0x32, *memarg),
+        Instruction::I64Load16U(memarg) => emit_mem_op(output_bytes, 0x33, *memarg),
+        Instruction::I64Load32S(memarg) => emit_mem_op(output_bytes, 0x34, *memarg),
+        Instruction::I64Load32U(memarg) => emit_mem_op(output_bytes, 0x35, *memarg),
+        Instruction::I32Store(memarg) => emit_mem_op(output_bytes, 0x36, *memarg),
+        Instruction::I64Store(memarg) => emit_mem_op(output_bytes, 0x37, *memarg),
+        Instruction::F32Store(memarg) => emit_mem_op(output_bytes, 0x38, *memarg),
+        Instruction::F64Store(memarg) => emit_mem_op(output_bytes, 0x39, *memarg),
+        Instruction::I32Store8(memarg) => emit_mem_op(output_bytes, 0x3A, *memarg),
+        Instruction::I32Store16(memarg) => emit_mem_op(output_bytes, 0x3B, *memarg),
+        Instruction::I64Store8(memarg) => emit_mem_op(output_bytes, 0x3C, *memarg),
+        Instruction::I64Store16(memarg) => emit_mem_op(output_bytes, 0x3D, *memarg),
+        Instruction::I64Store32(memarg) => emit_mem_op(output_bytes, 0x3E, *memarg),
+        Instruction::MemorySize(memory_index) => emit_u32_op(output_bytes, 0x3F, *memory_index),
+        Instruction::MemoryGrow(memory_index) => emit_u32_op(output_bytes, 0x40, *memory_index),
         Instruction::I32Const(value) => {
             output_bytes.push(0x41);
             encode_i32(output_bytes, *value);
@@ -1274,58 +1187,30 @@ fn encode_instruction(output_bytes: &mut Vec<u8>, instruction: &Instruction) {
         Instruction::I64Extend16S => output_bytes.push(0xC3),
         Instruction::I64Extend32S => output_bytes.push(0xC4),
 
-        Instruction::I32TruncSatF32S => {
-            output_bytes.push(0xFC);
-            encode_u32(output_bytes, 0);
-        }
-        Instruction::I32TruncSatF32U => {
-            output_bytes.push(0xFC);
-            encode_u32(output_bytes, 1);
-        }
-        Instruction::I32TruncSatF64S => {
-            output_bytes.push(0xFC);
-            encode_u32(output_bytes, 2);
-        }
-        Instruction::I32TruncSatF64U => {
-            output_bytes.push(0xFC);
-            encode_u32(output_bytes, 3);
-        }
-        Instruction::I64TruncSatF32S => {
-            output_bytes.push(0xFC);
-            encode_u32(output_bytes, 4);
-        }
-        Instruction::I64TruncSatF32U => {
-            output_bytes.push(0xFC);
-            encode_u32(output_bytes, 5);
-        }
-        Instruction::I64TruncSatF64S => {
-            output_bytes.push(0xFC);
-            encode_u32(output_bytes, 6);
-        }
-        Instruction::I64TruncSatF64U => {
-            output_bytes.push(0xFC);
-            encode_u32(output_bytes, 7);
-        }
+        Instruction::I32TruncSatF32S => emit_fc_op(output_bytes, 0),
+        Instruction::I32TruncSatF32U => emit_fc_op(output_bytes, 1),
+        Instruction::I32TruncSatF64S => emit_fc_op(output_bytes, 2),
+        Instruction::I32TruncSatF64U => emit_fc_op(output_bytes, 3),
+        Instruction::I64TruncSatF32S => emit_fc_op(output_bytes, 4),
+        Instruction::I64TruncSatF32U => emit_fc_op(output_bytes, 5),
+        Instruction::I64TruncSatF64S => emit_fc_op(output_bytes, 6),
+        Instruction::I64TruncSatF64U => emit_fc_op(output_bytes, 7),
         Instruction::MemoryInit { data_idx, mem_idx } => {
-            output_bytes.push(0xFC);
-            encode_u32(output_bytes, 8);
+            emit_fc_op(output_bytes, 8);
             encode_u32(output_bytes, *data_idx);
             encode_u32(output_bytes, *mem_idx);
         }
         Instruction::DataDrop(data_idx) => {
-            output_bytes.push(0xFC);
-            encode_u32(output_bytes, 9);
+            emit_fc_op(output_bytes, 9);
             encode_u32(output_bytes, *data_idx);
         }
         Instruction::MemoryCopy { dst_mem, src_mem } => {
-            output_bytes.push(0xFC);
-            encode_u32(output_bytes, 10);
+            emit_fc_op(output_bytes, 10);
             encode_u32(output_bytes, *dst_mem);
             encode_u32(output_bytes, *src_mem);
         }
         Instruction::MemoryFill(mem_idx) => {
-            output_bytes.push(0xFC);
-            encode_u32(output_bytes, 11);
+            emit_fc_op(output_bytes, 11);
             encode_u32(output_bytes, *mem_idx);
         }
         Instruction::Prefixed {
