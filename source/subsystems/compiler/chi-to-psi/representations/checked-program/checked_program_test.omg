@@ -954,3 +954,147 @@ public machine test_evidence_seal_list_and_semantic_facts_lifecycle()
 
     |checked_program_verdict|::verdict_release(move verdict);
 }
+
+public machine test_verdict_wave_and_init_shrink_high_water_and_preserve_soundness()
+    satisfies VerdictResetTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable verdict: |checked_program_verdict|::CheckedProgramVerdict = match |checked_program_verdict|::verdict_create() {
+        |checked_program_verdict|::VerdictCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |checked_program_verdict|::VerdictCreateOutcome::Ok { verdict as created } -> move created
+    };
+    |checked_program_verdict|::init_checked_verdict_for_values(@mutable verdict, 65536u64);
+
+    // Populate outlier wave (>768 KiB dense value_rows + >64 KiB sparse tables).
+    fill_wave_outlier(@mutable verdict, 0u64, 5000u64);
+    // Record whole-program Bucket B + seals that MUST survive wave advance.
+    assert_true(|checked_program_verdict|::set_checked_call(
+        @mutable verdict,
+        0u64,
+        |checked_program_verdict|::CheckedCall { caller_slot: 1u32, callee_slot: 2u32 }
+    ));
+    assert_true(|checked_program_verdict|::set_progress_call(
+        @mutable verdict,
+        42u64,
+        |checked_program_verdict|::ProgressCall { caller: 2u32, callee: 3u32, component: 1u32 }
+    ));
+    |checked_program_verdict|::set_machine_unsafe_atoms(
+        @mutable verdict,
+        0u64,
+        |checked_program_verdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_READ,
+        |checked_program_verdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_READ
+    );
+    let seal_bytes: [u8; 4] = [11u8, 22u8, 33u8, 44u8];
+    assert_true(|checked_program_verdict|::push_evidence_seal(@mutable verdict, 1u32, 1u32, |checked_facts|::SEAL_KIND_OPERATION_SAFETY, @seal_bytes[..]));
+
+    let outlier_wave_bytes: u64 = |checked_program_verdict|::verdict_wave_backing_bytes(@verdict);
+    assert_true(outlier_wave_bytes > 1048576u64);
+
+    // Positive/Retention: advancing to a small wave shrinks all >64 KiB wave-local buffers.
+    |checked_program_verdict|::advance_value_wave(@mutable verdict, 65536u64, 16u64);
+    assert_true(verdict.refusal.kind == |checked_program_verdict|::CHECK_REFUSAL_NONE);
+    let shrunk_wave_bytes: u64 = |checked_program_verdict|::verdict_wave_backing_bytes(@verdict);
+    assert_true(shrunk_wave_bytes <= |checked_program_verdict|::VERDICT_RETAINED_BYTES);
+
+    // Soundness twin: zero stale wave-0 facts bleed into wave 1, while whole-program state survives.
+    assert_true(!|checked_program_verdict|::range_known_at(@verdict, 0u64));
+    assert_true(!|checked_program_verdict|::range_known_at(@verdict, 4999u64));
+    assert_true(|checked_program_verdict|::window_end_at(@verdict, 100u64) == 0u32);
+    assert_true(|checked_program_verdict|::moved_into_argument_at(@verdict, 100u64) == 0u32);
+    assert_true(verdict.calls.count == 1u64);
+    assert_true(|checked_program_verdict|::progress_at_global_slot(@verdict, 42u64).caller == 2u32);
+    assert_true(|checked_program_verdict|::machine_direct_unsafe_atoms_raw(@verdict, 0u64) == |checked_program_verdict|::UNSAFE_ATOM_BIT_RAW_MEMORY_READ);
+    assert_true(|checked_program_verdict|::evidence_seal_count_raw(@verdict) == 1u64);
+
+    // Shrunk-to-empty sparse tables regrow cleanly for wave 1 writes (slots in [65536, 65552)).
+    |checked_program_verdict|::set_value_range_slot(
+        @mutable verdict,
+        65539u64,
+        |checked_program_verdict|::Interval {
+            known: true,
+            minimum: -1000000000000i128,
+            maximum: 1000000000000i128
+        }
+    );
+    |checked_program_verdict|::set_window_end(@mutable verdict, 65539u64, 77u32);
+    |checked_program_verdict|::set_moved_into_argument(@mutable verdict, 65539u64, 88u32);
+    assert_true(|checked_program_verdict|::range_known_at(@verdict, 65539u64) && |checked_program_verdict|::value_range_at(@verdict, 65539u64).maximum == 1000000000000i128);
+    assert_true(|checked_program_verdict|::window_end_at(@verdict, 65539u64) == 77u32);
+    assert_true(|checked_program_verdict|::moved_into_argument_at(@verdict, 65539u64) == 88u32);
+
+    // End-of-publication zero-count wave advance releases all wave-local backing to zero.
+    |checked_program_verdict|::advance_value_wave(@mutable verdict, 65552u64, 0u64);
+    assert_true(|checked_program_verdict|::verdict_wave_backing_bytes(@verdict) <= |checked_program_verdict|::VERDICT_RETAINED_BYTES);
+
+    // Re-initializing shrinks oversized whole-program seals and semantic facts too.
+    let big_seal_bytes: [u8; 64] = [
+        1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8,
+        7u8, 8u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 1u8, 2u8, 3u8, 4u8,
+        5u8, 6u8, 7u8, 8u8
+    ];
+    fill_evidence_outlier(@mutable verdict, 0u64, 3000u64, @big_seal_bytes[..]);
+    assert_true(|checked_facts|::evidence_seal_list_backing_bytes(@verdict.evidence_seals) > 262144u64);
+    |checked_program_verdict|::init_checked_verdict(@mutable verdict);
+    assert_true(!verdict.admitted && |checked_program_verdict|::evidence_seal_count_raw(@verdict) == 0u64);
+    assert_true(|checked_facts|::evidence_seal_list_backing_bytes(@verdict.evidence_seals) == 0u64);
+    assert_true(|checked_program_verdict|::verdict_wave_backing_bytes(@verdict) <= |checked_program_verdict|::VERDICT_RETAINED_BYTES);
+
+    |checked_program_verdict|::verdict_release(move verdict);
+
+    machine fill_wave_outlier(
+        target: @mutable |checked_program_verdict|::CheckedProgramVerdict,
+        cursor: u64,
+        limit: u64
+    )
+        requires cursor <= limit && limit <= 100000u64
+        reaches |virtual_memory|::OsPageMemory
+        terminates by limit - cursor
+    {
+        match cursor < limit {
+            false -> {},
+            true -> {
+                |checked_program_verdict|::set_value_range_slot(
+                    target,
+                    cursor,
+                    |checked_program_verdict|::Interval {
+                        known: true,
+                        minimum: -5000000000i128,
+                        maximum: 5000000000i128
+                    }
+                );
+                |checked_program_verdict|::set_window_end(target, cursor, (cursor as u32) +| 1u32);
+                |checked_program_verdict|::set_moved_into_argument(target, cursor, (cursor as u32) +| 2u32);
+                fill_wave_outlier(target, cursor + 1u64, limit)
+            }
+        };
+    }
+
+    machine fill_evidence_outlier(
+        target: @mutable |checked_program_verdict|::CheckedProgramVerdict,
+        cursor: u64,
+        limit: u64,
+        payload: @[u8]
+    )
+        requires cursor <= limit && limit <= 100000u64
+        reaches |virtual_memory|::OsPageMemory
+        terminates by limit - cursor
+        crashes? Trap
+    {
+        match cursor < limit {
+            false -> {},
+            true -> {
+                assert_true(|checked_program_verdict|::push_evidence_seal(
+                    target,
+                    1u32,
+                    (cursor as u32) +| 1u32,
+                    |checked_facts|::SEAL_KIND_OPERATION_SAFETY,
+                    payload
+                ));
+                fill_evidence_outlier(target, cursor + 1u64, limit, payload)
+            }
+        };
+    }
+}

@@ -2068,14 +2068,93 @@ public machine batch_verify_scratch_clear(
     |dynamic_buffer|::clear::<u32>(@mutable scratch.seal_premises);
 }
 
+public const VERIFY_RETAINED_BYTES: u64 = 65536u64;
+
+machine verify_reset_and_shrink_buffer<Item [copy]>(
+    slot: @mutable |dynamic_buffer|::DynamicBuffer<Item>
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::clear::<Item>(slot);
+    let stride: u64 = size_of::<Item>();
+    let cap: u64 = |dynamic_buffer|::capacity::<Item>(@$slot);
+    let shrunk: bool8 = match stride > 0u64 && cap > VERIFY_RETAINED_BYTES / stride {
+        false -> false,
+        true ->
+            match |dynamic_buffer|::allocate::<Item>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::clear::<Item>(slot);
+                    false
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as empty } -> {
+                    let outlier: |dynamic_buffer|::DynamicBuffer<Item> = move $slot;
+                    $slot = move empty;
+                    |dynamic_buffer|::release::<Item>(move outlier);
+                    true
+                }
+            }
+    };
+    shrunk
+}
+
+machine verify_reset_and_shrink_arena_index(
+    index: @mutable |pa|::ArenaIndex
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let over: bool8 = |dynamic_buffer|::capacity::<u32>(@index.buckets) > VERIFY_RETAINED_BYTES / size_of::<u32>() || |dynamic_buffer|::capacity::<u32>(@index.previous) > VERIFY_RETAINED_BYTES / size_of::<u32>()
+        || |dynamic_buffer|::capacity::<u64>(@index.hashes) > VERIFY_RETAINED_BYTES / size_of::<u64>();
+    let shrunk: bool8 = match over {
+        false -> {
+            |pa|::pa_index_reset(index);
+            false
+        },
+        true ->
+            match |pa|::pa_index_create_empty() {
+                |pa|::ArenaIndexCreateOutcome::Failed -> {
+                    |pa|::pa_index_reset(index);
+                    false
+                },
+                |pa|::ArenaIndexCreateOutcome::Ok { index as fresh } -> {
+                    let outlier: |pa|::ArenaIndex = move $index;
+                    $index = move fresh;
+                    |pa|::pa_index_release(move outlier);
+                    true
+                }
+            }
+    };
+    shrunk
+}
+
 public machine batch_verify_scratch_trim_after_machine(
     scratch: @mutable BatchVerifyScratch
 )
-    reaches none
+    reaches |virtual_memory|::OsPageMemory
 {
     let exceeds_high_water: bool8 = scratch.proof_arena.nodes.length > BATCH_VERIFY_RETAINED_NODES_TRIM || scratch.pending_items.length > BATCH_VERIFY_RETAINED_ITEMS_TRIM;
-    batch_verify_scratch_clear(scratch);
-    match exceeds_high_water {
+    let s0: bool8 = verify_reset_and_shrink_buffer::<|kid|::DirectProofNode>(@mutable scratch.proof_arena.nodes);
+    let s1: bool8 = verify_reset_and_shrink_buffer::<u32>(@mutable scratch.proof_arena.children);
+    let s2: bool8 = verify_reset_and_shrink_buffer::<u32>(@mutable scratch.hypotheses.assumption_rows);
+    let s3: bool8 = verify_reset_and_shrink_buffer::<u32>(@mutable scratch.hypotheses.axiom_rows);
+    let s4: bool8 = verify_reset_and_shrink_buffer::<u32>(@mutable scratch.hypotheses.assumptions);
+    let s5: bool8 = verify_reset_and_shrink_buffer::<u32>(@mutable scratch.hypotheses.axioms);
+    let s6: bool8 = verify_reset_and_shrink_buffer::<u32>(@mutable scratch.hypotheses.extra_axioms);
+    let s7: bool8 = verify_reset_and_shrink_buffer::<u32>(@mutable scratch.compact_scratch.visit_stack);
+    let s8: bool8 = verify_reset_and_shrink_buffer::<u8>(@mutable scratch.compact_scratch.visited_nodes);
+    let s9: bool8 = verify_reset_and_shrink_buffer::<u32>(@mutable scratch.compact_scratch.assumption_remap);
+    let s10: bool8 = verify_reset_and_shrink_buffer::<u32>(@mutable scratch.compact_scratch.axiom_remap);
+    let s11: bool8 = verify_reset_and_shrink_buffer::<u32>(@mutable scratch.compact_scratch.kept_assumptions);
+    let s12: bool8 = verify_reset_and_shrink_buffer::<u32>(@mutable scratch.compact_scratch.kept_axioms);
+    let s13: bool8 = verify_reset_and_shrink_buffer::<|kid|::DirectProofNode>(@mutable scratch.interner.arena.nodes);
+    let s14: bool8 = verify_reset_and_shrink_buffer::<u32>(@mutable scratch.interner.arena.children);
+    let s15: bool8 = verify_reset_and_shrink_arena_index(@mutable scratch.interner.index);
+    let s16: bool8 = verify_reset_and_shrink_buffer::<BatchVerifyItem>(@mutable scratch.pending_items);
+    let s17: bool8 = verify_reset_and_shrink_buffer::<u32>(@mutable scratch.verify_queue);
+    let s18: bool8 = verify_reset_and_shrink_buffer::<u64>(@mutable scratch.concrete_queue);
+    let s19: bool8 = verify_reset_and_shrink_buffer::<u32>(@mutable scratch.seal_premises);
+    let any_shrunk: bool8 = s0 || s1 || s2 || s3 || s4 || s5 || s6 || s7 || s8 || s9 || s10 || s11 || s12 || s13 || s14 || s15 || s16 || s17 || s18
+        || s19;
+    match exceeds_high_water || any_shrunk {
         true -> {
             scratch.trim_count = scratch.trim_count +| 1u64;
         },

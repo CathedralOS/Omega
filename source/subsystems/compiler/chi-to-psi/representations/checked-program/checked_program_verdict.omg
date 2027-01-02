@@ -1032,6 +1032,83 @@ public machine expose_value_count(
     };
 }
 
+// Warm backing kept between waves and verdict resets; larger outlier runs are
+// released back to the OS immediately.
+public const VERDICT_RETAINED_BYTES: u64 = 65536u64;
+
+machine release_and_reset_verdict_buffer<Item [copy]>(
+    slot: @mutable |dynamic_buffer|::DynamicBuffer<Item>
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::clear::<Item>(slot);
+    match |dynamic_buffer|::capacity::<Item>(@$slot) == 0u64 {
+        true -> {},
+        false -> {
+            match |dynamic_buffer|::allocate::<Item>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> |dynamic_buffer|::clear::<Item>(slot),
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as empty } -> {
+                    let outlier: |dynamic_buffer|::DynamicBuffer<Item> = move $slot;
+                    $slot = move empty;
+                    |dynamic_buffer|::release::<Item>(move outlier);
+                }
+            };
+        }
+    };
+}
+
+machine reset_and_shrink_verdict_buffer<Item [copy]>(
+    slot: @mutable |dynamic_buffer|::DynamicBuffer<Item>
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::clear::<Item>(slot);
+    let cap: u64 = |dynamic_buffer|::capacity::<Item>(@$slot);
+    match cap *| size_of::<Item>() > VERDICT_RETAINED_BYTES {
+        false -> {},
+        true -> release_and_reset_verdict_buffer::<Item>(slot)
+    };
+}
+
+machine shrink_value_rows_for_wave(
+    rows: @mutable |dynamic_buffer|::DynamicBuffer<PackedValueRow>,
+    needed_count: u64
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::clear::<PackedValueRow>(rows);
+    let stride: u64 = size_of::<PackedValueRow>();
+    let cap: u64 = |dynamic_buffer|::capacity::<PackedValueRow>(@$rows);
+    let backing_bytes: u64 = cap *| stride;
+    let needed_bytes: u64 = needed_count *| stride;
+    let should_shrink: bool8 = backing_bytes > VERDICT_RETAINED_BYTES && (needed_bytes <= VERDICT_RETAINED_BYTES || needed_count < cap / 2u64);
+    match should_shrink {
+        false -> {},
+        true -> {
+            match |dynamic_buffer|::allocate::<PackedValueRow>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> |dynamic_buffer|::clear::<PackedValueRow>(rows),
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as empty } -> {
+                    let outlier: |dynamic_buffer|::DynamicBuffer<PackedValueRow> = move $rows;
+                    $rows = move empty;
+                    |dynamic_buffer|::release::<PackedValueRow>(move outlier);
+                }
+            };
+        }
+    };
+}
+
+public machine verdict_wave_backing_bytes(
+    verdict: @CheckedProgramVerdict
+) -> u64
+    reaches none
+{
+    let rows_bytes: u64 = |dynamic_buffer|::capacity::<PackedValueRow>(@verdict.value_rows) *| size_of::<PackedValueRow>();
+    let facts_bytes: u64 = (|dynamic_buffer|::capacity::<u32>(@verdict.sparse_facts.buckets) *| size_of::<u32>()) +| (|dynamic_buffer|::capacity::<SparseFactEntry>(@verdict.sparse_facts.entries) *| size_of::<SparseFactEntry>());
+    let moves_bytes: u64 = (|dynamic_buffer|::capacity::<u32>(@verdict.moved_into_argument.buckets) *| size_of::<u32>()) +| (|dynamic_buffer|::capacity::<SparseU32Entry>(@verdict.moved_into_argument.entries) *| size_of::<SparseU32Entry>());
+    let wide_bytes: u64 = (|dynamic_buffer|::capacity::<u32>(@verdict.wide_ranges.buckets) *| size_of::<u32>()) +| (|dynamic_buffer|::capacity::<SparseWideRangeEntry>(@verdict.wide_ranges.entries) *| size_of::<SparseWideRangeEntry>());
+    rows_bytes +| facts_bytes +| moves_bytes +| wide_bytes
+}
+
 machine init_checked_verdict_with_extent(
     verdict: @mutable CheckedProgramVerdict,
     next_extent: ValueExtent
@@ -1058,12 +1135,16 @@ machine init_checked_verdict_with_extent(
         related_id: 0u32,
         evidence: RefusalEvidence::Unknown
     };
-    |dynamic_buffer|::clear::<PackedValueRow>(@mutable verdict.value_rows);
-    |dynamic_buffer|::clear::<u8>(@mutable verdict.machine_unsafe_atoms_packed);
-    |dynamic_buffer|::clear::<CheckedCall>(@mutable verdict.calls.edges);
-    |cfacts|::evidence_seal_list_clear(@mutable verdict.evidence_seals);
-    |cfacts|::checked_semantic_facts_clear(@mutable verdict.semantic_facts);
-    clear_all_sparse_tables(verdict);
+    let requested_rows: u64 = match next_extent {
+        ValueExtent::Unknown -> 0u64,
+        ValueExtent::Rows { count } -> count
+    };
+    shrink_value_rows_for_wave(@mutable verdict.value_rows, requested_rows);
+    reset_and_shrink_verdict_buffer::<u8>(@mutable verdict.machine_unsafe_atoms_packed);
+    reset_and_shrink_verdict_buffer::<CheckedCall>(@mutable verdict.calls.edges);
+    |cfacts|::evidence_seal_list_reset_and_shrink(@mutable verdict.evidence_seals);
+    |cfacts|::checked_semantic_facts_reset_and_shrink(@mutable verdict.semantic_facts);
+    reset_and_shrink_all_sparse_tables(verdict);
     match next_extent {
         ValueExtent::Unknown -> {},
         ValueExtent::Rows { count } ->
@@ -1092,10 +1173,10 @@ public machine advance_value_wave(
         false -> {
             verdict.wave_instruction_base = base;
             verdict.exposed_values = ValueExtent::Rows { count: count };
-            clear_sparse_fact_table(@mutable verdict.sparse_facts);
-            clear_sparse_u32_table(@mutable verdict.moved_into_argument);
-            clear_sparse_wide_table(@mutable verdict.wide_ranges);
-            |dynamic_buffer|::clear::<PackedValueRow>(@mutable verdict.value_rows);
+            reset_and_shrink_sparse_fact_table(@mutable verdict.sparse_facts);
+            reset_and_shrink_sparse_u32_table(@mutable verdict.moved_into_argument);
+            reset_and_shrink_sparse_wide_table(@mutable verdict.wide_ranges);
+            shrink_value_rows_for_wave(@mutable verdict.value_rows, count);
             match |dynamic_buffer|::resize_zeroed_in_place::<PackedValueRow>(@mutable verdict.value_rows, count) {
                 true -> {},
                 false -> record_refusal(verdict, CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32)
@@ -2090,15 +2171,83 @@ machine clear_sparse_progress_table(
     }
 }
 
-machine clear_all_sparse_tables(
+machine reset_and_shrink_sparse_fact_table(
+    table: @mutable SparseFactTable
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let total_bytes: u64 = (|dynamic_buffer|::capacity::<u32>(@table.buckets) *| size_of::<u32>()) +| (|dynamic_buffer|::capacity::<SparseFactEntry>(@table.entries) *| size_of::<SparseFactEntry>());
+    match total_bytes > VERDICT_RETAINED_BYTES {
+        false -> clear_sparse_fact_table(table),
+        true -> {
+            release_and_reset_verdict_buffer::<u32>(@mutable table.buckets);
+            release_and_reset_verdict_buffer::<SparseFactEntry>(@mutable table.entries);
+            table.count = 0u64;
+            table.overflowed = false;
+        }
+    };
+}
+
+machine reset_and_shrink_sparse_u32_table(
+    table: @mutable SparseU32MoveTable
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let total_bytes: u64 = (|dynamic_buffer|::capacity::<u32>(@table.buckets) *| size_of::<u32>()) +| (|dynamic_buffer|::capacity::<SparseU32Entry>(@table.entries) *| size_of::<SparseU32Entry>());
+    match total_bytes > VERDICT_RETAINED_BYTES {
+        false -> clear_sparse_u32_table(table),
+        true -> {
+            release_and_reset_verdict_buffer::<u32>(@mutable table.buckets);
+            release_and_reset_verdict_buffer::<SparseU32Entry>(@mutable table.entries);
+            table.count = 0u64;
+            table.overflowed = false;
+        }
+    };
+}
+
+machine reset_and_shrink_sparse_wide_table(
+    table: @mutable SparseWideRangeTable
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let total_bytes: u64 = (|dynamic_buffer|::capacity::<u32>(@table.buckets) *| size_of::<u32>()) +| (|dynamic_buffer|::capacity::<SparseWideRangeEntry>(@table.entries) *| size_of::<SparseWideRangeEntry>());
+    match total_bytes > VERDICT_RETAINED_BYTES {
+        false -> clear_sparse_wide_table(table),
+        true -> {
+            release_and_reset_verdict_buffer::<u32>(@mutable table.buckets);
+            release_and_reset_verdict_buffer::<SparseWideRangeEntry>(@mutable table.entries);
+            table.count = 0u64;
+            table.overflowed = false;
+        }
+    };
+}
+
+machine reset_and_shrink_sparse_progress_table(
+    table: @mutable SparseProgressCallTable
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let total_bytes: u64 = (|dynamic_buffer|::capacity::<u32>(@table.buckets) *| size_of::<u32>()) +| (|dynamic_buffer|::capacity::<SparseProgressEntry>(@table.entries) *| size_of::<SparseProgressEntry>());
+    match total_bytes > VERDICT_RETAINED_BYTES {
+        false -> clear_sparse_progress_table(table),
+        true -> {
+            release_and_reset_verdict_buffer::<u32>(@mutable table.buckets);
+            release_and_reset_verdict_buffer::<SparseProgressEntry>(@mutable table.entries);
+            table.count = 0u64;
+            table.overflowed = false;
+        }
+    };
+}
+
+machine reset_and_shrink_all_sparse_tables(
     verdict: @mutable CheckedProgramVerdict
 )
-    reaches none
+    reaches |virtual_memory|::OsPageMemory
 {
-    clear_sparse_fact_table(@mutable verdict.sparse_facts);
-    clear_sparse_u32_table(@mutable verdict.moved_into_argument);
-    clear_sparse_progress_table(@mutable verdict.progress_calls);
-    clear_sparse_wide_table(@mutable verdict.wide_ranges);
+    reset_and_shrink_sparse_fact_table(@mutable verdict.sparse_facts);
+    reset_and_shrink_sparse_u32_table(@mutable verdict.moved_into_argument);
+    reset_and_shrink_sparse_progress_table(@mutable verdict.progress_calls);
+    reset_and_shrink_sparse_wide_table(@mutable verdict.wide_ranges);
 }
 
 public machine has_sparse_overflow(

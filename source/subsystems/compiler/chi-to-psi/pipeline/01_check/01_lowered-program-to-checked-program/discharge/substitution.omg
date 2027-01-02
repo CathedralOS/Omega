@@ -521,6 +521,31 @@ public machine subst_bindings_release(
     |dynamic_buffer|::release::<ErasedTermBindingRow>(move erased_terms);
 }
 
+public const SUBST_RETAINED_BYTES: u64 = 65536u64;
+
+machine subst_reset_and_shrink_buffer<Item [copy]>(
+    slot: @mutable |dynamic_buffer|::DynamicBuffer<Item>
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::clear::<Item>(slot);
+    let stride: u64 = size_of::<Item>();
+    let cap: u64 = |dynamic_buffer|::capacity::<Item>(@$slot);
+    match stride > 0u64 && cap > SUBST_RETAINED_BYTES / stride {
+        false -> {},
+        true -> {
+            match |dynamic_buffer|::allocate::<Item>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> |dynamic_buffer|::clear::<Item>(slot),
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as empty } -> {
+                    let outlier: |dynamic_buffer|::DynamicBuffer<Item> = move $slot;
+                    $slot = move empty;
+                    |dynamic_buffer|::release::<Item>(move outlier);
+                }
+            };
+        }
+    };
+}
+
 public machine subst_bindings_clear(
     bindings: @mutable SubstBindings
 )
@@ -541,6 +566,28 @@ public machine subst_bindings_clear(
     |dynamic_buffer|::clear::<|sa|::ReadStepRow>(@mutable bindings.step_pool);
     |dynamic_buffer|::clear::<u32>(@mutable bindings.collection_actuals);
     |dynamic_buffer|::clear::<u32>(@mutable bindings.collection_value_types);
+}
+
+public machine subst_bindings_reset_and_shrink(
+    bindings: @mutable SubstBindings
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    bindings.collection_view = empty_collection_view();
+    bindings.enforce_float_source_table = false;
+    subst_reset_and_shrink_buffer::<ErasedTermBindingRow>(@mutable bindings.erased_terms);
+    subst_reset_and_shrink_buffer::<ValueBindingRow>(@mutable bindings.value_bindings);
+    subst_reset_and_shrink_buffer::<FieldBindingRow>(@mutable bindings.field_bindings);
+    subst_reset_and_shrink_buffer::<ExtentBindingRow>(@mutable bindings.extent_bindings);
+    subst_reset_and_shrink_buffer::<StructuralReadBindingRow>(@mutable bindings.read_bindings);
+    subst_reset_and_shrink_buffer::<BytePredBindingRow>(@mutable bindings.byte_pred_bindings);
+    subst_reset_and_shrink_buffer::<CaseBindingRow>(@mutable bindings.case_bindings);
+    subst_reset_and_shrink_buffer::<WholePlaceBindingRow>(@mutable bindings.whole_place_bindings);
+    subst_reset_and_shrink_buffer::<FloatSourceValidationRow>(@mutable bindings.float_source_rules);
+    subst_reset_and_shrink_buffer::<|sa|::PathSegmentRow>(@mutable bindings.path_pool);
+    subst_reset_and_shrink_buffer::<|sa|::ReadStepRow>(@mutable bindings.step_pool);
+    subst_reset_and_shrink_buffer::<u32>(@mutable bindings.collection_actuals);
+    subst_reset_and_shrink_buffer::<u32>(@mutable bindings.collection_value_types);
 }
 
 public machine subst_bindings_add_erased(
