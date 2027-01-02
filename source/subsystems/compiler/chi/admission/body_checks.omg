@@ -10,7 +10,61 @@ use ir.omg;
 use admission/environment.omg as env;
 use admission/checks.omg;
 use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/page_run_pool.omg as page_pool;
 use {system}/virtual_memory/virtual_memory.omg;
+
+const BODY_SCRATCH_TRIM_THRESHOLD_BYTES: u64 = 65536u64;
+
+machine zero_u32_slice(
+    target: @mutable [u32],
+    offset: u64
+)
+    requires offset <= target.length
+    terminates by target.length - offset
+    reaches none
+{
+    let has_next: bool8 = offset < target.length;
+    match has_next {
+        true -> {
+            target [offset] = 0u32;
+        },
+        false -> {}
+    };
+    transition has_next {
+        true -> zero_u32_slice(target, offset + 1u64),
+        false -> {}
+    }
+}
+
+machine trim_scratch_buffer_if_oversized<T [copy]>(
+    pool: @mutable |page_pool|::PageRunPool,
+    slot: @mutable |dynamic_buffer|::DynamicBuffer<T>,
+    retain_capacity: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let cap_bytes: u64 = |dynamic_buffer|::capacity::<T>(@$slot) *| size_of::<T>();
+    let outcome: bool8 = match cap_bytes <= BODY_SCRATCH_TRIM_THRESHOLD_BYTES {
+        true -> {
+            |dynamic_buffer|::clear::<T>(slot);
+            true
+        },
+        false ->
+            match |page_pool|::acquire_dynamic_buffer::<T>(pool, retain_capacity) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::clear::<T>(slot);
+                    false
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as replacement } -> {
+                    let old_buffer: |dynamic_buffer|::DynamicBuffer<T> = move $slot;
+                    $slot = move replacement;
+                    |page_pool|::recycle_dynamic_buffer::<T>(pool, move old_buffer);
+                    true
+                }
+            }
+    };
+    outcome
+}
 
 data LocalSlotInfo [copy] {
     active: bool8;
@@ -2779,7 +2833,8 @@ machine compute_prop_scope_table(
 // ---------------------------------------------------------------------------
 
 machine enqueue_call_target(
-    visited: @mutable [u8],
+    visited_epoch: @mutable [u32],
+    visit_epoch: u32,
     machine_queue: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
     target_kind: u8,
     callee_index: u32,
@@ -2792,16 +2847,14 @@ machine enqueue_call_target(
         false ->
             match callee_index == start_machine {
                 true -> true,
-                false -> {
-                    match (callee_index as u64) < visited.length && visited[callee_index as u64] == 0u8 {
+                false ->
+                    match (callee_index as u64) < visited_epoch.length && visited_epoch[callee_index as u64] != visit_epoch {
                         true -> {
-                            visited[callee_index as u64] = 1u8;
-                            _ = |dynamic_buffer|::push_in_place::<u32>(machine_queue, callee_index);
+                            visited_epoch[callee_index as u64] = visit_epoch;
+                            !|dynamic_buffer|::push_in_place::<u32>(machine_queue, callee_index)
                         },
-                        false -> {}
-                    };
-                    false
-                }
+                        false -> false
+                    }
             }
     };
     outcome
@@ -2809,7 +2862,8 @@ machine enqueue_call_target(
 
 machine scan_expr_worklist_for_calls(
     module: @|ir|::ChiModule,
-    visited: @mutable [u8],
+    visited_epoch: @mutable [u32],
+    visit_epoch: u32,
     machine_queue: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
     expr_queue: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
     start_machine: u32,
@@ -2826,11 +2880,11 @@ machine scan_expr_worklist_for_calls(
             |dynamic_buffer|::truncate::<u32>(expr_queue, qlen - 1u64);
             let exprs: @[|ir|::ChiExpr] = |ir|::exprs_view(module);
             match eid == 0u32 || (eid as u64) > exprs.length {
-                true -> scan_expr_worklist_for_calls(module, visited, machine_queue, expr_queue, start_machine, budget - 1u64),
+                true -> scan_expr_worklist_for_calls(module, visited_epoch, visit_epoch, machine_queue, expr_queue, start_machine, budget - 1u64),
                 false -> {
                     let row: |ir|::ChiExpr = exprs[(eid - 1u32) as u64];
                     let hit_direct: bool8 = match row.tag == |vocab|::EXPR_CALL {
-                        true -> enqueue_call_target(visited, machine_queue, row.call_target_kind, row.first_id, start_machine),
+                        true -> enqueue_call_target(visited_epoch, visit_epoch, machine_queue, row.call_target_kind, row.first_id, start_machine),
                         false -> false
                     };
                     match hit_direct {
@@ -2838,7 +2892,8 @@ machine scan_expr_worklist_for_calls(
                         false -> {
                             match push_expr_children_for_cycle(module, expr_queue, row) {
                                 false -> true,
-                                true -> scan_expr_worklist_for_calls(module, visited, machine_queue, expr_queue, start_machine, budget - 1u64)
+                                true ->
+                                    scan_expr_worklist_for_calls(module, visited_epoch, visit_epoch, machine_queue, expr_queue, start_machine, budget - 1u64)
                             }
                         }
                     }
@@ -3013,59 +3068,29 @@ machine scan_expr_worklist_for_calls(
 
 machine machine_reaches_self_in_call_graph(
     module: @|ir|::ChiModule,
-    start_machine: u32
+    start_machine: u32,
+    visited_epoch: @mutable [u32],
+    visit_epoch: u32,
+    mqueue: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+    squeue: @mutable |dynamic_buffer|::DynamicBuffer<|ir|::ChiRange>,
+    equeue: @mutable |dynamic_buffer|::DynamicBuffer<u32>
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
     let mcount: u64 = |ir|::machines_view(module).length;
-    let alloc_vis: |dynamic_buffer|::CreateOutcome<u8> = |dynamic_buffer|::allocate_zeroed::<u8>(mcount);
-    let outcome: bool8 = match alloc_vis {
-        |dynamic_buffer|::CreateOutcome::Failed -> true,
-        |dynamic_buffer|::CreateOutcome::Ok { buffer as vis_buf } ->
-            match |dynamic_buffer|::allocate::<u32>(16u64) {
-                |dynamic_buffer|::CreateOutcome::Failed -> {
-                    |dynamic_buffer|::release::<u8>(move vis_buf);
-                    true
-                },
-                |dynamic_buffer|::CreateOutcome::Ok { buffer as mq_buf } ->
-                    match |dynamic_buffer|::allocate::<|ir|::ChiRange>(16u64) {
-                        |dynamic_buffer|::CreateOutcome::Failed -> {
-                            |dynamic_buffer|::release::<u8>(move vis_buf);
-                            |dynamic_buffer|::release::<u32>(move mq_buf);
-                            true
-                        },
-                        |dynamic_buffer|::CreateOutcome::Ok { buffer as sq_buf } ->
-                            match |dynamic_buffer|::allocate::<u32>(32u64) {
-                                |dynamic_buffer|::CreateOutcome::Failed -> {
-                                    |dynamic_buffer|::release::<u8>(move vis_buf);
-                                    |dynamic_buffer|::release::<u32>(move mq_buf);
-                                    |dynamic_buffer|::release::<|ir|::ChiRange>(move sq_buf);
-                                    true
-                                },
-                                |dynamic_buffer|::CreateOutcome::Ok { buffer as eq_buf } -> {
-                                    mutable visited: |dynamic_buffer|::DynamicBuffer<u8> = move vis_buf;
-                                    mutable mqueue: |dynamic_buffer|::DynamicBuffer<u32> = move mq_buf;
-                                    mutable squeue: |dynamic_buffer|::DynamicBuffer<|ir|::ChiRange> = move sq_buf;
-                                    mutable equeue: |dynamic_buffer|::DynamicBuffer<u32> = move eq_buf;
-                                    _ = |dynamic_buffer|::push_in_place::<u32>(@mutable mqueue, start_machine);
-                                    let cyclic: bool8 = drain_machines(
-                                        module,
-                                        |dynamic_buffer|::as_mut_slice::<u8>(@mutable visited),
-                                        @mutable mqueue,
-                                        @mutable squeue,
-                                        @mutable equeue,
-                                        start_machine,
-                                        mcount +| 4u64
-                                    );
-                                    |dynamic_buffer|::release::<u8>(move visited);
-                                    |dynamic_buffer|::release::<u32>(move mqueue);
-                                    |dynamic_buffer|::release::<|ir|::ChiRange>(move squeue);
-                                    |dynamic_buffer|::release::<u32>(move equeue);
-                                    cyclic
-                                }
-                            }
-                    }
-            }
+    |dynamic_buffer|::clear::<u32>(mqueue);
+    |dynamic_buffer|::clear::<|ir|::ChiRange>(squeue);
+    |dynamic_buffer|::clear::<u32>(equeue);
+    let effective_epoch: u32 = match visit_epoch == 0u32 {
+        true -> {
+            zero_u32_slice(visited_epoch, 0u64);
+            1u32
+        },
+        false -> visit_epoch
+    };
+    let outcome: bool8 = match |dynamic_buffer|::push_in_place::<u32>(mqueue, start_machine) {
+        false -> true,
+        true -> drain_machines(module, visited_epoch, effective_epoch, mqueue, squeue, equeue, start_machine, mcount +| 4u64)
     };
     outcome
 
@@ -3109,7 +3134,8 @@ machine machine_reaches_self_in_call_graph(
 
     machine scan_range_stmts(
         module_ref: @|ir|::ChiModule,
-        visited: @mutable [u8],
+        visited_epoch: @mutable [u32],
+        visit_epoch: u32,
         mqueue: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
         squeue: @mutable |dynamic_buffer|::DynamicBuffer<|ir|::ChiRange>,
         equeue: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
@@ -3180,12 +3206,13 @@ machine machine_reaches_self_in_call_graph(
                                         };
                                         false
                                     },
-                                    8u8 -> enqueue_call_target(visited, mqueue, stmt.call_target_kind, stmt.first_id, start_machine),
+                                    8u8 -> enqueue_call_target(visited_epoch, visit_epoch, mqueue, stmt.call_target_kind, stmt.first_id, start_machine),
                                     _ -> false
                                 };
                                 match hit_direct {
                                     true -> true,
-                                    false -> scan_range_stmts(module_ref, visited, mqueue, squeue, equeue, start_machine, range, offset + 1u64)
+                                    false ->
+                                        scan_range_stmts(module_ref, visited_epoch, visit_epoch, mqueue, squeue, equeue, start_machine, range, offset + 1u64)
                                 }
                             }
                         }
@@ -3198,7 +3225,8 @@ machine machine_reaches_self_in_call_graph(
 
     machine drain_stmts_for_cycle(
         module_ref: @|ir|::ChiModule,
-        visited: @mutable [u8],
+        visited_epoch: @mutable [u32],
+        visit_epoch: u32,
         mqueue: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
         squeue: @mutable |dynamic_buffer|::DynamicBuffer<|ir|::ChiRange>,
         equeue: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
@@ -3214,9 +3242,9 @@ machine machine_reaches_self_in_call_graph(
             false -> {
                 let rng: |ir|::ChiRange = |dynamic_buffer|::as_slice::<|ir|::ChiRange>(@$squeue)[slen - 1u64];
                 |dynamic_buffer|::truncate::<|ir|::ChiRange>(squeue, slen - 1u64);
-                match scan_range_stmts(module_ref, visited, mqueue, squeue, equeue, start_machine, rng, 0u64) {
+                match scan_range_stmts(module_ref, visited_epoch, visit_epoch, mqueue, squeue, equeue, start_machine, rng, 0u64) {
                     true -> true,
-                    false -> drain_stmts_for_cycle(module_ref, visited, mqueue, squeue, equeue, start_machine, budget - 1u64)
+                    false -> drain_stmts_for_cycle(module_ref, visited_epoch, visit_epoch, mqueue, squeue, equeue, start_machine, budget - 1u64)
                 }
             }
         };
@@ -3225,7 +3253,8 @@ machine machine_reaches_self_in_call_graph(
 
     machine drain_machines(
         module_ref: @|ir|::ChiModule,
-        visited: @mutable [u8],
+        visited_epoch: @mutable [u32],
+        visit_epoch: u32,
         mqueue: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
         squeue: @mutable |dynamic_buffer|::DynamicBuffer<|ir|::ChiRange>,
         equeue: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
@@ -3245,18 +3274,18 @@ machine machine_reaches_self_in_call_graph(
                 |dynamic_buffer|::clear::<u32>(equeue);
                 let all_machines: @[|ir|::ChiMachine] = |ir|::machines_view(module_ref);
                 match (current as u64) >= all_machines.length {
-                    true -> drain_machines(module_ref, visited, mqueue, squeue, equeue, start_machine, budget - 1u64),
+                    true -> drain_machines(module_ref, visited_epoch, visit_epoch, mqueue, squeue, equeue, start_machine, budget - 1u64),
                     false -> {
                         let body: |ir|::ChiRange = all_machines[current as u64].body_stmts;
                         _ = |dynamic_buffer|::push_in_place::<|ir|::ChiRange>(squeue, body);
                         let stmt_budget: u64 = (|ir|::stmts_view(module_ref).length *| 4u64) +| 16u64;
                         let expr_budget: u64 = (|ir|::exprs_view(module_ref).length *| 8u64) +| 16u64;
-                        match drain_stmts_for_cycle(module_ref, visited, mqueue, squeue, equeue, start_machine, stmt_budget) {
+                        match drain_stmts_for_cycle(module_ref, visited_epoch, visit_epoch, mqueue, squeue, equeue, start_machine, stmt_budget) {
                             true -> true,
                             false ->
-                                match scan_expr_worklist_for_calls(module_ref, visited, mqueue, equeue, start_machine, expr_budget) {
+                                match scan_expr_worklist_for_calls(module_ref, visited_epoch, visit_epoch, mqueue, equeue, start_machine, expr_budget) {
                                     true -> true,
-                                    false -> drain_machines(module_ref, visited, mqueue, squeue, equeue, start_machine, budget - 1u64)
+                                    false -> drain_machines(module_ref, visited_epoch, visit_epoch, mqueue, squeue, equeue, start_machine, budget - 1u64)
                                 }
                         }
                     }
@@ -3587,56 +3616,117 @@ public machine validate_machines(
         reaches |virtual_memory|::OsPageMemory
     {
         let expr_count: u64 = |ir|::exprs_view(module_ref).length;
-        let outcome: |checks|::ChiRefusal = match |dynamic_buffer|::allocate::<LocalSlotInfo>(16u64) {
+        mutable pool: |page_pool|::PageRunPool = |page_pool|::create_default();
+        let outcome: |checks|::ChiRefusal = match |page_pool|::acquire_dynamic_buffer::<LocalSlotInfo>(@mutable pool, 16u64) {
             |dynamic_buffer|::CreateOutcome::Failed -> |checks|::refusal_at(|checks|::REFUSAL_ALLOCATION_FAILED, 0u32, |vocab|::origin_none()),
             |dynamic_buffer|::CreateOutcome::Ok { buffer as locals_buf } ->
-                match |dynamic_buffer|::allocate::<ExprStackFrame>(32u64) {
+                match |page_pool|::acquire_dynamic_buffer::<ExprStackFrame>(@mutable pool, 32u64) {
                     |dynamic_buffer|::CreateOutcome::Failed -> {
-                        |dynamic_buffer|::release::<LocalSlotInfo>(move locals_buf);
+                        |page_pool|::recycle_dynamic_buffer::<LocalSlotInfo>(@mutable pool, move locals_buf);
                         |checks|::refusal_at(|checks|::REFUSAL_ALLOCATION_FAILED, 0u32, |vocab|::origin_none())
                     },
                     |dynamic_buffer|::CreateOutcome::Ok { buffer as estack_buf } ->
-                        match |dynamic_buffer|::allocate_zeroed::<InferredValue>(expr_count) {
+                        match |page_pool|::acquire_dynamic_buffer_zeroed::<InferredValue>(@mutable pool, expr_count) {
                             |dynamic_buffer|::CreateOutcome::Failed -> {
-                                |dynamic_buffer|::release::<LocalSlotInfo>(move locals_buf);
-                                |dynamic_buffer|::release::<ExprStackFrame>(move estack_buf);
+                                |page_pool|::recycle_dynamic_buffer::<LocalSlotInfo>(@mutable pool, move locals_buf);
+                                |page_pool|::recycle_dynamic_buffer::<ExprStackFrame>(@mutable pool, move estack_buf);
                                 |checks|::refusal_at(|checks|::REFUSAL_ALLOCATION_FAILED, 0u32, |vocab|::origin_none())
                             },
                             |dynamic_buffer|::CreateOutcome::Ok { buffer as inf_buf } ->
-                                match |dynamic_buffer|::allocate::<|ir|::ChiRange>(16u64) {
+                                match |page_pool|::acquire_dynamic_buffer::<|ir|::ChiRange>(@mutable pool, 16u64) {
                                     |dynamic_buffer|::CreateOutcome::Failed -> {
-                                        |dynamic_buffer|::release::<LocalSlotInfo>(move locals_buf);
-                                        |dynamic_buffer|::release::<ExprStackFrame>(move estack_buf);
-                                        |dynamic_buffer|::release::<InferredValue>(move inf_buf);
+                                        |page_pool|::recycle_dynamic_buffer::<LocalSlotInfo>(@mutable pool, move locals_buf);
+                                        |page_pool|::recycle_dynamic_buffer::<ExprStackFrame>(@mutable pool, move estack_buf);
+                                        |page_pool|::recycle_dynamic_buffer::<InferredValue>(@mutable pool, move inf_buf);
                                         |checks|::refusal_at(|checks|::REFUSAL_ALLOCATION_FAILED, 0u32, |vocab|::origin_none())
                                     },
-                                    |dynamic_buffer|::CreateOutcome::Ok { buffer as sw_buf } -> {
-                                        mutable locals: |dynamic_buffer|::DynamicBuffer<LocalSlotInfo> = move locals_buf;
-                                        mutable estack: |dynamic_buffer|::DynamicBuffer<ExprStackFrame> = move estack_buf;
-                                        mutable inf_table: |dynamic_buffer|::DynamicBuffer<InferredValue> = move inf_buf;
-                                        mutable swork: |dynamic_buffer|::DynamicBuffer<|ir|::ChiRange> = move sw_buf;
-                                        let body_res: |checks|::ChiRefusal = check_each_body(
-                                            module_ref,
-                                            env_ref,
-                                            resolved_nominals,
-                                            resolved_machines,
-                                            machines,
-                                            @mutable locals,
-                                            @mutable estack,
-                                            |dynamic_buffer|::as_mut_slice::<InferredValue>(@mutable inf_table),
-                                            @mutable swork,
-                                            0u64
-                                        );
-                                        |dynamic_buffer|::release::<LocalSlotInfo>(move locals);
-                                        |dynamic_buffer|::release::<ExprStackFrame>(move estack);
-                                        |dynamic_buffer|::release::<InferredValue>(move inf_table);
-                                        |dynamic_buffer|::release::<|ir|::ChiRange>(move swork);
-                                        body_res
-                                    }
+                                    |dynamic_buffer|::CreateOutcome::Ok { buffer as sw_buf } ->
+                                        match |page_pool|::acquire_dynamic_buffer_zeroed::<u32>(@mutable pool, machines.length) {
+                                            |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                |page_pool|::recycle_dynamic_buffer::<LocalSlotInfo>(@mutable pool, move locals_buf);
+                                                |page_pool|::recycle_dynamic_buffer::<ExprStackFrame>(@mutable pool, move estack_buf);
+                                                |page_pool|::recycle_dynamic_buffer::<InferredValue>(@mutable pool, move inf_buf);
+                                                |page_pool|::recycle_dynamic_buffer::<|ir|::ChiRange>(@mutable pool, move sw_buf);
+                                                |checks|::refusal_at(|checks|::REFUSAL_ALLOCATION_FAILED, 0u32, |vocab|::origin_none())
+                                            },
+                                            |dynamic_buffer|::CreateOutcome::Ok { buffer as vis_buf } ->
+                                                match |page_pool|::acquire_dynamic_buffer::<u32>(@mutable pool, 16u64) {
+                                                    |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                        |page_pool|::recycle_dynamic_buffer::<LocalSlotInfo>(@mutable pool, move locals_buf);
+                                                        |page_pool|::recycle_dynamic_buffer::<ExprStackFrame>(@mutable pool, move estack_buf);
+                                                        |page_pool|::recycle_dynamic_buffer::<InferredValue>(@mutable pool, move inf_buf);
+                                                        |page_pool|::recycle_dynamic_buffer::<|ir|::ChiRange>(@mutable pool, move sw_buf);
+                                                        |page_pool|::recycle_dynamic_buffer::<u32>(@mutable pool, move vis_buf);
+                                                        |checks|::refusal_at(|checks|::REFUSAL_ALLOCATION_FAILED, 0u32, |vocab|::origin_none())
+                                                    },
+                                                    |dynamic_buffer|::CreateOutcome::Ok { buffer as mq_buf } ->
+                                                        match |page_pool|::acquire_dynamic_buffer::<|ir|::ChiRange>(@mutable pool, 16u64) {
+                                                            |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                                |page_pool|::recycle_dynamic_buffer::<LocalSlotInfo>(@mutable pool, move locals_buf);
+                                                                |page_pool|::recycle_dynamic_buffer::<ExprStackFrame>(@mutable pool, move estack_buf);
+                                                                |page_pool|::recycle_dynamic_buffer::<InferredValue>(@mutable pool, move inf_buf);
+                                                                |page_pool|::recycle_dynamic_buffer::<|ir|::ChiRange>(@mutable pool, move sw_buf);
+                                                                |page_pool|::recycle_dynamic_buffer::<u32>(@mutable pool, move vis_buf);
+                                                                |page_pool|::recycle_dynamic_buffer::<u32>(@mutable pool, move mq_buf);
+                                                                |checks|::refusal_at(|checks|::REFUSAL_ALLOCATION_FAILED, 0u32, |vocab|::origin_none())
+                                                            },
+                                                            |dynamic_buffer|::CreateOutcome::Ok { buffer as sq_buf } ->
+                                                                match |page_pool|::acquire_dynamic_buffer::<u32>(@mutable pool, 32u64) {
+                                                                    |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                                        |page_pool|::recycle_dynamic_buffer::<LocalSlotInfo>(@mutable pool, move locals_buf);
+                                                                        |page_pool|::recycle_dynamic_buffer::<ExprStackFrame>(@mutable pool, move estack_buf);
+                                                                        |page_pool|::recycle_dynamic_buffer::<InferredValue>(@mutable pool, move inf_buf);
+                                                                        |page_pool|::recycle_dynamic_buffer::<|ir|::ChiRange>(@mutable pool, move sw_buf);
+                                                                        |page_pool|::recycle_dynamic_buffer::<u32>(@mutable pool, move vis_buf);
+                                                                        |page_pool|::recycle_dynamic_buffer::<u32>(@mutable pool, move mq_buf);
+                                                                        |page_pool|::recycle_dynamic_buffer::<|ir|::ChiRange>(@mutable pool, move sq_buf);
+                                                                        |checks|::refusal_at(|checks|::REFUSAL_ALLOCATION_FAILED, 0u32, |vocab|::origin_none())
+                                                                    },
+                                                                    |dynamic_buffer|::CreateOutcome::Ok { buffer as eq_buf } -> {
+                                                                        mutable locals: |dynamic_buffer|::DynamicBuffer<LocalSlotInfo> = move locals_buf;
+                                                                        mutable estack: |dynamic_buffer|::DynamicBuffer<ExprStackFrame> = move estack_buf;
+                                                                        mutable inf_table: |dynamic_buffer|::DynamicBuffer<InferredValue> = move inf_buf;
+                                                                        mutable swork: |dynamic_buffer|::DynamicBuffer<|ir|::ChiRange> = move sw_buf;
+                                                                        mutable visited_epoch: |dynamic_buffer|::DynamicBuffer<u32> = move vis_buf;
+                                                                        mutable mqueue: |dynamic_buffer|::DynamicBuffer<u32> = move mq_buf;
+                                                                        mutable squeue: |dynamic_buffer|::DynamicBuffer<|ir|::ChiRange> = move sq_buf;
+                                                                        mutable equeue: |dynamic_buffer|::DynamicBuffer<u32> = move eq_buf;
+                                                                        let body_res: |checks|::ChiRefusal = check_each_body(
+                                                                            module_ref,
+                                                                            env_ref,
+                                                                            resolved_nominals,
+                                                                            resolved_machines,
+                                                                            machines,
+                                                                            @mutable pool,
+                                                                            @mutable locals,
+                                                                            @mutable estack,
+                                                                            |dynamic_buffer|::as_mut_slice::<InferredValue>(@mutable inf_table),
+                                                                            @mutable swork,
+                                                                            |dynamic_buffer|::as_mut_slice::<u32>(@mutable visited_epoch),
+                                                                            @mutable mqueue,
+                                                                            @mutable squeue,
+                                                                            @mutable equeue,
+                                                                            0u64
+                                                                        );
+                                                                        |page_pool|::recycle_dynamic_buffer::<LocalSlotInfo>(@mutable pool, move locals);
+                                                                        |page_pool|::recycle_dynamic_buffer::<ExprStackFrame>(@mutable pool, move estack);
+                                                                        |page_pool|::recycle_dynamic_buffer::<InferredValue>(@mutable pool, move inf_table);
+                                                                        |page_pool|::recycle_dynamic_buffer::<|ir|::ChiRange>(@mutable pool, move swork);
+                                                                        |page_pool|::recycle_dynamic_buffer::<u32>(@mutable pool, move visited_epoch);
+                                                                        |page_pool|::recycle_dynamic_buffer::<u32>(@mutable pool, move mqueue);
+                                                                        |page_pool|::recycle_dynamic_buffer::<|ir|::ChiRange>(@mutable pool, move squeue);
+                                                                        |page_pool|::recycle_dynamic_buffer::<u32>(@mutable pool, move equeue);
+                                                                        body_res
+                                                                    }
+                                                                }
+                                                        }
+                                                }
+                                        }
                                 }
                         }
                 }
         };
+        |page_pool|::release(move pool);
         outcome
     }
 
@@ -3646,10 +3736,15 @@ public machine validate_machines(
         resolved_nominals: @[u32],
         resolved_machines: @[u32],
         machines: @[|ir|::ChiMachine],
+        pool: @mutable |page_pool|::PageRunPool,
         locals: @mutable |dynamic_buffer|::DynamicBuffer<LocalSlotInfo>,
         estack: @mutable |dynamic_buffer|::DynamicBuffer<ExprStackFrame>,
         inf_table: @mutable [InferredValue],
         swork: @mutable |dynamic_buffer|::DynamicBuffer<|ir|::ChiRange>,
+        visited_epoch: @mutable [u32],
+        mqueue: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        squeue: @mutable |dynamic_buffer|::DynamicBuffer<|ir|::ChiRange>,
+        equeue: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
         machine_index: u64
     ) -> |checks|::ChiRefusal
         requires machine_index <= machines.length
@@ -3662,9 +3757,19 @@ public machine validate_machines(
             true -> {
                 let machine_row: |ir|::ChiMachine = machines[machine_index];
                 let idx_u32: u32 = |checks|::clamp_u64_to_u32(machine_index);
+                let raw_epoch: u64 = (machine_index % 4294967295u64) + 1u64;
+                let visit_epoch: u32 = match raw_epoch == 4294967295u64 {
+                    true -> 0u32,
+                    false -> raw_epoch as u32
+                };
                 let cycle_refusal: |checks|::ChiRefusal = match machine_row.ranking_tag == |vocab|::RANKING_NONE && machine_reaches_self_in_call_graph(
                         module_ref,
-                        idx_u32
+                        idx_u32,
+                        visited_epoch,
+                        visit_epoch,
+                        mqueue,
+                        squeue,
+                        equeue
                     ) {
                     true -> |checks|::refusal_at(|checks|::REFUSAL_UNRANKED_CYCLE, idx_u32, machine_row.origin),
                     false -> |checks|::refusal_ok()
@@ -3672,41 +3777,61 @@ public machine validate_machines(
                 match cycle_refusal.code != |checks|::REFUSAL_OK {
                     true -> cycle_refusal,
                     false -> {
-                        |dynamic_buffer|::clear::<LocalSlotInfo>(locals);
-                        |dynamic_buffer|::clear::<|ir|::ChiRange>(swork);
-                        match |dynamic_buffer|::push_in_place::<|ir|::ChiRange>(swork, machine_row.body_stmts) {
-                            false -> |checks|::refusal_at(|checks|::REFUSAL_ALLOCATION_FAILED, idx_u32, machine_row.origin),
-                            true -> {
-                                let wbudget: u64 = (|ir|::stmts_view(module_ref).length *| 4u64) +| 16u64;
-                                let step_res: |checks|::ChiRefusal = drain_stmt_worklist(
-                                    module_ref,
-                                    env_ref,
-                                    resolved_nominals,
-                                    resolved_machines,
-                                    idx_u32,
-                                    locals,
-                                    estack,
-                                    inf_table,
-                                    swork,
-                                    wbudget
-                                );
-                                match step_res.code != |checks|::REFUSAL_OK {
-                                    true -> step_res,
-                                    false ->
-                                        check_each_body(
+                        let trim_ok: bool8 = trim_scratch_buffer_if_oversized::<LocalSlotInfo>(pool, locals, 16u64) && trim_scratch_buffer_if_oversized::<ExprStackFrame>(
+                            pool,
+                            estack,
+                            32u64
+                        ) && trim_scratch_buffer_if_oversized::<|ir|::ChiRange>(pool, swork, 16u64) && trim_scratch_buffer_if_oversized::<u32>(
+                            pool,
+                            mqueue,
+                            16u64
+                        ) && trim_scratch_buffer_if_oversized::<|ir|::ChiRange>(pool, squeue, 16u64) && trim_scratch_buffer_if_oversized::<u32>(
+                            pool,
+                            equeue,
+                            32u64
+                        );
+                        match !trim_ok {
+                            true -> |checks|::refusal_at(|checks|::REFUSAL_ALLOCATION_FAILED, idx_u32, machine_row.origin),
+                            false ->
+                                match |dynamic_buffer|::push_in_place::<|ir|::ChiRange>(swork, machine_row.body_stmts) {
+                                    false -> |checks|::refusal_at(|checks|::REFUSAL_ALLOCATION_FAILED, idx_u32, machine_row.origin),
+                                    true -> {
+                                        let wbudget: u64 = (|ir|::stmts_view(module_ref).length *| 4u64) +| 16u64;
+                                        let step_res: |checks|::ChiRefusal = drain_stmt_worklist(
                                             module_ref,
                                             env_ref,
                                             resolved_nominals,
                                             resolved_machines,
-                                            machines,
+                                            idx_u32,
                                             locals,
                                             estack,
                                             inf_table,
                                             swork,
-                                            machine_index + 1u64
-                                        )
+                                            wbudget
+                                        );
+                                        match step_res.code != |checks|::REFUSAL_OK {
+                                            true -> step_res,
+                                            false ->
+                                                check_each_body(
+                                                    module_ref,
+                                                    env_ref,
+                                                    resolved_nominals,
+                                                    resolved_machines,
+                                                    machines,
+                                                    pool,
+                                                    locals,
+                                                    estack,
+                                                    inf_table,
+                                                    swork,
+                                                    visited_epoch,
+                                                    mqueue,
+                                                    squeue,
+                                                    equeue,
+                                                    machine_index + 1u64
+                                                )
+                                        }
+                                    }
                                 }
-                            }
                         }
                     }
                 }

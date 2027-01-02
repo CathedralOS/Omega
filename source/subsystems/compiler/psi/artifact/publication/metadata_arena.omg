@@ -1,5 +1,6 @@
 use {system}/virtual_memory/virtual_memory.omg;
 use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/page_run_pool.omg as page_pool;
 use machine_provenance.omg as prov;
 use published_entry.omg as entry;
 
@@ -315,4 +316,87 @@ public machine release_scratch<Item [copy]>(
 {
     let { buffer } = move storage;
     |dyn|::release::<Item>(move buffer);
+}
+
+// Per-unit RSS cap for reusable Psi publication/inspection scratch buffers:
+// runs exceeding 64 KiB are recycled through `PageRunPool` between units so
+// one large outlier machine or section cannot pin megabytes of scratch RSS.
+public const SCRATCH_TRIM_THRESHOLD_BYTES: u64 = 65536u64;
+
+public machine create_scratch_pooled<Item [copy]>(
+    pool: @mutable |page_pool|::PageRunPool,
+    length: u64
+) -> ScratchAllocation<Item>
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: ScratchAllocation<Item> = match |page_pool|::acquire_dynamic_buffer::<Item>(pool, length) {
+        |dyn|::CreateOutcome::Failed -> ScratchAllocation::Failed,
+        |dyn|::CreateOutcome::Ok { buffer } -> ScratchAllocation::Ok { storage: ScratchBuffer { buffer: move buffer } }
+    };
+    outcome
+}
+
+public machine create_scratch_zeroed_pooled<Item [copy]>(
+    pool: @mutable |page_pool|::PageRunPool,
+    length: u64
+) -> ScratchAllocation<Item>
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: ScratchAllocation<Item> = match |page_pool|::acquire_dynamic_buffer_zeroed::<Item>(pool, length) {
+        |dyn|::CreateOutcome::Failed -> ScratchAllocation::Failed,
+        |dyn|::CreateOutcome::Ok { buffer } -> ScratchAllocation::Ok { storage: ScratchBuffer { buffer: move buffer } }
+    };
+    outcome
+}
+
+public machine scratch_capacity_bytes<Item [copy]>(
+    storage: @ScratchBuffer<Item>
+) -> u64
+    reaches none
+{
+    |dyn|::capacity::<Item>(@storage.buffer) *| size_of::<Item>()
+}
+
+public machine trim_scratch_if_oversized<Item [copy]>(
+    pool: @mutable |page_pool|::PageRunPool,
+    storage: @mutable ScratchBuffer<Item>,
+    retain_length: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let cap_bytes: u64 = |dyn|::capacity::<Item>(@storage.buffer) *| size_of::<Item>();
+    let outcome: bool8 = match cap_bytes <= SCRATCH_TRIM_THRESHOLD_BYTES {
+        true -> true,
+        false ->
+            match |page_pool|::acquire_dynamic_buffer_zeroed::<Item>(pool, retain_length) {
+                |dyn|::CreateOutcome::Failed -> false,
+                |dyn|::CreateOutcome::Ok { buffer as replacement } -> {
+                    replace_and_recycle_buffer::<Item>(pool, @mutable storage.buffer, move replacement);
+                    true
+                }
+            }
+    };
+    outcome
+}
+
+public machine release_scratch_pooled<Item [copy]>(
+    pool: @mutable |page_pool|::PageRunPool,
+    storage: ScratchBuffer<Item>
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { buffer } = move storage;
+    |page_pool|::recycle_dynamic_buffer::<Item>(pool, move buffer);
+}
+
+machine replace_and_recycle_buffer<Item [copy]>(
+    pool: @mutable |page_pool|::PageRunPool,
+    slot: @mutable |dyn|::DynamicBuffer<Item>,
+    replacement: |dyn|::DynamicBuffer<Item>
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let old_buffer: |dyn|::DynamicBuffer<Item> = move $slot;
+    $slot = move replacement;
+    |page_pool|::recycle_dynamic_buffer::<Item>(pool, move old_buffer);
 }

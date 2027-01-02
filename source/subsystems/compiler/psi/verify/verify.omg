@@ -6606,6 +6606,7 @@ machine run_wire_bodies_and_v24_admission(
         blk_cursor: u64,
         op_cursor: u64,
         edge_cap: u64,
+        baseline_edge_cap: u64,
         arena: @mutable |verify_arena|::WireCfgAndAdmissionArena
     ) -> BodyAudit
         requires m_idx <= active_machines.length
@@ -6633,7 +6634,8 @@ machine run_wire_bodies_and_v24_admission(
                 );
                 match !res.ok {
                     true -> BodyAudit::Refused { reason: res.refusal },
-                    false ->
+                    false -> {
+                        let next_edge_cap: u64 = |verify_arena|::trim_wire_cfg_edges_if_oversized(arena, baseline_edge_cap);
                         verify_all_wire_machines(
                             semantic,
                             active_machines,
@@ -6642,9 +6644,11 @@ machine run_wire_bodies_and_v24_admission(
                             m_idx + 1u64,
                             res.blocks_written,
                             res.ops_written,
-                            max_u64(edge_cap, res.edges_used),
+                            max_u64(next_edge_cap, 1u64),
+                            baseline_edge_cap,
                             arena
                         )
+                    }
                 }
             }
         };
@@ -6852,7 +6856,7 @@ machine run_wire_bodies_and_v24_admission(
     ) -> BodyAudit {
         init_v24_sync_tables(active_bm, active_m, arena);
         let contained_mode: bool8 = policy.admission_mode in |refusals|::VerifyAdmissionMode::Contained;
-        let wire_res: BodyAudit = verify_all_wire_machines(semantic_slice, active_m, active_bm, contained_mode, 0u64, 0u64, 0u64, init_edges, arena);
+        let wire_res: BodyAudit = verify_all_wire_machines(semantic_slice, active_m, active_bm, contained_mode, 0u64, 0u64, 0u64, init_edges, init_edges, arena);
         let outcome: BodyAudit = match wire_res {
             BodyAudit::Refused { reason } -> BodyAudit::Refused { reason: reason },
             BodyAudit::Checked { machine_count, block_count, operation_count } -> {

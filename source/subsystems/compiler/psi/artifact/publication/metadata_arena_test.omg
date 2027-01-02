@@ -1,0 +1,72 @@
+// Positive and negative twins for `PageRunPool`-backed `ScratchBuffer`
+// acquisition, >64 KiB outlier trimming, and pool recycling.
+
+use metadata_arena.omg as meta;
+use {system}/virtual_memory/virtual_memory.omg;
+use {system}/virtual_memory/page_run_pool.omg as page_pool;
+
+public trait MetadataArenaTests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
+machine expect(
+    condition: bool8
+)
+    crashes? Trap
+    reaches none
+    ensures condition
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_metadata_scratch_pool_and_trim()
+    satisfies MetadataArenaTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable pool: |page_pool|::PageRunPool = |page_pool|::create_default();
+    match |meta|::create_scratch_zeroed_pooled::<u8>(@mutable pool, 4096u64) {
+        |meta|::ScratchAllocation::Failed -> {
+            |page_pool|::release(move pool);
+            crash Trap;
+        },
+        |meta|::ScratchAllocation::Ok { storage as initial } -> {
+            mutable scratch: |meta|::ScratchBuffer<u8> = move initial;
+            let cap_small: u64 = |meta|::scratch_capacity_bytes::<u8>(@scratch);
+            expect(cap_small >= 4096u64 && cap_small <= |meta|::SCRATCH_TRIM_THRESHOLD_BYTES);
+
+            // Below threshold: trim is a zero-syscall no-op.
+            expect(|meta|::trim_scratch_if_oversized::<u8>(@mutable pool, @mutable scratch, 4096u64));
+            expect(|meta|::scratch_capacity_bytes::<u8>(@scratch) == cap_small);
+            expect(|page_pool|::stats(@pool).recycled == 0u64);
+
+            // Grow past 64 KiB outlier ceiling (128 KiB), then trim back to 4 KiB.
+            expect(|meta|::ensure_scratch_len_zeroed::<u8>(@mutable scratch, 131072u64));
+            expect(|meta|::scratch_capacity_bytes::<u8>(@scratch) >= 131072u64);
+            expect(|meta|::trim_scratch_if_oversized::<u8>(@mutable pool, @mutable scratch, 4096u64));
+            expect(|meta|::scratch_capacity_bytes::<u8>(@scratch) <= |meta|::SCRATCH_TRIM_THRESHOLD_BYTES);
+            expect(|page_pool|::stats(@pool).recycled >= 1u64);
+
+            // Releasing and re-acquiring the same size class hits the pool cleanly.
+            |meta|::release_scratch_pooled::<u8>(@mutable pool, move scratch);
+            match |meta|::create_scratch_zeroed_pooled::<u8>(@mutable pool, 4096u64) {
+                |meta|::ScratchAllocation::Failed -> {
+                    |page_pool|::release(move pool);
+                    crash Trap;
+                },
+                |meta|::ScratchAllocation::Ok { storage as reused } -> {
+                    expect(|page_pool|::stats(@pool).hits >= 1u64);
+                    |meta|::release_scratch_pooled::<u8>(@mutable pool, move reused);
+                }
+            };
+        }
+    };
+    |page_pool|::release(move pool);
+}

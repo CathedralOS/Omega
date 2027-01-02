@@ -1039,3 +1039,123 @@ public machine test_adversarial_reach_secret_simd_cycle_refusals()
 
     |env|::release_receiving_environment(move environment);
 }
+
+machine build_chain_module(
+    machine_count: u32,
+    close_cycle: bool8
+) -> |ir|::ChiModule
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable module: |ir|::ChiModule = alloc_module();
+    let origin: |vocab|::ChiOrigin = |vocab|::origin_none();
+    let unit_type_id: u32 = |builder|::module_add_type(@mutable module, |builder|::make_type_unit()).id;
+    let ret_unit: u32 = |builder|::module_add_stmt(@mutable module, |builder|::make_stmt_return(0u32, origin)).id;
+    let ret_arr: [u32; 1] = [ret_unit];
+    let leaf_body: |ir|::ChiRange = |builder|::module_add_stmt_list(@mutable module, @ret_arr[..]).range;
+    add_chain_machines(@mutable module, unit_type_id, leaf_body, origin, machine_count, close_cycle, 0u32);
+    move module
+
+    machine add_chain_machines(
+        module_mut: @mutable |ir|::ChiModule,
+        unit_tid: u32,
+        leaf_body_range: |ir|::ChiRange,
+        orig: |vocab|::ChiOrigin,
+        total: u32,
+        with_back_edge: bool8,
+        index: u32
+    )
+        requires index <= total
+        terminates by ((total - index) as u64)
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        let has_next: bool8 = index < total;
+        match has_next {
+            false -> {},
+            true -> {
+                let digit_a: u8 = (((index / 10u32) % 10u32) as u8) + 48u8;
+                let digit_b: u8 = ((index % 10u32) as u8) + 48u8;
+                let name_bytes: [u8; 5] = [99u8, 104u8, 95u8, digit_a, digit_b];
+                let name_id: u32 = |builder|::module_intern_string(module_mut, @name_bytes[..]).id;
+                let has_next_call: bool8 = (index + 1u32) < total || with_back_edge;
+                let body_range: |ir|::ChiRange = match has_next_call {
+                    false -> leaf_body_range,
+                    true -> {
+                        let callee_idx: u32 = match (index + 1u32) < total {
+                            true -> index + 1u32,
+                            false -> 0u32
+                        };
+                        let call_expr: u32 = |builder|::module_add_expr(
+                            module_mut,
+                            |builder|::make_expr_call(|vocab|::CALL_TARGET_LOCAL_MACHINE, callee_idx, |ir|::ChiRange { start: 0u32, count: 0u32 }, orig)
+                        ).id;
+                        let expr_stmt: u32 = |builder|::module_add_stmt(module_mut, |builder|::make_stmt_expr(call_expr, orig)).id;
+                        let ret_stmt: u32 = |builder|::module_add_stmt(module_mut, |builder|::make_stmt_return(0u32, orig)).id;
+                        let stmts: [u32; 2] = [expr_stmt, ret_stmt];
+                        |builder|::module_add_stmt_list(module_mut, @stmts[..]).range
+                    }
+                };
+                expect(|builder|::module_add_machine(
+                    module_mut,
+                    |ir|::ChiMachine {
+                        name: name_id,
+                        is_public: index == 0u32,
+                        parent_machine: 0u32,
+                        parameters: |ir|::ChiRange { start: 0u32, count: 0u32 },
+                        return_type: unit_tid,
+                        requires_props: |ir|::ChiRange { start: 0u32, count: 0u32 },
+                        ensures_props: |ir|::ChiRange { start: 0u32, count: 0u32 },
+                        reaches_services: |ir|::ChiRange { start: 0u32, count: 0u32 },
+                        crashes_causes: |ir|::ChiRange { start: 0u32, count: 0u32 },
+                        ranking_tag: |vocab|::RANKING_NONE,
+                        ranking_term: 0u32,
+                        ranking_terms: |ir|::ChiRange { start: 0u32, count: 0u32 },
+                        body_stmts: body_range,
+                        origin: orig
+                    }
+                ).ok);
+            }
+        };
+        transition has_next {
+            true -> add_chain_machines(module_mut, unit_tid, leaf_body_range, orig, total, with_back_edge, index + 1u32),
+            false -> {}
+        }
+    }
+}
+
+// Positive + fail-closed negative twins for epoch-reused call-graph cycle
+// checking across 12 unranked machines (verifies clean epoch reuse without
+// stale visited marks and fail-closed rejection on multi-hop unranked cycle).
+public machine test_chi_epoch_cycle_check_twins()
+    satisfies ChiAdmissionTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let environment: |env|::ReceivingEnvironment = alloc_env(101u64);
+    let acyclic_module: |ir|::ChiModule = build_chain_module(12u32, false);
+    match |admission|::admit_external_chi(move acyclic_module, @environment) {
+        |admission|::ChiAdmissionOutcome::Admitted { chi } -> {
+            |admission|::release_admitted_chi(move chi);
+        },
+        |admission|::ChiAdmissionOutcome::Refused { module as rej, refusal as _ } -> {
+            |ir|::release_chi_module(move rej);
+            |env|::release_receiving_environment(move environment);
+            crash Trap;
+        }
+    };
+
+    let cyclic_module: |ir|::ChiModule = build_chain_module(12u32, true);
+    match |admission|::admit_external_chi(move cyclic_module, @environment) {
+        |admission|::ChiAdmissionOutcome::Admitted { chi } -> {
+            |admission|::release_admitted_chi(move chi);
+            |env|::release_receiving_environment(move environment);
+            crash Trap;
+        },
+        |admission|::ChiAdmissionOutcome::Refused { module as rej, refusal } -> {
+            expect(refusal.code == |checks|::REFUSAL_UNRANKED_CYCLE);
+            |ir|::release_chi_module(move rej);
+        }
+    };
+    |env|::release_receiving_environment(move environment);
+}

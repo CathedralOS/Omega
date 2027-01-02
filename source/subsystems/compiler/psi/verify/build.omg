@@ -2,6 +2,7 @@ use {system}/virtual_memory/virtual_memory.omg;
 use {omega}/build/dependency.omg;
 use verify_test.omg;
 use semantic_and_debug_test.omg;
+use verify_arena_test.omg;
 
 machine bytes_eq(
     left: @[u8],
@@ -78,6 +79,7 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../execution-inputs" }));
     _ = builder.tests.group::<|verify_test|::PsiVerifyTests::run, |verify_test|::with_verify_test_buffers>();
     _ = builder.tests.group::<|semantic_and_debug_test|::SemanticAndDebugVerifyTests::run>();
+    _ = builder.tests.group::<|verify_arena_test|::VerifyArenaTests::run>();
     // End-to-end 2,050-machine and 1,030-machine directory publication exceeds
     // the Psi interpreter's default 100M work allowance (same as
     // `tests/compiler/program_size/build.omg`). Opt in via `--build-args large-scale`

@@ -1389,6 +1389,25 @@ machine encode_machines(
     }
 }
 
+// Tight O(1) lower-bound estimate of encoded `CHI\0` v1 bytes across all
+// module tables so `encode_chi_module` reserves output capacity in one step
+// instead of triggering repeated doubling `mmap`/`memcpy`/`munmap` cycles.
+public machine estimate_encoded_bytes(
+    module: @|ir|::ChiModule
+) -> u64
+    reaches none
+{
+    let header_and_counts: u64 = 56u64;
+    let strings_est: u64 = |ir|::string_bytes_view(module).length +| (|ir|::strings_view(module).length *| 4u64);
+    let types_est: u64 = |ir|::types_view(module).length *| 5u64;
+    let nominals_est: u64 = (|ir|::local_nominals_view(module).length *| 12u64) +| (|ir|::record_fields_view(module).length *| 8u64) +| (|ir|::sum_cases_view(module).length *| 8u64);
+    let imports_est: u64 = (|ir|::imported_nominals_view(module).length *| 18u64) +| (|ir|::type_args_view(module).length *| 4u64) +| (|ir|::imported_machines_view(module).length *| 26u64) +| (|ir|::params_view(module).length *| 9u64) +| (|ir|::reaches_view(module).length *| 4u64);
+    let logic_est: u64 = (|ir|::terms_view(module).length *| 6u64) +| (|ir|::props_view(module).length *| 6u64);
+    let bodies_est: u64 = (|ir|::exprs_view(module).length *| 10u64) +| (|ir|::field_inits_view(module).length *| 8u64) +| (|ir|::expr_args_view(module).length *| 4u64) +| (|ir|::stmts_view(module).length *| 10u64) +| (|ir|::match_arms_view(module).length *| 10u64) +| (|ir|::stmt_lists_view(module).length *| 4u64);
+    let machines_est: u64 = (|ir|::machines_view(module).length *| 40u64) +| (|ir|::prop_lists_view(module).length *| 4u64) +| |ir|::crash_lists_view(module).length +| (|ir|::ranking_terms_view(module).length *| 4u64);
+    header_and_counts +| strings_est +| types_est +| nominals_est +| imports_est +| logic_est +| bodies_est +| machines_est
+}
+
 public machine encode_chi_module(
     module: @|ir|::ChiModule,
     output: @mutable |dynamic_buffer|::DynamicBuffer<u8>
@@ -1396,11 +1415,12 @@ public machine encode_chi_module(
     reaches |virtual_memory|::OsPageMemory
 {
     |dynamic_buffer|::clear::<u8>(output);
+    let estimated_bytes: u64 = estimate_encoded_bytes(module);
     let magic: [u8; 4] = [67u8, 72u8, 73u8, 0u8];
-    let header_ok: bool8 = |dynamic_buffer|::extend_bytes_in_place(output, @magic[..]) && push_u32(output, CHI_WIRE_VERSION) && push_u32(
+    let header_ok: bool8 = |dynamic_buffer|::ensure_capacity_bytes_in_place(output, estimated_bytes) && |dynamic_buffer|::extend_bytes_in_place(
         output,
-        CHI_WIRE_FLAGS_NONE
-    );
+        @magic[..]
+    ) && push_u32(output, CHI_WIRE_VERSION) && push_u32(output, CHI_WIRE_FLAGS_NONE);
     let outcome: ChiEncodeResult = match header_ok {
         false -> ChiEncodeResult { status: ENCODE_ERR_ALLOCATION, bytes_written: 0u64 },
         true -> {

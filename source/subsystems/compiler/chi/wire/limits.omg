@@ -28,30 +28,33 @@ public data ChiDecodeLimits [copy] {
     max_list_items: u32;
 }
 
+// Matches `source-rust/subsystems/compiler/chi/src/wire/limits.rs` 1:1 so
+// Stage 3 self-hosting modules (>65,536 symbols, >16 MiB strings, >16,384
+// machines) decode under the same default budgets as the Rust oracle.
 public machine default_decode_limits(
 ) -> ChiDecodeLimits
     reaches none
 {
     ChiDecodeLimits {
         max_total_bytes: 67108864u64,
-        max_strings: 65536u32,
-        max_string_bytes: 65536u32,
-        max_total_string_bytes: 16777216u64,
-        max_types: 65536u32,
-        max_local_nominals: 16384u32,
-        max_fields_per_nominal: 4096u32,
-        max_cases_per_nominal: 4096u32,
-        max_imported_nominals: 16384u32,
-        max_type_args: 256u32,
-        max_imported_machines: 16384u32,
-        max_params: 256u32,
-        max_reaches: 256u32,
-        max_terms: 131072u32,
-        max_props: 131072u32,
-        max_exprs: 262144u32,
-        max_stmts: 262144u32,
-        max_arms_per_match: 4096u32,
-        max_machines: 16384u32,
+        max_strings: 1000000u32,
+        max_string_bytes: 1048576u32,
+        max_total_string_bytes: 33554432u64,
+        max_types: 1000000u32,
+        max_local_nominals: 250000u32,
+        max_fields_per_nominal: 65536u32,
+        max_cases_per_nominal: 65536u32,
+        max_imported_nominals: 250000u32,
+        max_type_args: 65536u32,
+        max_imported_machines: 250000u32,
+        max_params: 65536u32,
+        max_reaches: 65536u32,
+        max_terms: 2000000u32,
+        max_props: 2000000u32,
+        max_exprs: 4000000u32,
+        max_stmts: 4000000u32,
+        max_arms_per_match: 65536u32,
+        max_machines: 250000u32,
         max_list_items: 65536u32
     }
 }
