@@ -2288,6 +2288,165 @@ public machine test_dirty_mut_param_jump_and_tail_call_exit_twins()
     check_dirty_mut_param_edge_restoration(|edges|::DEST_NO_NORMAL, |lpir|::OP_PARAM, false);
 }
 
+// Dirty `@mutable` parameter loaded via `OP_LOAD_LOCAL` and passed to `TERM_TAIL_CALL`
+// (`bubble_sort` `j_bump` / `i_bump` shape):
+// - mode 0 (POSITIVE): `OP_LOAD_LOCAL` is the final instruction before `TERM_TAIL_CALL(load)` with `DEST_RETURN` `OP_PARAM` obligation.
+// - mode 1 (POSITIVE): `OP_LOAD_LOCAL` followed by a pure extra-argument `OP_CONST_UINT` before `TERM_TAIL_CALL(load, extra)`.
+// - mode 2 (NEGATIVE): missing `OBL_EXECUTABLE_MEMBERSHIP` edge obligation -> CHECK_REFUSAL_DOMAIN_RESTORATION.
+// - mode 3 (NEGATIVE): `DEST_BLOCK` instead of `DEST_RETURN` on `TERM_TAIL_CALL` edge -> CHECK_REFUSAL_DOMAIN_RESTORATION.
+// - mode 4 (NEGATIVE): intervening `OP_FIELD_WRITE` after `OP_LOAD_LOCAL` before `TERM_TAIL_CALL` -> CHECK_REFUSAL_DOMAIN_RESTORATION.
+// - mode 5 (NEGATIVE): intervening `OP_FIELD_READ` consuming the loaded param before `TERM_TAIL_CALL` -> CHECK_REFUSAL_DOMAIN_RESTORATION.
+// - mode 6 (NEGATIVE): owned non-param local loaded into `TERM_TAIL_CALL` -> CHECK_REFUSAL_DOMAIN_RESTORATION.
+machine check_dirty_mut_param_tail_call_load(
+    mode: u8,
+    expect_ok: bool8
+)
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable program: |lpir|::LoweredProgram = make_program();
+    build_and_run_dirty_mut_param_tail_call_load(@mutable program, mode, expect_ok);
+    |lpir|::lowered_program_release(move program);
+}
+
+machine build_and_run_dirty_mut_param_tail_call_load(
+    program: @mutable |lpir|::LoweredProgram,
+    mode: u8,
+    expect_ok: bool8
+)
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    |lpir|::init_lowered_program(program);
+    |fixture_types|::seed(@mutable program.types);
+    let record_sym: u32 = 10u32;
+    let record_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, record_sym, 0u32, 0u32);
+    let mut_record_ty: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, record_ty);
+    |lpir|::set_record_at(program, 9u64, |lpir|::SourceRecord::Fields { first: 0u32, count: 2u32 });
+    _ = |lpir|::set_fields_at(program, 0u64, |lpir|::SourceField { symbol: 12u32, type_id: |types|::TYPE_U64,.. });
+    _ = |lpir|::set_fields_at(program, 1u64, |lpir|::SourceField { symbol: 13u32, type_id: |types|::TYPE_U64,.. });
+    program.field_count = 2u64;
+
+    let target_is_param: bool8 = mode != 6u8;
+    let target_ty: u32 = match target_is_param {
+        true -> mut_record_ty,
+        false -> record_ty
+    };
+    let delta_local: u32 = |lpir|::append_local(program, 5u32, |types|::TYPE_U64, true, false);
+    let target_local: u32 = |lpir|::append_local(program, 4u32, target_ty, target_is_param, !target_is_param);
+    let entry_block: u32 = |lpir|::append_block(program);
+    |lpir|::begin_block_insts(program, entry_block);
+    match target_is_param {
+        false -> {
+            let zeroed_rec: u32 = |lpir|::append_inst(program, entry_block, |lpir|::OP_ESTABLISH_ZEROED_STRUCTURAL, record_ty, 0u32, 0u32, 0u64);
+            _ = |lpir|::append_inst(program, entry_block, |lpir|::OP_STORE_LOCAL, record_ty, target_local, zeroed_rec, 0u64);
+        },
+        true -> {}
+    };
+    let recv_val: u32 = |lpir|::append_inst(program, entry_block, |lpir|::OP_LOAD_LOCAL, target_ty, target_local, 0u32, 0u64);
+    let delta_val: u32 = |lpir|::append_inst(program, entry_block, |lpir|::OP_PARAM, |types|::TYPE_U64, delta_local, 0u32, 0u64);
+    _ = |lpir|::append_inst(program, entry_block, |lpir|::OP_FIELD_WRITE, |types|::TYPE_U64, recv_val, delta_val, 0u64);
+    let tail_arg_load: u32 = |lpir|::append_inst(program, entry_block, |lpir|::OP_LOAD_LOCAL, target_ty, target_local, 0u32, 0u64);
+    let extra_arg: u32 = match {
+        mode == 1u8 -> |lpir|::append_inst(program, entry_block, |lpir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 1u64),
+        mode == 4u8 -> {
+            let zero_fix: u32 = |lpir|::append_inst(program, entry_block, |lpir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+            _ = |lpir|::append_inst(program, entry_block, |lpir|::OP_FIELD_WRITE, |types|::TYPE_U64, recv_val, zero_fix, 0u64);
+            0u32
+        },
+        mode == 5u8 -> {
+            _ = |lpir|::append_inst(program, entry_block, |lpir|::OP_FIELD_READ, |types|::TYPE_U64, tail_arg_load, 0u32, 0u64);
+            0u32
+        },
+        _ -> 0u32
+    };
+    let arg_start: u32 = 0u32;
+    require_ok(|lpir|::append_arg(program, tail_arg_load));
+    let arg_count: u32 = match extra_arg != 0u32 {
+        true -> {
+            require_ok(|lpir|::append_arg(program, extra_arg));
+            2u32
+        },
+        false -> 1u32
+    };
+    |lpir|::set_block_terminator(program, entry_block, |lpir|::TERM_TAIL_CALL, 2u32, arg_start, arg_count, 0u32);
+
+    let param_count: u32 = match target_is_param {
+        true -> 2u32,
+        false -> 1u32
+    };
+    require_ok(|lpir|::append_machine(
+        program,
+        |fixture|::row(1u32, |types|::TYPE_UNIT, |fixture|::frame(0u32, param_count, 2u32), |fixture|::block_range(0u32, entry_block, 1u32))
+    ) != 0u32);
+    let inv_prop: u32 = observation_goal(@mutable program.symbolic_catalog.contract_props, |arena_work|::CATALOG_PLACE_ID_SELF_BASE);
+    require_ok(inv_prop != 0u32);
+    require_ok(|dynamic_buffer|::push_in_place::<|sym_tables|::DataInvariantRow>(
+        @mutable program.symbolic_catalog.data_invariants,
+        |sym_tables|::DataInvariantRow { type_id: record_sym, prop_id: inv_prop, flags: 0u32, .. }
+    ));
+    let inv_goal: u32 = observation_goal(@mutable program.wave_tables.body_props, target_local);
+    require_ok(inv_goal != 0u32);
+    let empty_disps: [|edges|::Disposition; 0] = [];
+    let edge_dest: u8 = match mode == 3u8 {
+        true -> |edges|::DEST_BLOCK,
+        false -> |edges|::DEST_RETURN
+    };
+    let edge_id: u32 = |edges|::edge_table_push(
+        @mutable program.wave_tables.edges,
+        entry_block,
+        |edges|::Destination { kind: edge_dest, block_id: 0u64 },
+        @empty_disps[..],
+        0u32
+    );
+    require_ok(edge_id != 0u32);
+    let obl_count: u32 = match mode == 2u8 {
+        true -> 0u32,
+        false -> {
+            require_ok(|obligations|::obligation_table_push(
+                @mutable program.wave_tables.obligations,
+                |obligations|::ObligationRow {
+                    kind: |obligations|::OBL_EXECUTABLE_MEMBERSHIP,
+                    primary_id: edge_id as u64,
+                    secondary_id: record_sym as u64,
+                    aux_tag: |lpir|::OP_PARAM,
+                    aux_id: inv_goal as u64,
+                    created_at: |obligations|::ProgramPoint {
+                        kind: |obligations|::PT_EDGE,
+                        primary_id: edge_id as u64,
+                        action_ordinal: 0u32
+                    }
+                }
+            ) != 0u32);
+            1u32
+        }
+    };
+    require_ok(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineWaveSpan>(
+        @mutable program.wave_tables.machine_spans,
+        |sym_tables|::MachineWaveSpan {
+            machine_id: 1u32,
+            obligation_start: 0u32,
+            obligation_len: obl_count,
+            ..
+        }
+    ));
+    run_loan_phase_expect(@$program, expect_ok, |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION);
+}
+
+public machine test_dirty_mut_param_tail_call_load_twins()
+    satisfies FrameLoanTests::run
+    crashes? Trap
+    reaches |vm|::OsPageMemory
+{
+    check_dirty_mut_param_tail_call_load(0u8, true);
+    check_dirty_mut_param_tail_call_load(1u8, true);
+    check_dirty_mut_param_tail_call_load(2u8, false);
+    check_dirty_mut_param_tail_call_load(3u8, false);
+    check_dirty_mut_param_tail_call_load(4u8, false);
+    check_dirty_mut_param_tail_call_load(5u8, false);
+    check_dirty_mut_param_tail_call_load(6u8, false);
+}
+
 // reindex passes the copied owner and the entire mutable program to link.
 machine check_reindex(
     program: @mutable |lpir|::LoweredProgram,

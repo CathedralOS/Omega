@@ -2020,6 +2020,19 @@ machine map_local_to_slot(
     terminal_result
 }
 
+machine slot_from_root_local(
+    root_local: u32,
+    local_count: u64
+) -> u64
+    reaches none
+{
+    let terminal_result: u64 = match root_local > 0u32 && ((root_local - 1u32) as u64) < local_count {
+        true -> (root_local - 1u32) as u64,
+        false -> local_count
+    };
+    terminal_result
+}
+
 // ============================================================================
 // Step E: Enclosing Record `data ... requires` Evaluator (`DataInvariantRow`)
 // ============================================================================
@@ -4819,19 +4832,16 @@ machine build_provenance_and_loans(
         ok
     }
 
-    machine mark_local_written(
+    machine mark_local_slot_written(
         local_bounds: @mutable |dynamic_buffer|::DynamicBuffer<LocalBoundSlot>,
-        root_local: u32,
-        l_start: u64,
-        l_count: u64
+        local_slot: u64
     )
         reaches none
     {
-        let rslot: u64 = map_local_to_slot(root_local, l_start, l_count);
         let lb_mut: @mutable [LocalBoundSlot] = |dynamic_buffer|::as_mut_slice::<LocalBoundSlot>(local_bounds);
-        match root_local != 0u32 && rslot < lb_mut.length {
+        match local_slot < lb_mut.length {
             true -> {
-                lb_mut[rslot].has_write = 1u8;
+                lb_mut[local_slot].has_write = 1u8;
             },
             false -> {}
         };
@@ -4842,7 +4852,6 @@ machine build_provenance_and_loans(
         vlinks: @[LoanLinkRow],
         owner_id: u32,
         local_bounds: @mutable |dynamic_buffer|::DynamicBuffer<LocalBoundSlot>,
-        l_start: u64,
         l_count: u64,
         cursor: u64
     ) -> bool8
@@ -4857,11 +4866,11 @@ machine build_provenance_and_loans(
                 match row.owner_id == owner_id && row.loan_id > 0u32 && ((row.loan_id - 1u32) as u64) < loans.length {
                     true -> {
                         let loan_root: u32 = loans[(row.loan_id - 1u32) as u64].root_local;
-                        mark_local_written(local_bounds, loan_root, l_start, l_count);
+                        mark_local_slot_written(local_bounds, slot_from_root_local(loan_root, l_count));
                     },
                     false -> {}
                 };
-                mark_linked_loan_roots_written(loans, vlinks, owner_id, local_bounds, l_start, l_count, cursor + 1u64)
+                mark_linked_loan_roots_written(loans, vlinks, owner_id, local_bounds, l_count, cursor + 1u64)
             }
         };
         done
@@ -4875,7 +4884,6 @@ machine build_provenance_and_loans(
         offset: u64,
         inst_base: u64,
         inst_span: u64,
-        l_start: u64,
         l_count: u64,
         buffers: @MachineLoanBuffers,
         local_bounds: @mutable |dynamic_buffer|::DynamicBuffer<LocalBoundSlot>
@@ -4903,7 +4911,7 @@ machine build_provenance_and_loans(
                     true -> {
                         match arg_idx < rl_ro.length && rl_ro[arg_idx] != 0u32 {
                             true -> {
-                                mark_local_written(local_bounds, rl_ro[arg_idx], l_start, l_count);
+                                mark_local_slot_written(local_bounds, slot_from_root_local(rl_ro[arg_idx], l_count));
                             },
                             false -> {}
                         };
@@ -4914,7 +4922,6 @@ machine build_provenance_and_loans(
                                     |dynamic_buffer|::as_slice::<LoanLinkRow>(@buffers.val_loan_links),
                                     u64_to_u32_clamped(arg_idx +| 1u64),
                                     local_bounds,
-                                    l_start,
                                     l_count,
                                     0u64
                                 );
@@ -4924,7 +4931,7 @@ machine build_provenance_and_loans(
                     },
                     false -> {}
                 };
-                mark_mutable_call_args_written(program, insts, arg_start, arg_len, offset + 1u64, inst_base, inst_span, l_start, l_count, buffers, local_bounds)
+                mark_mutable_call_args_written(program, insts, arg_start, arg_len, offset + 1u64, inst_base, inst_span, l_count, buffers, local_bounds)
             }
         };
         done
@@ -4935,7 +4942,6 @@ machine build_provenance_and_loans(
         vlinks: @[LoanLinkRow],
         owner_id: u32,
         lb_ro: @[LocalBoundSlot],
-        l_start: u64,
         l_count: u64,
         cursor: u64
     ) -> bool8
@@ -4954,14 +4960,14 @@ machine build_provenance_and_loans(
                             true -> true,
                             false -> {
                                 let loan_root: u32 = loans[(row.loan_id - 1u32) as u64].root_local;
-                                let rslot: u64 = map_local_to_slot(loan_root, l_start, l_count);
+                                let rslot: u64 = slot_from_root_local(loan_root, l_count);
                                 loan_root == 0u32 || rslot >= lb_ro.length || lb_ro[rslot].has_write != 0u8
                             }
                         }
                 };
                 match hit {
                     true -> true,
-                    false -> any_linked_loan_root_written(loans, vlinks, owner_id, lb_ro, l_start, l_count, cursor + 1u64)
+                    false -> any_linked_loan_root_written(loans, vlinks, owner_id, lb_ro, l_count, cursor + 1u64)
                 }
             }
         };
@@ -5217,7 +5223,7 @@ machine build_provenance_and_loans(
                                         let is_deref_store: bool8 = loc_is_ref && inst.type_id != loc.type_id;
                                         match emit_loans && (loc.is_mutable || is_deref_store) {
                                             true -> {
-                                                mark_local_written(local_bounds, inst.arg_a, l_start, l_count);
+                                                mark_local_slot_written(local_bounds, lslot);
                                             },
                                             false -> {}
                                         };
@@ -5405,7 +5411,7 @@ machine build_provenance_and_loans(
                                         let recv_clean: bool8 = match !links_ok || src_acc == ACCESS_WRITE {
                                             true -> false,
                                             false -> {
-                                                let rslot: u64 = map_local_to_slot(src_rl, l_start, l_count);
+                                                let rslot: u64 = slot_from_root_local(src_rl, l_count);
                                                 let is_clean_immutable_param: bool8 = match src_rl != 0u32 && rslot < l_count {
                                                     true -> {
                                                         let rloc: |lp_ir|::LoweredLocal = locals[l_start + rslot];
@@ -5433,7 +5439,6 @@ machine build_provenance_and_loans(
                                                                             |dynamic_buffer|::as_slice::<LoanLinkRow>(@buffers.val_loan_links),
                                                                             u64_to_u32_clamped(src_idx +| 1u64),
                                                                             lb_ro,
-                                                                            l_start,
                                                                             l_count,
                                                                             0u64
                                                                         )
@@ -5784,7 +5789,7 @@ machine build_provenance_and_loans(
                                 };
                                 match emit_loans && (loan_acc == ACCESS_MUTABLE || loan_acc == ACCESS_WRITE) && src_rl != 0u32 {
                                     true -> {
-                                        mark_local_written(local_bounds, src_rl, l_start, l_count);
+                                        mark_local_slot_written(local_bounds, slot_from_root_local(src_rl, l_count));
                                     },
                                     false -> {}
                                 };
@@ -5871,7 +5876,7 @@ machine build_provenance_and_loans(
                                 };
                                 match emit_loans && (loan_acc == ACCESS_MUTABLE || loan_acc == ACCESS_WRITE) && addr_rl != 0u32 {
                                     true -> {
-                                        mark_local_written(local_bounds, addr_rl, l_start, l_count);
+                                        mark_local_slot_written(local_bounds, slot_from_root_local(addr_rl, l_count));
                                     },
                                     false -> {}
                                 };
@@ -6080,7 +6085,7 @@ machine build_provenance_and_loans(
                                         let rl_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@buffers.val_root_local);
                                         match dst_idx < rl_ro.length && rl_ro[dst_idx] != 0u32 {
                                             true -> {
-                                                mark_local_written(local_bounds, rl_ro[dst_idx], l_start, l_count);
+                                                mark_local_slot_written(local_bounds, slot_from_root_local(rl_ro[dst_idx], l_count));
                                             },
                                             false -> {}
                                         };
@@ -6091,7 +6096,6 @@ machine build_provenance_and_loans(
                                                     |dynamic_buffer|::as_slice::<LoanLinkRow>(@buffers.val_loan_links),
                                                     u64_to_u32_clamped(dst_idx +| 1u64),
                                                     local_bounds,
-                                                    l_start,
                                                     l_count,
                                                     0u64
                                                 );
@@ -6114,7 +6118,6 @@ machine build_provenance_and_loans(
                                             0u64,
                                             inst_base,
                                             inst_span,
-                                            l_start,
                                             l_count,
                                             @$buffers,
                                             local_bounds
@@ -6183,7 +6186,6 @@ machine build_provenance_and_loans(
                                             0u64,
                                             inst_base,
                                             inst_span,
-                                            l_start,
                                             l_count,
                                             @$buffers,
                                             local_bounds
@@ -9348,6 +9350,7 @@ machine verify_ownership_and_restoration(
         site_block: u32,
         site_inst: u32,
         root_type_id: u32,
+        is_param: bool8,
         paths: @[PathNodeRow],
         writes: @[FieldWriteRecord],
         local_slot: u32
@@ -9360,6 +9363,8 @@ machine verify_ownership_and_restoration(
             true -> count_type_invariant_clauses(invariants, data_sym, 0u64, 0u64),
             false -> 0u64
         };
+        let root_ref_access: u8 = type_ref_access(program, root_type_id);
+        let is_mut_ref_param: bool8 = is_param && (root_ref_access == ACCESS_MUTABLE || root_ref_access == ACCESS_WRITE);
         let outcome: bool8 = match expected == 0u64 {
             true -> false,
             false ->
@@ -9401,6 +9406,8 @@ machine verify_ownership_and_restoration(
                                             load,
                                             0u64
                                         ) == expected,
+                                    is_mut_ref_param && block.terminator_kind == |lp_ir|::TERM_TAIL_CALL && tail_call_consumes_param_load(program, insts, block, site_inst, load, last) ->
+                                        count_tail_call_param_clauses(obligations, edges, first, end, goals, site_block, data_sym, 0u64) >= expected,
                                     _ -> false
                                 }
                             }
@@ -9409,6 +9416,117 @@ machine verify_ownership_and_restoration(
                 }
         };
         outcome
+
+        machine arg_slice_contains(
+            program: @|lp_ir|::LoweredProgram,
+            start: u64,
+            remaining: u64,
+            target: u32
+        ) -> bool8
+            terminates by remaining
+            reaches none
+        {
+            let found: bool8 = match {
+                remaining == 0u64 -> false,
+                start >= program.args.length || start >= (program.arg_count as u64) -> false,
+                |lp_ir|::args_at(program, start) == target -> true,
+                _ -> arg_slice_contains(program, start +| 1u64, remaining - 1u64, target)
+            };
+            found
+        }
+
+        machine tail_suffix_preserves_param_load(
+            program: @|lp_ir|::LoweredProgram,
+            insts: @[|lp_ir|::LoweredInst],
+            target_val: u32,
+            cursor: u64,
+            last: u64
+        ) -> bool8
+            requires cursor <= last && last <= insts.length
+            terminates by last - cursor
+            reaches none
+        {
+            let preserved: bool8 = match cursor == last {
+                true -> true,
+                false -> {
+                    let instruction: |lp_ir|::LoweredInst = insts[cursor];
+                    let operation: u8 = instruction.op;
+                    let step_safe: bool8 = match {
+                        operation == |lp_ir|::OP_NONE || operation == |lp_ir|::OP_LOAD_LOCAL || operation == |lp_ir|::OP_PARAM || operation == |lp_ir|::OP_CONST_UINT || operation == |lp_ir|::OP_CONST_INT || operation == |lp_ir|::OP_CONST_BOOL || operation == |lp_ir|::OP_CONST_BYTES || operation == |lp_ir|::OP_CONST_INTEGER128 || operation == |lp_ir|::OP_ESTABLISH_ZEROED_STRUCTURAL || operation == |lp_ir|::OP_BLOCK_PARAM || operation == |lp_ir|::OP_MACHINE_VALUE || operation == |lp_ir|::OP_SIZE_OF || operation == |lp_ir|::OP_ALIGN_OF || operation == |lp_ir|::OP_CPU_SUPPORTS || operation == |lp_ir|::OP_CPU_PAUSE || operation == |lp_ir|::OP_ATOMIC_FENCE ->
+                            true,
+                        operation == |lp_ir|::OP_DEREF || operation == |lp_ir|::OP_FIELD_READ || operation == |lp_ir|::OP_LOG_NOT || operation == |lp_ir|::OP_BIT_NOT || operation == |lp_ir|::OP_CAST || operation == |lp_ir|::OP_CASE_TEST || operation == |lp_ir|::OP_COLLECTION_LENGTH || operation == |lp_ir|::OP_STORAGE_ALIGNMENT || operation == |lp_ir|::OP_STORAGE_ADDRESS || operation == |lp_ir|::OP_SCALAR_BIT ->
+                            instruction.arg_a != target_val,
+                        operation == |lp_ir|::OP_BORROW -> ref_access_to_u8(instruction.arg_b) == ACCESS_SHARED && instruction.arg_a != target_val,
+                        operation == |lp_ir|::OP_BORROW_AT ->
+                            type_ref_access(program, instruction.type_id) == ACCESS_SHARED && instruction.arg_a != target_val && instruction.arg_b != target_val,
+                        operation == |lp_ir|::OP_COLLECTION_WINDOW ->
+                            instruction.arg_a != target_val && instruction.arg_b != target_val && ((instruction.imm_u64 & 4294967295u64) as u32) != target_val,
+                        operation == |lp_ir|::OP_INDEX_READ || operation == |lp_ir|::OP_ADD || operation == |lp_ir|::OP_SUB || operation == |lp_ir|::OP_MUL || operation == |lp_ir|::OP_DIV || operation == |lp_ir|::OP_MOD || operation == |lp_ir|::OP_BIT_AND || operation == |lp_ir|::OP_BIT_OR || operation == |lp_ir|::OP_BIT_XOR || operation == |lp_ir|::OP_SHL || operation == |lp_ir|::OP_SHR || operation == |lp_ir|::OP_EQ || operation == |lp_ir|::OP_NE || operation == |lp_ir|::OP_LT || operation == |lp_ir|::OP_LE || operation == |lp_ir|::OP_GT || operation == |lp_ir|::OP_GE || operation == |lp_ir|::OP_LOG_AND || operation == |lp_ir|::OP_LOG_OR || operation == |lp_ir|::OP_BYTE_PREDICATE || operation == |lp_ir|::OP_BYTE_WORD_READ || operation == |lp_ir|::OP_FLOAT_OPERATION ->
+                            instruction.arg_a != target_val && instruction.arg_b != target_val,
+                        operation == |lp_ir|::OP_STRUCT_INIT || operation == |lp_ir|::OP_CASE_INIT || operation == |lp_ir|::OP_ARRAY_INIT ->
+                            !arg_slice_contains(program, instruction.arg_a as u64, instruction.arg_b as u64, target_val),
+                        _ -> false
+                    };
+                    match step_safe {
+                        true -> tail_suffix_preserves_param_load(program, insts, target_val, cursor + 1u64, last),
+                        false -> false
+                    }
+                }
+            };
+            preserved
+        }
+
+        machine tail_call_consumes_param_load(
+            program: @|lp_ir|::LoweredProgram,
+            insts: @[|lp_ir|::LoweredInst],
+            block: |lp_ir|::LoweredBlock,
+            site_inst: u32,
+            load: u64,
+            last: u64
+        ) -> bool8
+            requires load <= last && last <= insts.length
+            reaches none
+        {
+            arg_slice_contains(program, block.term_val_b as u64, block.term_target_true as u64, site_inst) && tail_suffix_preserves_param_load(
+                program,
+                insts,
+                site_inst,
+                load,
+                last
+            )
+        }
+
+        machine count_tail_call_param_clauses(
+            obligations: @[|lp_obl|::ObligationRow],
+            edges: @[|lp_edges|::EdgeRow],
+            cursor: u64,
+            end: u64,
+            goals: u64,
+            block: u32,
+            subject: u32,
+            covered: u64
+        ) -> u64
+            requires cursor <= end && end <= obligations.length
+            terminates by end - cursor
+            reaches none
+        {
+            let result: u64 = match cursor == end {
+                true -> covered,
+                false -> {
+                    let row: |lp_obl|::ObligationRow = obligations[cursor];
+                    let matches: bool8 = row.kind == |lp_obl|::OBL_EXECUTABLE_MEMBERSHIP && row.aux_tag == |lp_ir|::OP_PARAM && row.secondary_id == (subject as u64)
+                        && row.aux_id > 0u64 && row.aux_id <= goals && row.created_at.kind == |lp_obl|::PT_EDGE && row.created_at.action_ordinal == 0u32
+                        && row.primary_id == row.created_at.primary_id && row.primary_id > 0u64 && row.primary_id <= edges.length && edges[row.primary_id - 1u64].source_block == block
+                        && edges[row.primary_id - 1u64].destination.kind == |lp_edges|::DEST_RETURN;
+                    let next: u64 = match matches {
+                        true -> covered +| 1u64,
+                        false -> covered
+                    };
+                    count_tail_call_param_clauses(obligations, edges, cursor + 1u64, end, goals, block, subject, next)
+                }
+            };
+            result
+        }
 
         machine count_type_invariant_clauses(
             invariants: @[|sym_tables|::DataInvariantRow],
@@ -9589,6 +9707,7 @@ machine verify_ownership_and_restoration(
                     site_block,
                     site_inst,
                     loc.type_id,
+                    loc.is_param,
                     paths_ro,
                     writes_ro,
                     lslot_id
