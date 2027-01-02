@@ -106,6 +106,19 @@ machine outcome_error(
     }
 }
 
+machine outcome_empty_ok(
+) -> CatalogLowerOutcome
+    reaches none
+{
+    CatalogLowerOutcome {
+        ok: true,
+        error_kind: |sc|::SYM_LOWER_OK,
+        lowered_clauses: 0u32,
+        failed_clauses: 0u32,
+        first_prop_id: 0u32
+    }
+}
+
 machine page_generation(
     tables: @|trees|::SyntaxTreeTables
 ) -> u32
@@ -115,6 +128,204 @@ machine page_generation(
         true -> tables.text.sources[0u64].generation,
         false -> 0u32
     }
+}
+
+machine load_catalog_predicates_into_scope(
+    scope: @mutable |sc|::ClauseScope,
+    predicates: @[|lowered_program|::PredicateSummary],
+    catalog: @|sym_tables|::SymbolicCatalog
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    _ = |sc|::clause_scope_load_predicate_summaries(scope, predicates);
+    _ = |sc|::clause_scope_load_domain_predicates(scope, |dynamic_buffer|::as_slice::<|sym_tables|::DomainPredicateRow>(@catalog.domain_predicates));
+    _ = |sc|::clause_scope_load_math_predicate_defs(
+        scope,
+        |dynamic_buffer|::as_slice::<|sym_tables|::MathPredicateDefRow>(@catalog.math_predicate_defs),
+        |dynamic_buffer|::as_slice::<u32>(@catalog.math_predicate_param_vals)
+    );
+}
+
+data ClauseLowerStep [copy] {
+    hard_error: bool8;
+    lowered_ok: bool8;
+    error_kind: u8;
+    prop_id: u32;
+    emit_prop: bool8;
+}
+
+// Lower one proof fact and fail closed: hard errors (capacity/invalid handle)
+// abort immediately; soft lowering failures optionally intern a bit-63-tagged
+// domain-separated opaque atom so callers cannot discharge an unlowered clause.
+machine lower_clause_with_opaque_fallback(
+    decoded: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_side|::ResolvedSyntaxSideTable,
+    typed: @|typed_side|::TypedSyntaxSideTable,
+    prepared: @|prepared_side|::PreparedSyntaxSideTable,
+    scope: @mutable |sc|::ClauseScope,
+    scratch: @mutable |sc|::SymbolicContractScratch,
+    arena: @mutable |sa|::SymbolicPropArena,
+    fact_slot: u64,
+    fact: |machine_decl|::ProofFact,
+    opaque_domain_tag: u64,
+    opaque_owner_id: u32,
+    emit_opaque_on_failure: bool8
+) -> ClauseLowerStep
+    reaches |virtual_memory|::OsPageMemory
+{
+    let lowered: |props|::PropLowerResult = |props|::lower_proof_fact_at(decoded, tables, resolved, typed, prepared, scope, scratch, arena, fact_slot, fact);
+    let step: ClauseLowerStep = match lowered.ok {
+        true -> ClauseLowerStep {
+                hard_error: false,
+                lowered_ok: true,
+                error_kind: |sc|::SYM_LOWER_OK,
+                prop_id: lowered.prop_id,
+                emit_prop: true
+            },
+        false ->
+            match is_hard_lowering_error(lowered.error_kind) {
+                true -> ClauseLowerStep {
+                        hard_error: true,
+                        lowered_ok: false,
+                        error_kind: lowered.error_kind,
+                        prop_id: |sa|::SYMBOLIC_NONE,
+                        emit_prop: false
+                    },
+                false ->
+                    match emit_opaque_on_failure {
+                        false -> ClauseLowerStep {
+                                hard_error: false,
+                                lowered_ok: false,
+                                error_kind: lowered.error_kind,
+                                prop_id: 0u32,
+                                emit_prop: false
+                            },
+                        true -> {
+                            let opaque_prop: u32 = intern_unlowered_clause_atom(arena, opaque_domain_tag, opaque_owner_id, fact_slot);
+                            match opaque_prop == |sa|::SYMBOLIC_NONE {
+                                true ->
+                                    ClauseLowerStep {
+                                        hard_error: true,
+                                        lowered_ok: false,
+                                        error_kind: |sc|::SYM_LOWER_ERR_CAPACITY,
+                                        prop_id: |sa|::SYMBOLIC_NONE,
+                                        emit_prop: false
+                                    },
+                                false ->
+                                    ClauseLowerStep {
+                                        hard_error: false,
+                                        lowered_ok: false,
+                                        error_kind: lowered.error_kind,
+                                        prop_id: opaque_prop,
+                                        emit_prop: true
+                                    }
+                            }
+                        }
+                    }
+            }
+    };
+    step
+}
+
+machine lower_fact_span_to_prop_buffer(
+    tables: @|trees|::SyntaxTreeTables,
+    clauses: @|machine_decl|::ClausePage,
+    resolved: @|resolved_side|::ResolvedSyntaxSideTable,
+    typed: @|typed_side|::TypedSyntaxSideTable,
+    prepared: @|prepared_side|::PreparedSyntaxSideTable,
+    facts_span: |reloc|::PageHandleSpan,
+    opaque_domain_tag: u64,
+    emit_opaque_on_failure: bool8,
+    offset: u32,
+    lowered_count: u32,
+    failed_count: u32,
+    first_err: u8,
+    scope: @mutable |sc|::ClauseScope,
+    scratch: @mutable |sc|::SymbolicContractScratch,
+    arena: @mutable |sa|::SymbolicPropArena,
+    out_props: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+) -> CatalogLowerOutcome
+    requires offset <= facts_span.count
+    reaches |virtual_memory|::OsPageMemory
+    terminates by facts_span.count - offset
+{
+    let outcome: CatalogLowerOutcome = match offset == facts_span.count {
+        true ->
+            CatalogLowerOutcome {
+                ok: failed_count == 0u32,
+                error_kind: first_err,
+                lowered_clauses: lowered_count,
+                failed_clauses: failed_count,
+                first_prop_id: 0u32
+            },
+        false -> {
+            let fact_slot: u64 = ((facts_span.start.arena_index as u64) -| 1u64) +| (offset as u64);
+            match facts_span.start.arena_index == 0u32 || fact_slot >= clauses.facts.length || fact_slot >= (clauses.fact_count as u64) {
+                true -> outcome_error(|sc|::SYM_LOWER_ERR_INVALID_HANDLE),
+                false -> {
+                    let fact: |machine_decl|::ProofFact = |machine_decl|::clause_facts_get(clauses, fact_slot);
+                    let owner_symbol: u32 = scope.owner_symbol;
+                    let step: ClauseLowerStep = lower_clause_with_opaque_fallback(
+                        "",
+                        tables,
+                        resolved,
+                        typed,
+                        prepared,
+                        scope,
+                        scratch,
+                        arena,
+                        fact_slot,
+                        fact,
+                        opaque_domain_tag,
+                        owner_symbol,
+                        emit_opaque_on_failure
+                    );
+                    match step.hard_error {
+                        true -> outcome_error(step.error_kind),
+                        false -> {
+                            let pushed_ok: bool8 = !step.emit_prop || |dynamic_buffer|::push_in_place::<u32>(out_props, step.prop_id);
+                            let next_err: u8 = match first_err == |sc|::SYM_LOWER_OK && !step.lowered_ok {
+                                true -> step.error_kind,
+                                false -> first_err
+                            };
+                            let next_lowered: u32 = match step.lowered_ok {
+                                true -> lowered_count +| 1u32,
+                                false -> lowered_count
+                            };
+                            let next_failed: u32 = match step.lowered_ok {
+                                true -> failed_count,
+                                false -> failed_count +| 1u32
+                            };
+                            match !pushed_ok {
+                                true -> outcome_error(|sc|::SYM_LOWER_ERR_CAPACITY),
+                                false ->
+                                    lower_fact_span_to_prop_buffer(
+                                        tables,
+                                        clauses,
+                                        resolved,
+                                        typed,
+                                        prepared,
+                                        facts_span,
+                                        opaque_domain_tag,
+                                        emit_opaque_on_failure,
+                                        offset + 1u32,
+                                        next_lowered,
+                                        next_failed,
+                                        next_err,
+                                        scope,
+                                        scratch,
+                                        arena,
+                                        out_props
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
 }
 
 // Lower all `data requires` invariants for `data_symbol` into `catalog.data_invariants`.
@@ -192,16 +403,7 @@ public machine lower_data_symbolic_invariants_with_predicates(
                             mutable scope: |sc|::ClauseScope = move scope_init;
                             mutable scratch: |sc|::SymbolicContractScratch = move scratch_init;
                             |sc|::clause_scope_reset(@mutable scope, |sc|::CLAUSE_OWNER_DATA_INVARIANT, data_symbol, page_generation(tables));
-                            _ = |sc|::clause_scope_load_predicate_summaries(@mutable scope, predicates);
-                            _ = |sc|::clause_scope_load_domain_predicates(
-                                @mutable scope,
-                                |dynamic_buffer|::as_slice::<|sym_tables|::DomainPredicateRow>(@catalog.domain_predicates)
-                            );
-                            _ = |sc|::clause_scope_load_math_predicate_defs(
-                                @mutable scope,
-                                |dynamic_buffer|::as_slice::<|sym_tables|::MathPredicateDefRow>(@catalog.math_predicate_defs),
-                                |dynamic_buffer|::as_slice::<u32>(@catalog.math_predicate_param_vals)
-                            );
+                            load_catalog_predicates_into_scope(@mutable scope, predicates, @$catalog);
                             let subject_sym: u32 = |resolved_side|::find_child_by_decl_and_kind(resolved, data_symbol, 0u32, |resolved_side|::KIND_PARAMETER);
                             let data_type: u32 = match (data_symbol as u64) <= typed.sym_types.length {
                                 true -> |typed_side|::sym_types_get(typed, (data_symbol - 1u32) as u64),
@@ -289,7 +491,7 @@ public machine lower_data_symbolic_invariants_with_predicates(
                         },
                     false -> {
                         let fact: |machine_decl|::ProofFact = |machine_decl|::clause_facts_get(clauses, fact_slot);
-                        let res: |props|::PropLowerResult = |props|::lower_proof_fact_at(
+                        let step: ClauseLowerStep = lower_clause_with_opaque_fallback(
                             "",
                             tables,
                             resolved,
@@ -299,22 +501,38 @@ public machine lower_data_symbolic_invariants_with_predicates(
                             scratch,
                             @mutable catalog.contract_props,
                             fact_slot,
-                            fact
+                            fact,
+                            OPAQUE_DOMAIN_DATA_INVARIANT,
+                            data_symbol,
+                            true
                         );
-                        match res.ok {
-                            true -> {
+                        match step.hard_error {
+                            true -> outcome_error(step.error_kind),
+                            false -> {
                                 let row_id: u32 = |sym_tables|::symbolic_catalog_push_data_invariant(
                                     catalog,
                                     |sym_tables|::DataInvariantRow {
                                         type_id: data_symbol,
                                         clause_index: offset,
-                                        prop_id: res.prop_id,
+                                        prop_id: step.prop_id,
                                         flags: CLAUSE_FLAG_ORDINARY
                                     }
                                 );
+                                let next_err: u8 = match first_err == |sc|::SYM_LOWER_OK && !step.lowered_ok {
+                                    true -> step.error_kind,
+                                    false -> first_err
+                                };
                                 let next_first: u32 = match first_prop == 0u32 {
-                                    true -> res.prop_id,
+                                    true -> step.prop_id,
                                     false -> first_prop
+                                };
+                                let next_lowered: u32 = match step.lowered_ok {
+                                    true -> lowered_count +| 1u32,
+                                    false -> lowered_count
+                                };
+                                let next_failed: u32 = match step.lowered_ok {
+                                    true -> failed_count,
+                                    false -> failed_count +| 1u32
                                 };
                                 match row_id == 0u32 {
                                     true -> outcome_error(|sc|::SYM_LOWER_ERR_CAPACITY),
@@ -328,70 +546,16 @@ public machine lower_data_symbolic_invariants_with_predicates(
                                             facts_span,
                                             data_symbol,
                                             offset + 1u32,
-                                            lowered_count +| 1u32,
-                                            failed_count,
-                                            first_err,
+                                            next_lowered,
+                                            next_failed,
+                                            next_err,
                                             next_first,
                                             scope,
                                             scratch,
                                             catalog
                                         )
                                 }
-                            },
-                            false ->
-                                match is_hard_lowering_error(res.error_kind) {
-                                    true -> outcome_error(res.error_kind),
-                                    false -> {
-                                        let opaque_prop: u32 = intern_unlowered_clause_atom(
-                                            @mutable catalog.contract_props,
-                                            OPAQUE_DOMAIN_DATA_INVARIANT,
-                                            data_symbol,
-                                            fact_slot
-                                        );
-                                        let row_id: u32 = match opaque_prop == |sa|::SYMBOLIC_NONE {
-                                            true -> 0u32,
-                                            false ->
-                                                |sym_tables|::symbolic_catalog_push_data_invariant(
-                                                    catalog,
-                                                    |sym_tables|::DataInvariantRow {
-                                                        type_id: data_symbol,
-                                                        clause_index: offset,
-                                                        prop_id: opaque_prop,
-                                                        flags: CLAUSE_FLAG_ORDINARY
-                                                    }
-                                                )
-                                        };
-                                        let next_err: u8 = match first_err == |sc|::SYM_LOWER_OK {
-                                            true -> res.error_kind,
-                                            false -> first_err
-                                        };
-                                        let next_first: u32 = match first_prop == 0u32 {
-                                            true -> opaque_prop,
-                                            false -> first_prop
-                                        };
-                                        match row_id == 0u32 {
-                                            true -> outcome_error(|sc|::SYM_LOWER_ERR_CAPACITY),
-                                            false ->
-                                                lower_data_facts_loop(
-                                                    tables,
-                                                    clauses,
-                                                    resolved,
-                                                    typed,
-                                                    prepared,
-                                                    facts_span,
-                                                    data_symbol,
-                                                    offset + 1u32,
-                                                    lowered_count,
-                                                    failed_count +| 1u32,
-                                                    next_err,
-                                                    next_first,
-                                                    scope,
-                                                    scratch,
-                                                    catalog
-                                                )
-                                        }
-                                    }
-                                }
+                            }
                         }
                     }
                 }
@@ -485,16 +649,7 @@ public machine lower_domain_symbolic_predicate_with_predicates(
                                         false -> domain_symbol
                                     };
                                     |sc|::clause_scope_reset(@mutable scope, |sc|::CLAUSE_OWNER_DOMAIN_PREDICATE, domain_symbol, page_generation(tables));
-                                    _ = |sc|::clause_scope_load_predicate_summaries(@mutable scope, predicates);
-                                    _ = |sc|::clause_scope_load_domain_predicates(
-                                        @mutable scope,
-                                        |dynamic_buffer|::as_slice::<|sym_tables|::DomainPredicateRow>(@catalog.domain_predicates)
-                                    );
-                                    _ = |sc|::clause_scope_load_math_predicate_defs(
-                                        @mutable scope,
-                                        |dynamic_buffer|::as_slice::<|sym_tables|::MathPredicateDefRow>(@catalog.math_predicate_defs),
-                                        |dynamic_buffer|::as_slice::<u32>(@catalog.math_predicate_param_vals)
-                                    );
+                                    load_catalog_predicates_into_scope(@mutable scope, predicates, @$catalog);
                                     _ = |sc|::clause_scope_bind(
                                         @mutable scope,
                                         |sc|::ClauseBindingRow {
@@ -523,13 +678,15 @@ public machine lower_domain_symbolic_predicate_with_predicates(
                                         },
                                         false -> {}
                                     };
-                                    let fact_res: CatalogLowerOutcome = collect_domain_facts_loop(
+                                    let fact_res: CatalogLowerOutcome = lower_fact_span_to_prop_buffer(
                                         tables,
                                         clauses,
                                         resolved,
                                         typed,
                                         prepared,
                                         declaration.requires_facts,
+                                        OPAQUE_DOMAIN_DOMAIN_PRED,
+                                        true,
                                         0u32,
                                         0u32,
                                         0u32,
@@ -585,114 +742,6 @@ public machine lower_domain_symbolic_predicate_with_predicates(
             }
     };
     outcome
-
-    machine collect_domain_facts_loop(
-        tables: @|trees|::SyntaxTreeTables,
-        clauses: @|machine_decl|::ClausePage,
-        resolved: @|resolved_side|::ResolvedSyntaxSideTable,
-        typed: @|typed_side|::TypedSyntaxSideTable,
-        prepared: @|prepared_side|::PreparedSyntaxSideTable,
-        facts_span: |reloc|::PageHandleSpan,
-        offset: u32,
-        lowered_count: u32,
-        failed_count: u32,
-        first_err: u8,
-        scope: @mutable |sc|::ClauseScope,
-        scratch: @mutable |sc|::SymbolicContractScratch,
-        arena: @mutable |sa|::SymbolicPropArena,
-        out_props: @mutable |dynamic_buffer|::DynamicBuffer<u32>
-    ) -> CatalogLowerOutcome
-        requires offset <= facts_span.count
-        reaches |virtual_memory|::OsPageMemory
-        terminates by facts_span.count - offset
-    {
-        let outcome: CatalogLowerOutcome = match offset == facts_span.count {
-            true ->
-                CatalogLowerOutcome {
-                    ok: failed_count == 0u32,
-                    error_kind: first_err,
-                    lowered_clauses: lowered_count,
-                    failed_clauses: failed_count,
-                    first_prop_id: 0u32
-                },
-            false -> {
-                let fact_slot: u64 = ((facts_span.start.arena_index as u64) -| 1u64) +| (offset as u64);
-                match facts_span.start.arena_index == 0u32 || fact_slot >= clauses.facts.length || fact_slot >= (clauses.fact_count as u64) {
-                    true -> outcome_error(|sc|::SYM_LOWER_ERR_INVALID_HANDLE),
-                    false -> {
-                        let fact: |machine_decl|::ProofFact = |machine_decl|::clause_facts_get(clauses, fact_slot);
-                        let res: |props|::PropLowerResult = |props|::lower_proof_fact_at(
-                            "",
-                            tables,
-                            resolved,
-                            typed,
-                            prepared,
-                            scope,
-                            scratch,
-                            arena,
-                            fact_slot,
-                            fact
-                        );
-                        match res.ok {
-                            true ->
-                                match |dynamic_buffer|::push_in_place::<u32>(out_props, res.prop_id) {
-                                    false -> outcome_error(|sc|::SYM_LOWER_ERR_CAPACITY),
-                                    true ->
-                                        collect_domain_facts_loop(
-                                            tables,
-                                            clauses,
-                                            resolved,
-                                            typed,
-                                            prepared,
-                                            facts_span,
-                                            offset + 1u32,
-                                            lowered_count +| 1u32,
-                                            failed_count,
-                                            first_err,
-                                            scope,
-                                            scratch,
-                                            arena,
-                                            out_props
-                                        )
-                                },
-                            false ->
-                                match is_hard_lowering_error(res.error_kind) {
-                                    true -> outcome_error(res.error_kind),
-                                    false -> {
-                                        let opaque_prop: u32 = intern_unlowered_clause_atom(arena, OPAQUE_DOMAIN_DOMAIN_PRED, scope.owner_symbol, fact_slot);
-                                        let next_err: u8 = match first_err == |sc|::SYM_LOWER_OK {
-                                            true -> res.error_kind,
-                                            false -> first_err
-                                        };
-                                        match opaque_prop == |sa|::SYMBOLIC_NONE || !|dynamic_buffer|::push_in_place::<u32>(out_props, opaque_prop) {
-                                            true -> outcome_error(|sc|::SYM_LOWER_ERR_CAPACITY),
-                                            false ->
-                                                collect_domain_facts_loop(
-                                                    tables,
-                                                    clauses,
-                                                    resolved,
-                                                    typed,
-                                                    prepared,
-                                                    facts_span,
-                                                    offset + 1u32,
-                                                    lowered_count,
-                                                    failed_count +| 1u32,
-                                                    next_err,
-                                                    scope,
-                                                    scratch,
-                                                    arena,
-                                                    out_props
-                                                )
-                                        }
-                                    }
-                                }
-                        }
-                    }
-                }
-            }
-        };
-        outcome
-    }
 }
 
 // Lower a boundary trait member or standalone boundary declaration into
@@ -835,16 +884,7 @@ public machine lower_boundary_symbolic_contract_with_predicates(
                                                         boundary_symbol,
                                                         page_generation(tables)
                                                     );
-                                                    _ = |sc|::clause_scope_load_predicate_summaries(@mutable scope, predicates);
-                                                    _ = |sc|::clause_scope_load_domain_predicates(
-                                                        @mutable scope,
-                                                        |dynamic_buffer|::as_slice::<|sym_tables|::DomainPredicateRow>(@catalog.domain_predicates)
-                                                    );
-                                                    _ = |sc|::clause_scope_load_math_predicate_defs(
-                                                        @mutable scope,
-                                                        |dynamic_buffer|::as_slice::<|sym_tables|::MathPredicateDefRow>(@catalog.math_predicate_defs),
-                                                        |dynamic_buffer|::as_slice::<u32>(@catalog.math_predicate_param_vals)
-                                                    );
+                                                    load_catalog_predicates_into_scope(@mutable scope, predicates, @$catalog);
                                                     _ = |sc|::clause_scope_bind_parameters(
                                                         @mutable scope,
                                                         parameters,
@@ -1088,124 +1128,6 @@ public machine lower_boundary_symbolic_contract_with_predicates(
         };
     }
 
-    machine lower_fact_span_into_buffer(
-        tables: @|trees|::SyntaxTreeTables,
-        clauses: @|machine_decl|::ClausePage,
-        resolved: @|resolved_side|::ResolvedSyntaxSideTable,
-        typed: @|typed_side|::TypedSyntaxSideTable,
-        prepared: @|prepared_side|::PreparedSyntaxSideTable,
-        facts_span: |reloc|::PageHandleSpan,
-        offset: u32,
-        lowered_count: u32,
-        failed_count: u32,
-        first_err: u8,
-        scope: @mutable |sc|::ClauseScope,
-        scratch: @mutable |sc|::SymbolicContractScratch,
-        arena: @mutable |sa|::SymbolicPropArena,
-        out_props: @mutable |dynamic_buffer|::DynamicBuffer<u32>
-    ) -> CatalogLowerOutcome
-        requires offset <= facts_span.count
-        reaches |virtual_memory|::OsPageMemory
-        terminates by facts_span.count - offset
-    {
-        let outcome: CatalogLowerOutcome = match offset == facts_span.count {
-            true ->
-                CatalogLowerOutcome {
-                    ok: failed_count == 0u32,
-                    error_kind: first_err,
-                    lowered_clauses: lowered_count,
-                    failed_clauses: failed_count,
-                    first_prop_id: 0u32
-                },
-            false -> {
-                let fact_slot: u64 = ((facts_span.start.arena_index as u64) -| 1u64) +| (offset as u64);
-                match facts_span.start.arena_index == 0u32 || fact_slot >= clauses.facts.length || fact_slot >= (clauses.fact_count as u64) {
-                    true -> outcome_error(|sc|::SYM_LOWER_ERR_INVALID_HANDLE),
-                    false -> {
-                        let fact: |machine_decl|::ProofFact = |machine_decl|::clause_facts_get(clauses, fact_slot);
-                        let res: |props|::PropLowerResult = |props|::lower_proof_fact_at(
-                            "",
-                            tables,
-                            resolved,
-                            typed,
-                            prepared,
-                            scope,
-                            scratch,
-                            arena,
-                            fact_slot,
-                            fact
-                        );
-                        match res.ok {
-                            true ->
-                                match |dynamic_buffer|::push_in_place::<u32>(out_props, res.prop_id) {
-                                    false -> outcome_error(|sc|::SYM_LOWER_ERR_CAPACITY),
-                                    true ->
-                                        lower_fact_span_into_buffer(
-                                            tables,
-                                            clauses,
-                                            resolved,
-                                            typed,
-                                            prepared,
-                                            facts_span,
-                                            offset + 1u32,
-                                            lowered_count +| 1u32,
-                                            failed_count,
-                                            first_err,
-                                            scope,
-                                            scratch,
-                                            arena,
-                                            out_props
-                                        )
-                                },
-                            false ->
-                                match is_hard_lowering_error(res.error_kind) {
-                                    true -> outcome_error(res.error_kind),
-                                    false -> {
-                                        let next_err: u8 = match first_err == |sc|::SYM_LOWER_OK {
-                                            true -> res.error_kind,
-                                            false -> first_err
-                                        };
-                                        let pushed_opaque: bool8 = match scope.owner_kind == |sc|::CLAUSE_OWNER_CRASH_GUARD {
-                                            true -> true,
-                                            false -> {
-                                                let domain_tag: u64 = match scope.owner_kind == |sc|::CLAUSE_OWNER_BOUNDARY_ENSURES {
-                                                    true -> OPAQUE_DOMAIN_BOUNDARY_ENS,
-                                                    false -> OPAQUE_DOMAIN_BOUNDARY_REQ
-                                                };
-                                                let opaque_prop: u32 = intern_unlowered_clause_atom(arena, domain_tag, scope.owner_symbol, fact_slot);
-                                                opaque_prop != |sa|::SYMBOLIC_NONE && |dynamic_buffer|::push_in_place::<u32>(out_props, opaque_prop)
-                                            }
-                                        };
-                                        match !pushed_opaque {
-                                            true -> outcome_error(|sc|::SYM_LOWER_ERR_CAPACITY),
-                                            false ->
-                                                lower_fact_span_into_buffer(
-                                                    tables,
-                                                    clauses,
-                                                    resolved,
-                                                    typed,
-                                                    prepared,
-                                                    facts_span,
-                                                    offset + 1u32,
-                                                    lowered_count,
-                                                    failed_count +| 1u32,
-                                                    next_err,
-                                                    scope,
-                                                    scratch,
-                                                    arena,
-                                                    out_props
-                                                )
-                                        }
-                                    }
-                                }
-                        }
-                    }
-                }
-            }
-        };
-        outcome
-    }
-
     machine lower_boundary_clauses_loop(
         tables: @|trees|::SyntaxTreeTables,
         clauses: @|machine_decl|::ClausePage,
@@ -1237,23 +1159,25 @@ public machine lower_boundary_symbolic_contract_with_predicates(
                     first_prop_id: 0u32
                 },
             false -> {
-                let cslot: u64 = ((clauses_span.start.arena_index as u64) -| 1u64) +| (offset as u64);
-                match clauses_span.start.arena_index == 0u32 || cslot >= clauses.items.length || cslot >= (clauses.used as u64) {
+                let clause_slot: u64 = ((clauses_span.start.arena_index as u64) -| 1u64) +| (offset as u64);
+                match clauses_span.start.arena_index == 0u32 || clause_slot >= clauses.items.length || clause_slot >= (clauses.used as u64) {
                     true -> outcome_error(|sc|::SYM_LOWER_ERR_INVALID_HANDLE),
                     false -> {
-                        let clause: |machine_decl|::OperationalClause = |machine_decl|::clause_items_get(clauses, cslot);
+                        let clause: |machine_decl|::OperationalClause = |machine_decl|::clause_items_get(clauses, clause_slot);
                         let step_res: CatalogLowerOutcome = match clause.kind {
                             |machine_decl|::ClauseKind::Requires -> {
                                 scope.owner_kind = |sc|::CLAUSE_OWNER_BOUNDARY_REQUIRES;
                                 scope.allow_result = false;
                                 scope.allow_old = false;
-                                lower_fact_span_into_buffer(
+                                lower_fact_span_to_prop_buffer(
                                     tables,
                                     clauses,
                                     resolved,
                                     typed,
                                     prepared,
                                     clause.facts,
+                                    OPAQUE_DOMAIN_BOUNDARY_REQ,
+                                    true,
                                     0u32,
                                     0u32,
                                     0u32,
@@ -1268,13 +1192,15 @@ public machine lower_boundary_symbolic_contract_with_predicates(
                                 scope.owner_kind = |sc|::CLAUSE_OWNER_BOUNDARY_ENSURES;
                                 scope.allow_result = true;
                                 scope.allow_old = true;
-                                lower_fact_span_into_buffer(
+                                lower_fact_span_to_prop_buffer(
                                     tables,
                                     clauses,
                                     resolved,
                                     typed,
                                     prepared,
                                     clause.facts,
+                                    OPAQUE_DOMAIN_BOUNDARY_ENS,
+                                    true,
                                     0u32,
                                     0u32,
                                     0u32,
@@ -1287,25 +1213,20 @@ public machine lower_boundary_symbolic_contract_with_predicates(
                             },
                             |machine_decl|::ClauseKind::Crashes { .. } ->
                                 match clause.facts.count == 0u32 {
-                                    true ->
-                                        CatalogLowerOutcome {
-                                            ok: true,
-                                            error_kind: |sc|::SYM_LOWER_OK,
-                                            lowered_clauses: 0u32,
-                                            failed_clauses: 0u32,
-                                            first_prop_id: 0u32
-                                        },
+                                    true -> outcome_empty_ok(),
                                     false -> {
                                         scope.owner_kind = |sc|::CLAUSE_OWNER_CRASH_GUARD;
                                         scope.allow_result = false;
                                         scope.allow_old = false;
-                                        lower_fact_span_into_buffer(
+                                        lower_fact_span_to_prop_buffer(
                                             tables,
                                             clauses,
                                             resolved,
                                             typed,
                                             prepared,
                                             clause.facts,
+                                            OPAQUE_DOMAIN_BOUNDARY_REQ,
+                                            false,
                                             0u32,
                                             0u32,
                                             0u32,
@@ -1317,86 +1238,16 @@ public machine lower_boundary_symbolic_contract_with_predicates(
                                         )
                                     }
                                 },
-                            |machine_decl|::ClauseKind::Stack ->
-                                CatalogLowerOutcome {
-                                    ok: true,
-                                    error_kind: 0u8,
-                                    lowered_clauses: 0u32,
-                                    failed_clauses: 0u32,
-                                    first_prop_id: 0u32
-                                },
-                            |machine_decl|::ClauseKind::TerminatesQuestion ->
-                                CatalogLowerOutcome {
-                                    ok: true,
-                                    error_kind: 0u8,
-                                    lowered_clauses: 0u32,
-                                    failed_clauses: 0u32,
-                                    first_prop_id: 0u32
-                                },
-                            |machine_decl|::ClauseKind::TerminatesBy ->
-                                CatalogLowerOutcome {
-                                    ok: true,
-                                    error_kind: 0u8,
-                                    lowered_clauses: 0u32,
-                                    failed_clauses: 0u32,
-                                    first_prop_id: 0u32
-                                },
-                            |machine_decl|::ClauseKind::ReachesNone ->
-                                CatalogLowerOutcome {
-                                    ok: true,
-                                    error_kind: 0u8,
-                                    lowered_clauses: 0u32,
-                                    failed_clauses: 0u32,
-                                    first_prop_id: 0u32
-                                },
-                            |machine_decl|::ClauseKind::Reaches ->
-                                CatalogLowerOutcome {
-                                    ok: true,
-                                    error_kind: 0u8,
-                                    lowered_clauses: 0u32,
-                                    failed_clauses: 0u32,
-                                    first_prop_id: 0u32
-                                },
-                            |machine_decl|::ClauseKind::Invokes ->
-                                CatalogLowerOutcome {
-                                    ok: true,
-                                    error_kind: 0u8,
-                                    lowered_clauses: 0u32,
-                                    failed_clauses: 0u32,
-                                    first_prop_id: 0u32
-                                },
-                            |machine_decl|::ClauseKind::Suspends ->
-                                CatalogLowerOutcome {
-                                    ok: true,
-                                    error_kind: 0u8,
-                                    lowered_clauses: 0u32,
-                                    failed_clauses: 0u32,
-                                    first_prop_id: 0u32
-                                },
-                            |machine_decl|::ClauseKind::Blocks ->
-                                CatalogLowerOutcome {
-                                    ok: true,
-                                    error_kind: 0u8,
-                                    lowered_clauses: 0u32,
-                                    failed_clauses: 0u32,
-                                    first_prop_id: 0u32
-                                },
-                            |machine_decl|::ClauseKind::Verbatim ->
-                                CatalogLowerOutcome {
-                                    ok: true,
-                                    error_kind: 0u8,
-                                    lowered_clauses: 0u32,
-                                    failed_clauses: 0u32,
-                                    first_prop_id: 0u32
-                                },
-                            |machine_decl|::ClauseKind::CallbackDelegation { .. } ->
-                                CatalogLowerOutcome {
-                                    ok: true,
-                                    error_kind: 0u8,
-                                    lowered_clauses: 0u32,
-                                    failed_clauses: 0u32,
-                                    first_prop_id: 0u32
-                                }
+                            |machine_decl|::ClauseKind::Stack -> outcome_empty_ok(),
+                            |machine_decl|::ClauseKind::TerminatesQuestion -> outcome_empty_ok(),
+                            |machine_decl|::ClauseKind::TerminatesBy -> outcome_empty_ok(),
+                            |machine_decl|::ClauseKind::ReachesNone -> outcome_empty_ok(),
+                            |machine_decl|::ClauseKind::Reaches -> outcome_empty_ok(),
+                            |machine_decl|::ClauseKind::Invokes -> outcome_empty_ok(),
+                            |machine_decl|::ClauseKind::Suspends -> outcome_empty_ok(),
+                            |machine_decl|::ClauseKind::Blocks -> outcome_empty_ok(),
+                            |machine_decl|::ClauseKind::Verbatim -> outcome_empty_ok(),
+                            |machine_decl|::ClauseKind::CallbackDelegation { .. } -> outcome_empty_ok()
                         };
                         let next_err: u8 = match first_err == |sc|::SYM_LOWER_OK && !step_res.ok {
                             true -> step_res.error_kind,
@@ -1563,17 +1414,8 @@ public machine lower_machine_symbolic_contracts_full(
                             mutable scope: |sc|::ClauseScope = move scope_init;
                             mutable scratch: |sc|::SymbolicContractScratch = move scratch_init;
                             |sc|::clause_scope_reset(@mutable scope, |sc|::CLAUSE_OWNER_MACHINE_REQUIRES, machine_symbol, page_generation(tables));
-                            _ = |sc|::clause_scope_load_predicate_summaries(@mutable scope, predicates);
+                            load_catalog_predicates_into_scope(@mutable scope, predicates, @$catalog);
                             _ = |sc|::clause_scope_load_inline_helpers(@mutable scope, inline_helpers);
-                            _ = |sc|::clause_scope_load_domain_predicates(
-                                @mutable scope,
-                                |dynamic_buffer|::as_slice::<|sym_tables|::DomainPredicateRow>(@catalog.domain_predicates)
-                            );
-                            _ = |sc|::clause_scope_load_math_predicate_defs(
-                                @mutable scope,
-                                |dynamic_buffer|::as_slice::<|sym_tables|::MathPredicateDefRow>(@catalog.math_predicate_defs),
-                                |dynamic_buffer|::as_slice::<u32>(@catalog.math_predicate_param_vals)
-                            );
                             let lowered_res: CatalogLowerOutcome = lower_machine_symbolic_contracts_with_loaded_scope(
                                 decoded,
                                 tables,
@@ -2088,7 +1930,12 @@ machine lower_machine_symbolic_contracts_with_loaded_scope(
                     true -> outcome_error(|sc|::SYM_LOWER_ERR_INVALID_HANDLE),
                     false -> {
                         let fact: |machine_decl|::ProofFact = |machine_decl|::clause_facts_get(clauses, fact_slot);
-                        let res: |props|::PropLowerResult = |props|::lower_proof_fact_at(
+                        let is_crash_guard: bool8 = (clause_flags & CLAUSE_FLAG_CRASH_GUARD) != 0u32;
+                        let opaque_domain_tag: u64 = match is_ensures {
+                            true -> OPAQUE_DOMAIN_MACHINE_ENS,
+                            false -> OPAQUE_DOMAIN_MACHINE_REQ
+                        };
+                        let step: ClauseLowerStep = lower_clause_with_opaque_fallback(
                             decoded,
                             tables,
                             resolved,
@@ -2098,23 +1945,52 @@ machine lower_machine_symbolic_contracts_with_loaded_scope(
                             scratch,
                             @mutable catalog.contract_props,
                             fact_slot,
-                            fact
+                            fact,
+                            opaque_domain_tag,
+                            machine_id,
+                            !is_crash_guard
                         );
-                        match res.ok {
-                            true -> {
-                                let clause_row: |sym_tables|::ContractClauseRow = |sym_tables|::ContractClauseRow {
-                                    machine_id: machine_id,
-                                    clause_index: offset,
-                                    prop_id: res.prop_id,
-                                    flags: clause_flags
+                        match step.hard_error {
+                            true -> outcome_error(step.error_kind),
+                            false -> {
+                                let pushed_id: u32 = match {
+                                    !step.emit_prop -> 1u32,
+                                    is_ensures ->
+                                        |sym_tables|::symbolic_catalog_push_machine_ensures(
+                                            catalog,
+                                            |sym_tables|::ContractClauseRow {
+                                                machine_id: machine_id,
+                                                clause_index: offset,
+                                                prop_id: step.prop_id,
+                                                flags: clause_flags
+                                            }
+                                        ),
+                                    _ ->
+                                        |sym_tables|::symbolic_catalog_push_machine_requires(
+                                            catalog,
+                                            |sym_tables|::ContractClauseRow {
+                                                machine_id: machine_id,
+                                                clause_index: offset,
+                                                prop_id: step.prop_id,
+                                                flags: clause_flags
+                                            }
+                                        )
                                 };
-                                let pushed_id: u32 = match is_ensures {
-                                    true -> |sym_tables|::symbolic_catalog_push_machine_ensures(catalog, clause_row),
-                                    false -> |sym_tables|::symbolic_catalog_push_machine_requires(catalog, clause_row)
+                                let next_err: u8 = match first_err == |sc|::SYM_LOWER_OK && !step.lowered_ok {
+                                    true -> step.error_kind,
+                                    false -> first_err
                                 };
-                                let next_first: u32 = match first_prop == 0u32 {
-                                    true -> res.prop_id,
+                                let next_first: u32 = match first_prop == 0u32 && step.prop_id != 0u32 {
+                                    true -> step.prop_id,
                                     false -> first_prop
+                                };
+                                let next_lowered: u32 = match step.lowered_ok {
+                                    true -> lowered_count +| 1u32,
+                                    false -> lowered_count
+                                };
+                                let next_failed: u32 = match step.lowered_ok {
+                                    true -> failed_count,
+                                    false -> failed_count +| 1u32
                                 };
                                 match pushed_id == 0u32 {
                                     true -> outcome_error(|sc|::SYM_LOWER_ERR_CAPACITY),
@@ -2131,89 +2007,16 @@ machine lower_machine_symbolic_contracts_with_loaded_scope(
                                             is_ensures,
                                             clause_flags,
                                             offset + 1u32,
-                                            lowered_count +| 1u32,
-                                            failed_count,
-                                            first_err,
+                                            next_lowered,
+                                            next_failed,
+                                            next_err,
                                             next_first,
                                             scope,
                                             scratch,
                                             catalog
                                         )
                                 }
-                            },
-                            false ->
-                                match is_hard_lowering_error(res.error_kind) {
-                                    true -> outcome_error(res.error_kind),
-                                    false -> {
-                                        let next_err: u8 = match first_err == |sc|::SYM_LOWER_OK {
-                                            true -> res.error_kind,
-                                            false -> first_err
-                                        };
-                                        let is_crash_guard: bool8 = (clause_flags & CLAUSE_FLAG_CRASH_GUARD) != 0u32;
-                                        let opaque_prop: u32 = match is_crash_guard {
-                                            true -> 0u32,
-                                            false -> {
-                                                let domain_tag: u64 = match is_ensures {
-                                                    true -> OPAQUE_DOMAIN_MACHINE_ENS,
-                                                    false -> OPAQUE_DOMAIN_MACHINE_REQ
-                                                };
-                                                intern_unlowered_clause_atom(@mutable catalog.contract_props, domain_tag, machine_id, fact_slot)
-                                            }
-                                        };
-                                        let pushed_id: u32 = match {
-                                            is_crash_guard -> 1u32,
-                                            opaque_prop == |sa|::SYMBOLIC_NONE -> 0u32,
-                                            is_ensures ->
-                                                |sym_tables|::symbolic_catalog_push_machine_ensures(
-                                                    catalog,
-                                                    |sym_tables|::ContractClauseRow {
-                                                        machine_id: machine_id,
-                                                        clause_index: offset,
-                                                        prop_id: opaque_prop,
-                                                        flags: clause_flags
-                                                    }
-                                                ),
-                                            _ ->
-                                                |sym_tables|::symbolic_catalog_push_machine_requires(
-                                                    catalog,
-                                                    |sym_tables|::ContractClauseRow {
-                                                        machine_id: machine_id,
-                                                        clause_index: offset,
-                                                        prop_id: opaque_prop,
-                                                        flags: clause_flags
-                                                    }
-                                                )
-                                        };
-                                        let next_first: u32 = match first_prop == 0u32 && opaque_prop != 0u32 {
-                                            true -> opaque_prop,
-                                            false -> first_prop
-                                        };
-                                        match pushed_id == 0u32 {
-                                            true -> outcome_error(|sc|::SYM_LOWER_ERR_CAPACITY),
-                                            false ->
-                                                lower_machine_fact_span_loop(
-                                                    decoded,
-                                                    tables,
-                                                    clauses,
-                                                    resolved,
-                                                    typed,
-                                                    prepared,
-                                                    facts_span,
-                                                    machine_id,
-                                                    is_ensures,
-                                                    clause_flags,
-                                                    offset + 1u32,
-                                                    lowered_count,
-                                                    failed_count +| 1u32,
-                                                    next_err,
-                                                    next_first,
-                                                    scope,
-                                                    scratch,
-                                                    catalog
-                                                )
-                                        }
-                                    }
-                                }
+                            }
                         }
                     }
                 }
@@ -2383,86 +2186,16 @@ machine lower_machine_symbolic_contracts_with_loaded_scope(
                                     }
                                 }
                             },
-                            |machine_decl|::ClauseKind::Stack ->
-                                CatalogLowerOutcome {
-                                    ok: true,
-                                    error_kind: 0u8,
-                                    lowered_clauses: 0u32,
-                                    failed_clauses: 0u32,
-                                    first_prop_id: 0u32
-                                },
-                            |machine_decl|::ClauseKind::TerminatesQuestion ->
-                                CatalogLowerOutcome {
-                                    ok: true,
-                                    error_kind: 0u8,
-                                    lowered_clauses: 0u32,
-                                    failed_clauses: 0u32,
-                                    first_prop_id: 0u32
-                                },
-                            |machine_decl|::ClauseKind::TerminatesBy ->
-                                CatalogLowerOutcome {
-                                    ok: true,
-                                    error_kind: 0u8,
-                                    lowered_clauses: 0u32,
-                                    failed_clauses: 0u32,
-                                    first_prop_id: 0u32
-                                },
-                            |machine_decl|::ClauseKind::ReachesNone ->
-                                CatalogLowerOutcome {
-                                    ok: true,
-                                    error_kind: 0u8,
-                                    lowered_clauses: 0u32,
-                                    failed_clauses: 0u32,
-                                    first_prop_id: 0u32
-                                },
-                            |machine_decl|::ClauseKind::Reaches ->
-                                CatalogLowerOutcome {
-                                    ok: true,
-                                    error_kind: 0u8,
-                                    lowered_clauses: 0u32,
-                                    failed_clauses: 0u32,
-                                    first_prop_id: 0u32
-                                },
-                            |machine_decl|::ClauseKind::Invokes ->
-                                CatalogLowerOutcome {
-                                    ok: true,
-                                    error_kind: 0u8,
-                                    lowered_clauses: 0u32,
-                                    failed_clauses: 0u32,
-                                    first_prop_id: 0u32
-                                },
-                            |machine_decl|::ClauseKind::Suspends ->
-                                CatalogLowerOutcome {
-                                    ok: true,
-                                    error_kind: 0u8,
-                                    lowered_clauses: 0u32,
-                                    failed_clauses: 0u32,
-                                    first_prop_id: 0u32
-                                },
-                            |machine_decl|::ClauseKind::Blocks ->
-                                CatalogLowerOutcome {
-                                    ok: true,
-                                    error_kind: 0u8,
-                                    lowered_clauses: 0u32,
-                                    failed_clauses: 0u32,
-                                    first_prop_id: 0u32
-                                },
-                            |machine_decl|::ClauseKind::Verbatim ->
-                                CatalogLowerOutcome {
-                                    ok: true,
-                                    error_kind: 0u8,
-                                    lowered_clauses: 0u32,
-                                    failed_clauses: 0u32,
-                                    first_prop_id: 0u32
-                                },
-                            |machine_decl|::ClauseKind::CallbackDelegation { .. } ->
-                                CatalogLowerOutcome {
-                                    ok: true,
-                                    error_kind: 0u8,
-                                    lowered_clauses: 0u32,
-                                    failed_clauses: 0u32,
-                                    first_prop_id: 0u32
-                                }
+                            |machine_decl|::ClauseKind::Stack -> outcome_empty_ok(),
+                            |machine_decl|::ClauseKind::TerminatesQuestion -> outcome_empty_ok(),
+                            |machine_decl|::ClauseKind::TerminatesBy -> outcome_empty_ok(),
+                            |machine_decl|::ClauseKind::ReachesNone -> outcome_empty_ok(),
+                            |machine_decl|::ClauseKind::Reaches -> outcome_empty_ok(),
+                            |machine_decl|::ClauseKind::Invokes -> outcome_empty_ok(),
+                            |machine_decl|::ClauseKind::Suspends -> outcome_empty_ok(),
+                            |machine_decl|::ClauseKind::Blocks -> outcome_empty_ok(),
+                            |machine_decl|::ClauseKind::Verbatim -> outcome_empty_ok(),
+                            |machine_decl|::ClauseKind::CallbackDelegation { .. } -> outcome_empty_ok()
                         };
                         let next_err: u8 = match first_err == |sc|::SYM_LOWER_OK && !step_res.ok {
                             true -> step_res.error_kind,
@@ -2787,17 +2520,8 @@ public machine lower_machine_range_symbolic_contracts_slices_full(
                             mutable scope: |sc|::ClauseScope = move scope_init;
                             mutable scratch: |sc|::SymbolicContractScratch = move scratch_init;
                             |sc|::clause_scope_reset(@mutable scope, |sc|::CLAUSE_OWNER_MACHINE_REQUIRES, machine_symbol, page_generation(tables));
-                            _ = |sc|::clause_scope_load_predicate_summaries(@mutable scope, predicates);
+                            load_catalog_predicates_into_scope(@mutable scope, predicates, @$catalog);
                             _ = |sc|::clause_scope_load_inline_helpers(@mutable scope, inline_helpers);
-                            _ = |sc|::clause_scope_load_domain_predicates(
-                                @mutable scope,
-                                |dynamic_buffer|::as_slice::<|sym_tables|::DomainPredicateRow>(@catalog.domain_predicates)
-                            );
-                            _ = |sc|::clause_scope_load_math_predicate_defs(
-                                @mutable scope,
-                                |dynamic_buffer|::as_slice::<|sym_tables|::MathPredicateDefRow>(@catalog.math_predicate_defs),
-                                |dynamic_buffer|::as_slice::<u32>(@catalog.math_predicate_param_vals)
-                            );
                             let res: CatalogLowerOutcome = range_loop(
                                 decoded,
                                 tables,
@@ -3997,16 +3721,7 @@ public machine lower_math_predicate_definition(
                                                 true -> predicate_count,
                                                 false -> pred_rows.length
                                             };
-                                            _ = |sc|::clause_scope_load_predicate_summaries(@mutable scope, @pred_rows[0u64..active_preds]);
-                                            _ = |sc|::clause_scope_load_domain_predicates(
-                                                @mutable scope,
-                                                |dynamic_buffer|::as_slice::<|sym_tables|::DomainPredicateRow>(@catalog.domain_predicates)
-                                            );
-                                            _ = |sc|::clause_scope_load_math_predicate_defs(
-                                                @mutable scope,
-                                                |dynamic_buffer|::as_slice::<|sym_tables|::MathPredicateDefRow>(@catalog.math_predicate_defs),
-                                                |dynamic_buffer|::as_slice::<u32>(@catalog.math_predicate_param_vals)
-                                            );
+                                            load_catalog_predicates_into_scope(@mutable scope, @pred_rows[0u64..active_preds], @$catalog);
                                             let bound_ok: bool8 = bind_math_pred_params(
                                                 resolved,
                                                 typed,
@@ -5192,6 +4907,313 @@ machine bind_domain_target_generic_args(
     }
 }
 
+data TermPair [copy] {
+    scalar_term: u32;
+    math_term: u32;
+}
+
+machine intern_math_embed_if_int(
+    arena: @mutable |sa|::SymbolicPropArena,
+    pool: @|typed_side|::TypePool,
+    scalar_term: u32,
+    raw_type: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let unwrapped_type: u32 = |sc|::unwrap_policy_type(pool, raw_type);
+    let can_embed: bool8 = scalar_term != |sa|::SYMBOLIC_NONE && |sc|::is_fixed_or_address_int_type(pool, unwrapped_type);
+    transition can_embed {
+        true -> |sa|::symbolic_arena_intern_math_embed(arena, scalar_term),
+        false -> |sa|::SYMBOLIC_NONE
+    }
+}
+
+machine extract_generic_arguments_span(
+    tables: @|trees|::SyntaxTreeTables,
+    generation: u32,
+    base_type: |reloc|::PageHandle
+) -> |reloc|::PageHandleSpan
+    reaches none
+{
+    let empty_span: |reloc|::PageHandleSpan = |reloc|::PageHandleSpan { .. };
+    let base_index: u64 = base_type.arena_index as u64;
+    let outcome: |reloc|::PageHandleSpan = match base_type.generation == generation && base_index > 0u64 && base_index <= tables.type_references.count
+            && base_index <= tables.type_references.nodes.length {
+        false -> empty_span,
+        true ->
+            match |syntax_types|::tref_nodes_get(@tables.type_references, base_index - 1u64) {
+                |syntax_types|::TypeReferenceNode::Generic { arguments,.. } ->
+                    match arguments.count > 0u32 && arguments.start.arena_index > 0u32 && arguments.start.generation == generation {
+                        true -> arguments,
+                        false -> empty_span
+                    },
+                _ -> empty_span
+            }
+    };
+    outcome
+}
+
+machine intern_const_type_arg_terms(
+    tables: @|trees|::SyntaxTreeTables,
+    typed: @|typed_side|::TypedSyntaxSideTable,
+    prepared: @|prepared_side|::PreparedSyntaxSideTable,
+    generation: u32,
+    expression: |reloc|::PageHandle,
+    arena: @mutable |sa|::SymbolicPropArena
+) -> TermPair
+    reaches |virtual_memory|::OsPageMemory
+{
+    let expr_index: u64 = expression.arena_index as u64;
+    mutable scalar_term: u32 = |sa|::SYMBOLIC_NONE;
+    mutable math_term: u32 = |sa|::SYMBOLIC_NONE;
+    match expression.generation == generation && expr_index > 0u64 && expr_index <= tables.expressions.count && expr_index <= typed.expr_types.length {
+        true -> {
+            let const_value: |prepared_side|::ConstValue = |prepared_side|::get_expr_const(prepared, (expr_index - 1u64) as u32);
+            let expr_type: u32 = |typed_side|::expr_types_get(typed, expr_index - 1u64);
+            match {
+                const_value.kind == |prepared_side|::CONST_UINT -> {
+                    let int_type: u32 = |sc|::intern_typed_int_type(arena, @typed.pool, |sc|::unwrap_policy_type(@typed.pool, expr_type));
+                    match int_type != |sa|::SYMBOLIC_NONE {
+                        true -> {
+                            scalar_term = |sa|::symbolic_arena_intern_scalar_int(arena, int_type, const_value.u64_val, false);
+                        },
+                        false -> {}
+                    };
+                    math_term = |sa|::symbolic_arena_intern_math_literal_inline(arena, const_value.u64_val, false);
+                },
+                const_value.kind == |prepared_side|::CONST_INT -> {
+                    let is_negative: bool8 = const_value.i64_val < 0i64;
+                    let magnitude: u64 = match {
+                        const_value.i64_val == -9223372036854775808i64 -> 9223372036854775808u64,
+                        is_negative -> (0i64 - const_value.i64_val) as u64,
+                        _ -> const_value.i64_val as u64
+                    };
+                    let int_type: u32 = |sc|::intern_typed_int_type(arena, @typed.pool, |sc|::unwrap_policy_type(@typed.pool, expr_type));
+                    match int_type != |sa|::SYMBOLIC_NONE {
+                        true -> {
+                            scalar_term = |sa|::symbolic_arena_intern_scalar_int(arena, int_type, magnitude, is_negative);
+                        },
+                        false -> {}
+                    };
+                    math_term = |sa|::symbolic_arena_intern_math_literal_inline(arena, magnitude, is_negative);
+                },
+                const_value.kind == |prepared_side|::CONST_BOOL -> {
+                    scalar_term = |sa|::symbolic_arena_intern_scalar_bool(arena, const_value.bool_val);
+                },
+                _ -> {}
+            };
+        },
+        false -> {}
+    };
+    TermPair { scalar_term: scalar_term, math_term: math_term }
+}
+
+// Instantiate domain-predicate rows for all domain constraints attached to
+// either a data field (`is_field_target == true`, pushing into `data_invariants`)
+// or a machine parameter (`is_field_target == false`, pushing into `machine_requires`).
+machine lower_domain_constraint_for_target(
+    is_field_target: bool8,
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_side|::ResolvedSyntaxSideTable,
+    target_owner_id: u32,
+    target_place_id: u32,
+    target_scalar_term: u32,
+    target_math_term: u32,
+    arg_scalars: @[u32],
+    arg_maths: @[u32],
+    constraints: |reloc|::PageHandleSpan,
+    next_clause_idx: @mutable u32,
+    catalog: @mutable |sym_tables|::SymbolicCatalog
+) -> bool8
+    requires arg_scalars.length == arg_maths.length
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match constraints.count == 0u32 || constraints.start.arena_index == 0u32 {
+        true -> true,
+        false ->
+            walk_constraints_loop(
+                is_field_target,
+                tables,
+                resolved,
+                target_owner_id,
+                target_place_id,
+                target_scalar_term,
+                target_math_term,
+                arg_scalars,
+                arg_maths,
+                constraints.start.arena_index - 1u32,
+                constraints.count,
+                0u32,
+                next_clause_idx,
+                catalog
+            )
+    };
+    outcome
+
+    machine emit_domain_rows_for_constraint(
+        is_field_target: bool8,
+        target_owner_id: u32,
+        domain_symbol: u32,
+        target_place_id: u32,
+        target_scalar_term: u32,
+        target_math_term: u32,
+        arg_scalars: @[u32],
+        arg_maths: @[u32],
+        row_cursor: u64,
+        row_limit: u64,
+        next_clause_idx: @mutable u32,
+        catalog: @mutable |sym_tables|::SymbolicCatalog
+    ) -> bool8
+        requires row_cursor <= row_limit && row_limit <= catalog.domain_predicates.length && arg_scalars.length == arg_maths.length
+        reaches |virtual_memory|::OsPageMemory
+        terminates by row_limit - row_cursor
+    {
+        let emit_res: bool8 = match row_cursor == row_limit {
+            true -> true,
+            false -> {
+                let row: |sym_tables|::DomainPredicateRow = |dynamic_buffer|::as_slice::<|sym_tables|::DomainPredicateRow>(@catalog.domain_predicates)[row_cursor];
+                let step_ok: bool8 = match row.domain_id != domain_symbol || row.prop_id == |sa|::SYMBOLIC_NONE {
+                    true -> true,
+                    false -> {
+                        let substituted_prop: u32 = |props|::substitute_domain_predicate_in_arena(
+                            @mutable catalog.contract_props,
+                            row.prop_id,
+                            row.binder_place_id,
+                            target_place_id,
+                            target_scalar_term,
+                            target_math_term,
+                            arg_scalars,
+                            arg_maths
+                        );
+                        match substituted_prop == |sa|::SYMBOLIC_NONE {
+                            true -> true,
+                            false -> {
+                                let clause_index: u32 = $next_clause_idx;
+                                $next_clause_idx = clause_index +| 1u32;
+                                match is_field_target {
+                                    true ->
+                                        |sym_tables|::symbolic_catalog_push_data_invariant(
+                                            catalog,
+                                            |sym_tables|::DataInvariantRow {
+                                                type_id: target_owner_id,
+                                                clause_index: clause_index,
+                                                prop_id: substituted_prop,
+                                                flags: CLAUSE_FLAG_FIELD_DOMAIN_ASSUMPTION
+                                            }
+                                        ) != 0u32,
+                                    false ->
+                                        |sym_tables|::symbolic_catalog_push_machine_requires(
+                                            catalog,
+                                            |sym_tables|::ContractClauseRow {
+                                                machine_id: target_owner_id,
+                                                clause_index: clause_index,
+                                                prop_id: substituted_prop,
+                                                flags: CLAUSE_FLAG_ORDINARY
+                                            }
+                                        ) != 0u32
+                                }
+                            }
+                        }
+                    }
+                };
+                match step_ok {
+                    false -> false,
+                    true ->
+                        emit_domain_rows_for_constraint(
+                            is_field_target,
+                            target_owner_id,
+                            domain_symbol,
+                            target_place_id,
+                            target_scalar_term,
+                            target_math_term,
+                            arg_scalars,
+                            arg_maths,
+                            row_cursor + 1u64,
+                            row_limit,
+                            next_clause_idx,
+                            catalog
+                        )
+                }
+            }
+        };
+        emit_res
+    }
+
+    machine walk_constraints_loop(
+        is_field_target: bool8,
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|resolved_side|::ResolvedSyntaxSideTable,
+        target_owner_id: u32,
+        target_place_id: u32,
+        target_scalar_term: u32,
+        target_math_term: u32,
+        arg_scalars: @[u32],
+        arg_maths: @[u32],
+        constraint_start: u32,
+        constraint_count: u32,
+        constraint_offset: u32,
+        next_clause_idx: @mutable u32,
+        catalog: @mutable |sym_tables|::SymbolicCatalog
+    ) -> bool8
+        requires constraint_offset <= constraint_count && arg_scalars.length == arg_maths.length
+        reaches |virtual_memory|::OsPageMemory
+        terminates by constraint_count - constraint_offset
+    {
+        let walk_res: bool8 = match constraint_offset == constraint_count {
+            true -> true,
+            false -> {
+                let constraint_slot: u64 = (constraint_start as u64) +| (constraint_offset as u64);
+                let step_ok: bool8 = match constraint_slot < tables.type_references.constraints.length && constraint_slot < tables.type_references.constraint_count {
+                    false -> true,
+                    true -> {
+                        let constraint: |syntax_types|::DomainConstraint = |syntax_types|::tref_constraints_get(@tables.type_references, constraint_slot);
+                        let domain_symbol: u32 = |resolved_side|::constraint_symbol(resolved, constraint_slot);
+                        match constraint.arguments.count != 0u32 || domain_symbol == |resolved_side|::SYMBOL_NONE {
+                            true -> true,
+                            false ->
+                                emit_domain_rows_for_constraint(
+                                    is_field_target,
+                                    target_owner_id,
+                                    domain_symbol,
+                                    target_place_id,
+                                    target_scalar_term,
+                                    target_math_term,
+                                    arg_scalars,
+                                    arg_maths,
+                                    0u64,
+                                    catalog.domain_predicates.length,
+                                    next_clause_idx,
+                                    catalog
+                                )
+                        }
+                    }
+                };
+                match step_ok {
+                    false -> false,
+                    true ->
+                        walk_constraints_loop(
+                            is_field_target,
+                            tables,
+                            resolved,
+                            target_owner_id,
+                            target_place_id,
+                            target_scalar_term,
+                            target_math_term,
+                            arg_scalars,
+                            arg_maths,
+                            constraint_start,
+                            constraint_count,
+                            constraint_offset + 1u32,
+                            next_clause_idx,
+                            catalog
+                        )
+                }
+            }
+        };
+        walk_res
+    }
+}
+
 // Derive field-domain assumptions for all `DataField` members of `definition` whose
 // type carries a domain constraint `in Domain` (e.g. `AcquiredRegion.region [erased]:
 // Region<..., base, length> in Region::Backed & Region::Vacant` -> `no_wrap(self.base, self.length)`).
@@ -5207,9 +5229,9 @@ public machine lower_data_field_domain_invariants(
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
-    let gen: u32 = page_generation(tables);
+    let generation: u32 = page_generation(tables);
     let outcome: bool8 = match {
-        data_symbol == |resolved_side|::SYMBOL_NONE || definition.members.count == 0u32 || definition.members.start.arena_index == 0u32 || definition.members.start.generation != gen || catalog.domain_predicates.length == 0u64 ->
+        data_symbol == |resolved_side|::SYMBOL_NONE || definition.members.count == 0u32 || definition.members.start.arena_index == 0u32 || definition.members.start.generation != generation || catalog.domain_predicates.length == 0u64 ->
             true,
         _ ->
             walk_data_fields_for_domains(
@@ -5217,7 +5239,7 @@ public machine lower_data_field_domain_invariants(
                 resolved,
                 typed,
                 prepared,
-                gen,
+                generation,
                 data_symbol,
                 definition.members.start.arena_index - 1u32,
                 definition.members.count,
@@ -5231,17 +5253,17 @@ public machine lower_data_field_domain_invariants(
     machine intern_self_field_scalar_term(
         arena: @mutable |sa|::SymbolicPropArena,
         pool: @|typed_side|::TypePool,
-        field_sym: u32,
-        field_ty: u32
+        field_symbol: u32,
+        field_type: u32
     ) -> u32
         reaches |virtual_memory|::OsPageMemory
     {
-        let unwrapped: u32 = |sc|::unwrap_policy_type(pool, field_ty);
-        let seg: [|sa|::PathSegmentRow; 1] = [|sa|::PathSegmentRow { kind: |st|::PATH_SEG_FIELD, payload: field_sym as u64 }];
+        let unwrapped: u32 = |sc|::unwrap_policy_type(pool, field_type);
+        let segment: [|sa|::PathSegmentRow; 1] = [|sa|::PathSegmentRow { kind: |st|::PATH_SEG_FIELD, payload: field_symbol as u64 }];
         let term_res: u32 = match {
             |sc|::is_fixed_or_address_int_type(pool, unwrapped) -> {
-                let ity: u32 = |sc|::intern_typed_int_type(arena, pool, unwrapped);
-                match ity == |sa|::SYMBOLIC_NONE {
+                let int_type: u32 = |sc|::intern_typed_int_type(arena, pool, unwrapped);
+                match int_type == |sa|::SYMBOLIC_NONE {
                     true -> |sa|::SYMBOLIC_NONE,
                     false ->
                         |sa|::symbolic_arena_intern_scalar_field_or_extent(
@@ -5250,8 +5272,8 @@ public machine lower_data_field_domain_invariants(
                             |st|::PLACE_VERSION_CURRENT,
                             0u8,
                             |sc|::PLACE_ID_SELF_BASE as u64,
-                            ity,
-                            @seg[..]
+                            int_type,
+                            @segment[..]
                         )
                 }
             },
@@ -5263,7 +5285,7 @@ public machine lower_data_field_domain_invariants(
                     0u8,
                     |sc|::PLACE_ID_SELF_BASE as u64,
                     0u32,
-                    @seg[..]
+                    @segment[..]
                 ),
             _ -> |sa|::SYMBOLIC_NONE
         };
@@ -5275,7 +5297,7 @@ public machine lower_data_field_domain_invariants(
         resolved: @|resolved_side|::ResolvedSyntaxSideTable,
         typed: @|typed_side|::TypedSyntaxSideTable,
         prepared: @|prepared_side|::PreparedSyntaxSideTable,
-        gen: u32,
+        generation: u32,
         data_symbol: u32,
         arg_start: u32,
         arg_count: u32,
@@ -5292,38 +5314,31 @@ public machine lower_data_field_domain_invariants(
             true -> true,
             false -> {
                 let slot: u64 = (arg_start as u64) +| (offset as u64);
-                mutable sc_term: u32 = |sa|::SYMBOLIC_NONE;
-                mutable ma_term: u32 = |sa|::SYMBOLIC_NONE;
+                mutable scalar_term: u32 = |sa|::SYMBOLIC_NONE;
+                mutable math_term: u32 = |sa|::SYMBOLIC_NONE;
                 match slot < tables.type_references.arguments.length && slot < tables.type_references.argument_count {
                     false -> {},
                     true -> {
-                        let ah: |reloc|::PageHandle = |syntax_types|::tref_arguments_get(@tables.type_references, slot);
-                        let nidx: u64 = ah.arena_index as u64;
-                        match ah.generation == gen && nidx > 0u64 && nidx <= tables.type_references.nodes.length && nidx <= tables.type_references.count {
+                        let arg_handle: |reloc|::PageHandle = |syntax_types|::tref_arguments_get(@tables.type_references, slot);
+                        let node_index: u64 = arg_handle.arena_index as u64;
+                        match arg_handle.generation == generation && node_index > 0u64 && node_index <= tables.type_references.nodes.length && node_index <= tables.type_references.count {
                             false -> {},
                             true -> {
-                                let anode: |syntax_types|::TypeReferenceNode = |syntax_types|::tref_nodes_get(@tables.type_references, nidx - 1u64);
-                                match anode {
+                                let arg_node: |syntax_types|::TypeReferenceNode = |syntax_types|::tref_nodes_get(@tables.type_references, node_index - 1u64);
+                                match arg_node {
                                     |syntax_types|::TypeReferenceNode::Named { .. } ->
-                                        match nidx <= resolved.type_syms.length {
+                                        match node_index <= resolved.type_syms.length {
                                             true -> {
-                                                let asym: u32 = |resolved_side|::type_syms_get(resolved, nidx - 1u64);
-                                                let sidx: u64 = (asym as u64) -| 1u64;
-                                                match asym != |resolved_side|::SYMBOL_NONE && sidx < resolved.symbol_kind.length && sidx < resolved.symbol_parent.length
-                                                        && sidx < typed.sym_types.length && |resolved_side|::symbol_kind_get(resolved, sidx) == |resolved_side|::KIND_FIELD
-                                                        && |resolved_side|::symbol_parent_get(resolved, sidx) == data_symbol {
+                                                let arg_symbol: u32 = |resolved_side|::type_syms_get(resolved, node_index - 1u64);
+                                                let symbol_index: u64 = (arg_symbol as u64) -| 1u64;
+                                                match arg_symbol != |resolved_side|::SYMBOL_NONE && symbol_index < resolved.symbol_kind.length
+                                                        && symbol_index < resolved.symbol_parent.length && symbol_index < typed.sym_types.length
+                                                        && |resolved_side|::symbol_kind_get(resolved, symbol_index) == |resolved_side|::KIND_FIELD
+                                                        && |resolved_side|::symbol_parent_get(resolved, symbol_index) == data_symbol {
                                                     true -> {
-                                                        let aty: u32 = |typed_side|::sym_types_get(typed, sidx);
-                                                        sc_term = intern_self_field_scalar_term(arena, @typed.pool, asym, aty);
-                                                        match sc_term != |sa|::SYMBOLIC_NONE && |sc|::is_fixed_or_address_int_type(
-                                                                @typed.pool,
-                                                                |sc|::unwrap_policy_type(@typed.pool, aty)
-                                                            ) {
-                                                            true -> {
-                                                                ma_term = |sa|::symbolic_arena_intern_math_embed(arena, sc_term);
-                                                            },
-                                                            false -> {}
-                                                        };
+                                                        let arg_type: u32 = |typed_side|::sym_types_get(typed, symbol_index);
+                                                        scalar_term = intern_self_field_scalar_term(arena, @typed.pool, arg_symbol, arg_type);
+                                                        math_term = intern_math_embed_if_int(arena, @typed.pool, scalar_term, arg_type);
                                                     },
                                                     false -> {}
                                                 };
@@ -5331,54 +5346,9 @@ public machine lower_data_field_domain_invariants(
                                             false -> {}
                                         },
                                     |syntax_types|::TypeReferenceNode::ConstExpression { expression } -> {
-                                        let eidx: u64 = expression.arena_index as u64;
-                                        match expression.generation == gen && eidx > 0u64 && eidx <= tables.expressions.count && eidx <= typed.expr_types.length {
-                                            true -> {
-                                                let cv: |prepared_side|::ConstValue = |prepared_side|::get_expr_const(prepared, (eidx - 1u64) as u32);
-                                                let ety: u32 = |typed_side|::expr_types_get(typed, eidx - 1u64);
-                                                match {
-                                                    cv.kind == |prepared_side|::CONST_UINT -> {
-                                                        let ity: u32 = |sc|::intern_typed_int_type(
-                                                            arena,
-                                                            @typed.pool,
-                                                            |sc|::unwrap_policy_type(@typed.pool, ety)
-                                                        );
-                                                        match ity != |sa|::SYMBOLIC_NONE {
-                                                            true -> {
-                                                                sc_term = |sa|::symbolic_arena_intern_scalar_int(arena, ity, cv.u64_val, false);
-                                                            },
-                                                            false -> {}
-                                                        };
-                                                        ma_term = |sa|::symbolic_arena_intern_math_literal_inline(arena, cv.u64_val, false);
-                                                    },
-                                                    cv.kind == |prepared_side|::CONST_INT -> {
-                                                        let is_neg: bool8 = cv.i64_val < 0i64;
-                                                        let mag: u64 = match {
-                                                            cv.i64_val == -9223372036854775808i64 -> 9223372036854775808u64,
-                                                            is_neg -> (0i64 - cv.i64_val) as u64,
-                                                            _ -> cv.i64_val as u64
-                                                        };
-                                                        let ity: u32 = |sc|::intern_typed_int_type(
-                                                            arena,
-                                                            @typed.pool,
-                                                            |sc|::unwrap_policy_type(@typed.pool, ety)
-                                                        );
-                                                        match ity != |sa|::SYMBOLIC_NONE {
-                                                            true -> {
-                                                                sc_term = |sa|::symbolic_arena_intern_scalar_int(arena, ity, mag, is_neg);
-                                                            },
-                                                            false -> {}
-                                                        };
-                                                        ma_term = |sa|::symbolic_arena_intern_math_literal_inline(arena, mag, is_neg);
-                                                    },
-                                                    cv.kind == |prepared_side|::CONST_BOOL -> {
-                                                        sc_term = |sa|::symbolic_arena_intern_scalar_bool(arena, cv.bool_val);
-                                                    },
-                                                    _ -> {}
-                                                };
-                                            },
-                                            false -> {}
-                                        };
+                                        let const_pair: TermPair = intern_const_type_arg_terms(tables, typed, prepared, generation, expression, arena);
+                                        scalar_term = const_pair.scalar_term;
+                                        math_term = const_pair.math_term;
                                     },
                                     _ -> {}
                                 };
@@ -5386,7 +5356,7 @@ public machine lower_data_field_domain_invariants(
                         };
                     }
                 };
-                match !|dynamic_buffer|::push_in_place::<u32>(out_scalars, sc_term) || !|dynamic_buffer|::push_in_place::<u32>(out_maths, ma_term) {
+                match !|dynamic_buffer|::push_in_place::<u32>(out_scalars, scalar_term) || !|dynamic_buffer|::push_in_place::<u32>(out_maths, math_term) {
                     true -> false,
                     false ->
                         build_generic_arg_terms(
@@ -5394,7 +5364,7 @@ public machine lower_data_field_domain_invariants(
                             resolved,
                             typed,
                             prepared,
-                            gen,
+                            generation,
                             data_symbol,
                             arg_start,
                             arg_count,
@@ -5409,157 +5379,12 @@ public machine lower_data_field_domain_invariants(
         step_res
     }
 
-    machine emit_domain_rows_for_constraint(
-        data_symbol: u32,
-        dom_sym: u32,
-        field_sym: u32,
-        field_scalar_term: u32,
-        field_math_term: u32,
-        arg_scalars: @[u32],
-        arg_maths: @[u32],
-        row_cursor: u64,
-        row_limit: u64,
-        next_clause_idx: @mutable u32,
-        catalog: @mutable |sym_tables|::SymbolicCatalog
-    ) -> bool8
-        requires row_cursor <= row_limit && row_limit <= catalog.domain_predicates.length && arg_scalars.length == arg_maths.length
-        reaches |virtual_memory|::OsPageMemory
-        terminates by row_limit - row_cursor
-    {
-        let emit_res: bool8 = match row_cursor == row_limit {
-            true -> true,
-            false -> {
-                let row: |sym_tables|::DomainPredicateRow = |dynamic_buffer|::as_slice::<|sym_tables|::DomainPredicateRow>(@catalog.domain_predicates)[row_cursor];
-                let step_ok: bool8 = match row.domain_id != dom_sym || row.prop_id == |sa|::SYMBOLIC_NONE {
-                    true -> true,
-                    false -> {
-                        let sub_prop: u32 = |props|::substitute_domain_predicate_in_arena(
-                            @mutable catalog.contract_props,
-                            row.prop_id,
-                            row.binder_place_id,
-                            field_sym,
-                            field_scalar_term,
-                            field_math_term,
-                            arg_scalars,
-                            arg_maths
-                        );
-                        match sub_prop == |sa|::SYMBOLIC_NONE {
-                            true -> true,
-                            false -> {
-                                let cidx: u32 = $next_clause_idx;
-                                $next_clause_idx = cidx +| 1u32;
-                                |sym_tables|::symbolic_catalog_push_data_invariant(
-                                    catalog,
-                                    |sym_tables|::DataInvariantRow {
-                                        type_id: data_symbol,
-                                        clause_index: cidx,
-                                        prop_id: sub_prop,
-                                        flags: CLAUSE_FLAG_FIELD_DOMAIN_ASSUMPTION
-                                    }
-                                ) != 0u32
-                            }
-                        }
-                    }
-                };
-                match step_ok {
-                    false -> false,
-                    true ->
-                        emit_domain_rows_for_constraint(
-                            data_symbol,
-                            dom_sym,
-                            field_sym,
-                            field_scalar_term,
-                            field_math_term,
-                            arg_scalars,
-                            arg_maths,
-                            row_cursor + 1u64,
-                            row_limit,
-                            next_clause_idx,
-                            catalog
-                        )
-                }
-            }
-        };
-        emit_res
-    }
-
-    machine walk_field_constraints(
-        tables: @|trees|::SyntaxTreeTables,
-        resolved: @|resolved_side|::ResolvedSyntaxSideTable,
-        data_symbol: u32,
-        field_sym: u32,
-        field_scalar_term: u32,
-        field_math_term: u32,
-        arg_scalars: @[u32],
-        arg_maths: @[u32],
-        c_start: u32,
-        c_count: u32,
-        c_offset: u32,
-        next_clause_idx: @mutable u32,
-        catalog: @mutable |sym_tables|::SymbolicCatalog
-    ) -> bool8
-        requires c_offset <= c_count && arg_scalars.length == arg_maths.length
-        reaches |virtual_memory|::OsPageMemory
-        terminates by c_count - c_offset
-    {
-        let walk_c_res: bool8 = match c_offset == c_count {
-            true -> true,
-            false -> {
-                let cslot: u64 = (c_start as u64) +| (c_offset as u64);
-                let step_ok: bool8 = match cslot < tables.type_references.constraints.length && cslot < tables.type_references.constraint_count {
-                    false -> true,
-                    true -> {
-                        let constraint: |syntax_types|::DomainConstraint = |syntax_types|::tref_constraints_get(@tables.type_references, cslot);
-                        let dom_sym: u32 = |resolved_side|::constraint_symbol(resolved, cslot);
-                        match constraint.arguments.count != 0u32 || dom_sym == |resolved_side|::SYMBOL_NONE {
-                            true -> true,
-                            false ->
-                                emit_domain_rows_for_constraint(
-                                    data_symbol,
-                                    dom_sym,
-                                    field_sym,
-                                    field_scalar_term,
-                                    field_math_term,
-                                    arg_scalars,
-                                    arg_maths,
-                                    0u64,
-                                    catalog.domain_predicates.length,
-                                    next_clause_idx,
-                                    catalog
-                                )
-                        }
-                    }
-                };
-                match step_ok {
-                    false -> false,
-                    true ->
-                        walk_field_constraints(
-                            tables,
-                            resolved,
-                            data_symbol,
-                            field_sym,
-                            field_scalar_term,
-                            field_math_term,
-                            arg_scalars,
-                            arg_maths,
-                            c_start,
-                            c_count,
-                            c_offset + 1u32,
-                            next_clause_idx,
-                            catalog
-                        )
-                }
-            }
-        };
-        walk_c_res
-    }
-
     machine walk_data_fields_for_domains(
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|resolved_side|::ResolvedSyntaxSideTable,
         typed: @|typed_side|::TypedSyntaxSideTable,
         prepared: @|prepared_side|::PreparedSyntaxSideTable,
-        gen: u32,
+        generation: u32,
         data_symbol: u32,
         member_start: u32,
         member_count: u32,
@@ -5574,44 +5399,49 @@ public machine lower_data_field_domain_invariants(
         let walk_f_res: bool8 = match offset == member_count {
             true -> true,
             false -> {
-                let mslot: u64 = (member_start as u64) +| (offset as u64);
+                let member_slot: u64 = (member_start as u64) +| (offset as u64);
                 mutable next_clause: u32 = clause_counter;
-                let step_ok: bool8 = match mslot < tables.data_member_count && mslot < tables.data_members.length {
+                let step_ok: bool8 = match member_slot < tables.data_member_count && member_slot < tables.data_members.length {
                     false -> true,
                     true ->
-                        match |trees|::tables_data_members_get(tables, mslot) {
+                        match |trees|::tables_data_members_get(tables, member_slot) {
                             |syntax_decl|::DataMember::Field { value as field } -> {
-                                let tref_idx: u64 = field.type_reference.arena_index as u64;
-                                match field.type_reference.generation == gen && tref_idx > 0u64 && tref_idx <= tables.type_references.count && tref_idx <= tables.type_references.nodes.length {
+                                let type_ref_index: u64 = field.type_reference.arena_index as u64;
+                                match field.type_reference.generation == generation && type_ref_index > 0u64 && type_ref_index <= tables.type_references.count
+                                        && type_ref_index <= tables.type_references.nodes.length {
                                     false -> true,
                                     true ->
-                                        match |syntax_types|::tref_nodes_get(@tables.type_references, tref_idx - 1u64) {
+                                        match |syntax_types|::tref_nodes_get(@tables.type_references, type_ref_index - 1u64) {
                                             |syntax_types|::TypeReferenceNode::Constrained { base_type, constraints } ->
-                                                match constraints.count > 0u32 && constraints.start.arena_index > 0u32 && constraints.start.generation == gen {
+                                                match constraints.count > 0u32 && constraints.start.arena_index > 0u32 && constraints.start.generation == generation {
                                                     false -> true,
                                                     true -> {
-                                                        let field_sym: u32 = |resolved_side|::find_child_by_decl_and_kind(
+                                                        let field_symbol: u32 = |resolved_side|::find_child_by_decl_and_kind(
                                                             resolved,
                                                             data_symbol,
                                                             offset,
                                                             |resolved_side|::KIND_FIELD
                                                         );
-                                                        let field_ty: u32 = match field_sym != |resolved_side|::SYMBOL_NONE && ((field_sym - 1u32) as u64) < typed.sym_types.length {
-                                                            true -> |typed_side|::sym_types_get(typed, (field_sym - 1u32) as u64),
+                                                        let field_type: u32 = match field_symbol != |resolved_side|::SYMBOL_NONE && ((field_symbol - 1u32) as u64) < typed.sym_types.length {
+                                                            true -> |typed_side|::sym_types_get(typed, (field_symbol - 1u32) as u64),
                                                             false -> |typed_side|::TYPE_NONE
                                                         };
-                                                        let field_sc: u32 = match field_sym != |resolved_side|::SYMBOL_NONE && field_ty != |typed_side|::TYPE_NONE {
+                                                        let field_scalar: u32 = match field_symbol != |resolved_side|::SYMBOL_NONE && field_type != |typed_side|::TYPE_NONE {
                                                             true ->
-                                                                intern_self_field_scalar_term(@mutable catalog.contract_props, @typed.pool, field_sym, field_ty),
+                                                                intern_self_field_scalar_term(
+                                                                    @mutable catalog.contract_props,
+                                                                    @typed.pool,
+                                                                    field_symbol,
+                                                                    field_type
+                                                                ),
                                                             false -> |sa|::SYMBOLIC_NONE
                                                         };
-                                                        let field_ma: u32 = match field_sc != |sa|::SYMBOLIC_NONE && |sc|::is_fixed_or_address_int_type(
-                                                                @typed.pool,
-                                                                |sc|::unwrap_policy_type(@typed.pool, field_ty)
-                                                            ) {
-                                                            true -> |sa|::symbolic_arena_intern_math_embed(@mutable catalog.contract_props, field_sc),
-                                                            false -> |sa|::SYMBOLIC_NONE
-                                                        };
+                                                        let field_math: u32 = intern_math_embed_if_int(
+                                                            @mutable catalog.contract_props,
+                                                            @typed.pool,
+                                                            field_scalar,
+                                                            field_type
+                                                        );
                                                         match |dynamic_buffer|::allocate::<u32>(0u64) {
                                                             |dynamic_buffer|::CreateOutcome::Failed -> false,
                                                             |dynamic_buffer|::CreateOutcome::Ok { buffer as sc_init } ->
@@ -5623,48 +5453,41 @@ public machine lower_data_field_domain_invariants(
                                                                     |dynamic_buffer|::CreateOutcome::Ok { buffer as ma_init } -> {
                                                                         mutable arg_scalars: |dynamic_buffer|::DynamicBuffer<u32> = move sc_init;
                                                                         mutable arg_maths: |dynamic_buffer|::DynamicBuffer<u32> = move ma_init;
-                                                                        let bidx: u64 = base_type.arena_index as u64;
-                                                                        let args_ok: bool8 = match base_type.generation == gen && bidx > 0u64
-                                                                                && bidx <= tables.type_references.count && bidx <= tables.type_references.nodes.length {
-                                                                            false -> true,
+                                                                        let generic_args: |reloc|::PageHandleSpan = extract_generic_arguments_span(
+                                                                            tables,
+                                                                            generation,
+                                                                            base_type
+                                                                        );
+                                                                        let args_ok: bool8 = match generic_args.count > 0u32 && generic_args.start.arena_index > 0u32 {
                                                                             true ->
-                                                                                match |syntax_types|::tref_nodes_get(@tables.type_references, bidx - 1u64) {
-                                                                                    |syntax_types|::TypeReferenceNode::Generic { arguments,.. } ->
-                                                                                        match arguments.count > 0u32 && arguments.start.arena_index > 0u32
-                                                                                                && arguments.start.generation == gen {
-                                                                                            true ->
-                                                                                                build_generic_arg_terms(
-                                                                                                    tables,
-                                                                                                    resolved,
-                                                                                                    typed,
-                                                                                                    prepared,
-                                                                                                    gen,
-                                                                                                    data_symbol,
-                                                                                                    arguments.start.arena_index - 1u32,
-                                                                                                    arguments.count,
-                                                                                                    0u32,
-                                                                                                    @mutable catalog.contract_props,
-                                                                                                    @mutable arg_scalars,
-                                                                                                    @mutable arg_maths
-                                                                                                ),
-                                                                                            false -> true
-                                                                                        },
-                                                                                    _ -> true
-                                                                                }
+                                                                                build_generic_arg_terms(
+                                                                                    tables,
+                                                                                    resolved,
+                                                                                    typed,
+                                                                                    prepared,
+                                                                                    generation,
+                                                                                    data_symbol,
+                                                                                    generic_args.start.arena_index - 1u32,
+                                                                                    generic_args.count,
+                                                                                    0u32,
+                                                                                    @mutable catalog.contract_props,
+                                                                                    @mutable arg_scalars,
+                                                                                    @mutable arg_maths
+                                                                                ),
+                                                                            false -> true
                                                                         };
                                                                         let walk_ok: bool8 = args_ok && arg_scalars.length == arg_maths.length
-                                                                            && walk_field_constraints(
+                                                                            && lower_domain_constraint_for_target(
+                                                                            true,
                                                                             tables,
                                                                             resolved,
                                                                             data_symbol,
-                                                                            field_sym,
-                                                                            field_sc,
-                                                                            field_ma,
+                                                                            field_symbol,
+                                                                            field_scalar,
+                                                                            field_math,
                                                                             |dynamic_buffer|::as_slice::<u32>(@arg_scalars),
                                                                             |dynamic_buffer|::as_slice::<u32>(@arg_maths),
-                                                                            constraints.start.arena_index - 1u32,
-                                                                            constraints.count,
-                                                                            0u32,
+                                                                            constraints,
                                                                             @mutable next_clause,
                                                                             catalog
                                                                         );
@@ -5691,7 +5514,7 @@ public machine lower_data_field_domain_invariants(
                             resolved,
                             typed,
                             prepared,
-                            gen,
+                            generation,
                             data_symbol,
                             member_start,
                             member_count,
@@ -5727,7 +5550,7 @@ machine lower_machine_param_domain_assumptions(
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
-    let gen: u32 = page_generation(tables);
+    let generation: u32 = page_generation(tables);
     let outcome: bool8 = match param_span.start.arena_index == 0u32 || param_span.count == 0u32 || catalog.domain_predicates.length == 0u64 {
         true -> true,
         false ->
@@ -5737,7 +5560,7 @@ machine lower_machine_param_domain_assumptions(
                 resolved,
                 typed,
                 prepared,
-                gen,
+                generation,
                 machine_symbol,
                 machine_id,
                 param_span.start.arena_index - 1u32,
@@ -5761,10 +5584,10 @@ machine lower_machine_param_domain_assumptions(
         let outcome: u32 = match |sc|::is_fixed_or_address_int_type(pool, unwrapped) || |sc|::is_bool_type(pool, unwrapped) {
             false -> |sa|::SYMBOLIC_NONE,
             true -> {
-                let scalar_ty: u32 = |sc|::intern_typed_scalar_type(arena, pool, unwrapped);
-                match scalar_ty == |sa|::SYMBOLIC_NONE {
+                let scalar_type: u32 = |sc|::intern_typed_scalar_type(arena, pool, unwrapped);
+                match scalar_type == |sa|::SYMBOLIC_NONE {
                     true -> |sa|::SYMBOLIC_NONE,
-                    false -> |sa|::symbolic_arena_intern_scalar_value(arena, binding.place_id, scalar_ty)
+                    false -> |sa|::symbolic_arena_intern_scalar_value(arena, binding.place_id, scalar_type)
                 }
             }
         };
@@ -5776,7 +5599,7 @@ machine lower_machine_param_domain_assumptions(
         resolved: @|resolved_side|::ResolvedSyntaxSideTable,
         typed: @|typed_side|::TypedSyntaxSideTable,
         prepared: @|prepared_side|::PreparedSyntaxSideTable,
-        gen: u32,
+        generation: u32,
         scope: @|sc|::ClauseScope,
         arg_start: u32,
         arg_count: u32,
@@ -5793,65 +5616,58 @@ machine lower_machine_param_domain_assumptions(
             true -> true,
             false -> {
                 let slot: u64 = (arg_start as u64) +| (offset as u64);
-                mutable sc_term: u32 = |sa|::SYMBOLIC_NONE;
-                mutable ma_term: u32 = |sa|::SYMBOLIC_NONE;
+                mutable scalar_term: u32 = |sa|::SYMBOLIC_NONE;
+                mutable math_term: u32 = |sa|::SYMBOLIC_NONE;
                 match slot < tables.type_references.arguments.length && slot < tables.type_references.argument_count {
                     false -> {},
                     true -> {
-                        let arg_h: |reloc|::PageHandle = |syntax_types|::tref_arguments_get(@tables.type_references, slot);
-                        let nidx: u64 = arg_h.arena_index as u64;
-                        match arg_h.generation == gen && nidx > 0u64 && nidx <= tables.type_references.nodes.length && nidx <= tables.type_references.count {
+                        let arg_handle: |reloc|::PageHandle = |syntax_types|::tref_arguments_get(@tables.type_references, slot);
+                        let node_index: u64 = arg_handle.arena_index as u64;
+                        match arg_handle.generation == generation && node_index > 0u64 && node_index <= tables.type_references.nodes.length && node_index <= tables.type_references.count {
                             false -> {},
                             true -> {
-                                let anode: |syntax_types|::TypeReferenceNode = |syntax_types|::tref_nodes_get(@tables.type_references, nidx - 1u64);
-                                match anode {
+                                let arg_node: |syntax_types|::TypeReferenceNode = |syntax_types|::tref_nodes_get(@tables.type_references, node_index - 1u64);
+                                match arg_node {
                                     |syntax_types|::TypeReferenceNode::Named { .. } ->
-                                        match nidx <= resolved.type_syms.length {
+                                        match node_index <= resolved.type_syms.length {
                                             true -> {
-                                                let asym: u32 = |resolved_side|::type_syms_get(resolved, nidx - 1u64);
-                                                let sym_const: |prepared_side|::ConstValue = match asym != |resolved_side|::SYMBOL_NONE {
-                                                    true -> |instance_types|::name_constant(resolved, typed, prepared, scope.spec_id, asym),
+                                                let arg_symbol: u32 = |resolved_side|::type_syms_get(resolved, node_index - 1u64);
+                                                let sym_const: |prepared_side|::ConstValue = match arg_symbol != |resolved_side|::SYMBOL_NONE {
+                                                    true -> |instance_types|::name_constant(resolved, typed, prepared, scope.spec_id, arg_symbol),
                                                     false -> |prepared_side|::const_none()
                                                 };
-                                                let hit: |sc|::ClauseBindingLookup = |sc|::clause_scope_lookup_symbol(scope, asym);
-                                                let asym_ty: u32 = match hit.found {
+                                                let hit: |sc|::ClauseBindingLookup = |sc|::clause_scope_lookup_symbol(scope, arg_symbol);
+                                                let arg_type: u32 = match hit.found {
                                                     true -> |sc|::unwrap_policy_type(@typed.pool, hit.row.type_id),
                                                     false ->
-                                                        match asym != |resolved_side|::SYMBOL_NONE && (asym as u64) <= typed.sym_types.length {
+                                                        match arg_symbol != |resolved_side|::SYMBOL_NONE && (arg_symbol as u64) <= typed.sym_types.length {
                                                             true ->
-                                                                |sc|::unwrap_policy_type(@typed.pool, |typed_side|::sym_types_get(typed, (asym as u64) - 1u64)),
+                                                                |sc|::unwrap_policy_type(
+                                                                    @typed.pool,
+                                                                    |typed_side|::sym_types_get(typed, (arg_symbol as u64) - 1u64)
+                                                                ),
                                                             false -> |typed_side|::TYPE_NONE
                                                         }
                                                 };
                                                 match {
-                                                    sym_const.kind != |prepared_side|::CONST_NONE && (|sc|::is_fixed_or_address_int_type(@typed.pool, asym_ty) || |sc|::is_bool_type(@typed.pool, asym_ty)) -> {
-                                                        let const_sc: |terms|::ScalarLowerResult = |terms|::intern_const_value_scalar(
+                                                    sym_const.kind != |prepared_side|::CONST_NONE && (|sc|::is_fixed_or_address_int_type(@typed.pool, arg_type) || |sc|::is_bool_type(@typed.pool, arg_type)) -> {
+                                                        let const_scalar: |terms|::ScalarLowerResult = |terms|::intern_const_value_scalar(
                                                             arena,
                                                             @typed.pool,
                                                             sym_const,
-                                                            asym_ty
+                                                            arg_type
                                                         );
-                                                        match const_sc.ok && const_sc.term_id != |sa|::SYMBOLIC_NONE {
+                                                        match const_scalar.ok && const_scalar.term_id != |sa|::SYMBOLIC_NONE {
                                                             true -> {
-                                                                sc_term = const_sc.term_id;
-                                                                match |sc|::is_fixed_or_address_int_type(@typed.pool, asym_ty) {
-                                                                    true -> {
-                                                                        ma_term = |sa|::symbolic_arena_intern_math_embed(arena, sc_term);
-                                                                    },
-                                                                    false -> {}
-                                                                };
+                                                                scalar_term = const_scalar.term_id;
+                                                                math_term = intern_math_embed_if_int(arena, @typed.pool, scalar_term, arg_type);
                                                             },
                                                             false -> {}
                                                         };
                                                     },
                                                     hit.found -> {
-                                                        sc_term = intern_scope_binding_scalar(arena, @typed.pool, hit.row);
-                                                        match sc_term != |sa|::SYMBOLIC_NONE && |sc|::is_fixed_or_address_int_type(@typed.pool, asym_ty) {
-                                                            true -> {
-                                                                ma_term = |sa|::symbolic_arena_intern_math_embed(arena, sc_term);
-                                                            },
-                                                            false -> {}
-                                                        };
+                                                        scalar_term = intern_scope_binding_scalar(arena, @typed.pool, hit.row);
+                                                        math_term = intern_math_embed_if_int(arena, @typed.pool, scalar_term, arg_type);
                                                     },
                                                     _ -> {}
                                                 };
@@ -5859,54 +5675,9 @@ machine lower_machine_param_domain_assumptions(
                                             false -> {}
                                         },
                                     |syntax_types|::TypeReferenceNode::ConstExpression { expression } -> {
-                                        let eidx: u64 = expression.arena_index as u64;
-                                        match expression.generation == gen && eidx > 0u64 && eidx <= tables.expressions.count && eidx <= typed.expr_types.length {
-                                            true -> {
-                                                let cv: |prepared_side|::ConstValue = |prepared_side|::get_expr_const(prepared, (eidx - 1u64) as u32);
-                                                let ety: u32 = |typed_side|::expr_types_get(typed, eidx - 1u64);
-                                                match {
-                                                    cv.kind == |prepared_side|::CONST_UINT -> {
-                                                        let ity: u32 = |sc|::intern_typed_int_type(
-                                                            arena,
-                                                            @typed.pool,
-                                                            |sc|::unwrap_policy_type(@typed.pool, ety)
-                                                        );
-                                                        match ity != |sa|::SYMBOLIC_NONE {
-                                                            true -> {
-                                                                sc_term = |sa|::symbolic_arena_intern_scalar_int(arena, ity, cv.u64_val, false);
-                                                            },
-                                                            false -> {}
-                                                        };
-                                                        ma_term = |sa|::symbolic_arena_intern_math_literal_inline(arena, cv.u64_val, false);
-                                                    },
-                                                    cv.kind == |prepared_side|::CONST_INT -> {
-                                                        let is_neg: bool8 = cv.i64_val < 0i64;
-                                                        let mag: u64 = match {
-                                                            cv.i64_val == -9223372036854775808i64 -> 9223372036854775808u64,
-                                                            is_neg -> (0i64 - cv.i64_val) as u64,
-                                                            _ -> cv.i64_val as u64
-                                                        };
-                                                        let ity: u32 = |sc|::intern_typed_int_type(
-                                                            arena,
-                                                            @typed.pool,
-                                                            |sc|::unwrap_policy_type(@typed.pool, ety)
-                                                        );
-                                                        match ity != |sa|::SYMBOLIC_NONE {
-                                                            true -> {
-                                                                sc_term = |sa|::symbolic_arena_intern_scalar_int(arena, ity, mag, is_neg);
-                                                            },
-                                                            false -> {}
-                                                        };
-                                                        ma_term = |sa|::symbolic_arena_intern_math_literal_inline(arena, mag, is_neg);
-                                                    },
-                                                    cv.kind == |prepared_side|::CONST_BOOL -> {
-                                                        sc_term = |sa|::symbolic_arena_intern_scalar_bool(arena, cv.bool_val);
-                                                    },
-                                                    _ -> {}
-                                                };
-                                            },
-                                            false -> {}
-                                        };
+                                        let const_pair: TermPair = intern_const_type_arg_terms(tables, typed, prepared, generation, expression, arena);
+                                        scalar_term = const_pair.scalar_term;
+                                        math_term = const_pair.math_term;
                                     },
                                     _ -> {}
                                 };
@@ -5914,7 +5685,7 @@ machine lower_machine_param_domain_assumptions(
                         };
                     }
                 };
-                match !|dynamic_buffer|::push_in_place::<u32>(out_scalars, sc_term) || !|dynamic_buffer|::push_in_place::<u32>(out_maths, ma_term) {
+                match !|dynamic_buffer|::push_in_place::<u32>(out_scalars, scalar_term) || !|dynamic_buffer|::push_in_place::<u32>(out_maths, math_term) {
                     true -> false,
                     false ->
                         build_param_generic_arg_terms(
@@ -5922,7 +5693,7 @@ machine lower_machine_param_domain_assumptions(
                             resolved,
                             typed,
                             prepared,
-                            gen,
+                            generation,
                             scope,
                             arg_start,
                             arg_count,
@@ -5937,158 +5708,13 @@ machine lower_machine_param_domain_assumptions(
         step_res
     }
 
-    machine emit_param_domain_rows(
-        machine_id: u32,
-        dom_sym: u32,
-        param_place_id: u32,
-        param_sc_term: u32,
-        param_ma_term: u32,
-        arg_scalars: @[u32],
-        arg_maths: @[u32],
-        row_cursor: u64,
-        row_limit: u64,
-        next_clause_idx: @mutable u32,
-        catalog: @mutable |sym_tables|::SymbolicCatalog
-    ) -> bool8
-        requires row_cursor <= row_limit && row_limit <= catalog.domain_predicates.length && arg_scalars.length == arg_maths.length
-        reaches |virtual_memory|::OsPageMemory
-        terminates by row_limit - row_cursor
-    {
-        let emit_res: bool8 = match row_cursor == row_limit {
-            true -> true,
-            false -> {
-                let row: |sym_tables|::DomainPredicateRow = |dynamic_buffer|::as_slice::<|sym_tables|::DomainPredicateRow>(@catalog.domain_predicates)[row_cursor];
-                let step_ok: bool8 = match row.domain_id != dom_sym || row.prop_id == |sa|::SYMBOLIC_NONE {
-                    true -> true,
-                    false -> {
-                        let sub_prop: u32 = |props|::substitute_domain_predicate_in_arena(
-                            @mutable catalog.contract_props,
-                            row.prop_id,
-                            row.binder_place_id,
-                            param_place_id,
-                            param_sc_term,
-                            param_ma_term,
-                            arg_scalars,
-                            arg_maths
-                        );
-                        match sub_prop == |sa|::SYMBOLIC_NONE {
-                            true -> true,
-                            false -> {
-                                let cidx: u32 = $next_clause_idx;
-                                $next_clause_idx = cidx +| 1u32;
-                                |sym_tables|::symbolic_catalog_push_machine_requires(
-                                    catalog,
-                                    |sym_tables|::ContractClauseRow {
-                                        machine_id: machine_id,
-                                        clause_index: cidx,
-                                        prop_id: sub_prop,
-                                        flags: CLAUSE_FLAG_ORDINARY
-                                    }
-                                ) != 0u32
-                            }
-                        }
-                    }
-                };
-                match step_ok {
-                    false -> false,
-                    true ->
-                        emit_param_domain_rows(
-                            machine_id,
-                            dom_sym,
-                            param_place_id,
-                            param_sc_term,
-                            param_ma_term,
-                            arg_scalars,
-                            arg_maths,
-                            row_cursor + 1u64,
-                            row_limit,
-                            next_clause_idx,
-                            catalog
-                        )
-                }
-            }
-        };
-        emit_res
-    }
-
-    machine walk_param_constraints(
-        tables: @|trees|::SyntaxTreeTables,
-        resolved: @|resolved_side|::ResolvedSyntaxSideTable,
-        machine_id: u32,
-        param_place_id: u32,
-        param_sc_term: u32,
-        param_ma_term: u32,
-        arg_scalars: @[u32],
-        arg_maths: @[u32],
-        c_start: u32,
-        c_count: u32,
-        c_offset: u32,
-        next_clause_idx: @mutable u32,
-        catalog: @mutable |sym_tables|::SymbolicCatalog
-    ) -> bool8
-        requires c_offset <= c_count && arg_scalars.length == arg_maths.length
-        reaches |virtual_memory|::OsPageMemory
-        terminates by c_count - c_offset
-    {
-        let walk_c_res: bool8 = match c_offset == c_count {
-            true -> true,
-            false -> {
-                let cslot: u64 = (c_start as u64) +| (c_offset as u64);
-                let step_ok: bool8 = match cslot < tables.type_references.constraints.length && cslot < tables.type_references.constraint_count {
-                    false -> true,
-                    true -> {
-                        let constraint: |syntax_types|::DomainConstraint = |syntax_types|::tref_constraints_get(@tables.type_references, cslot);
-                        let dom_sym: u32 = |resolved_side|::constraint_symbol(resolved, cslot);
-                        match constraint.arguments.count != 0u32 || dom_sym == |resolved_side|::SYMBOL_NONE {
-                            true -> true,
-                            false ->
-                                emit_param_domain_rows(
-                                    machine_id,
-                                    dom_sym,
-                                    param_place_id,
-                                    param_sc_term,
-                                    param_ma_term,
-                                    arg_scalars,
-                                    arg_maths,
-                                    0u64,
-                                    catalog.domain_predicates.length,
-                                    next_clause_idx,
-                                    catalog
-                                )
-                        }
-                    }
-                };
-                match step_ok {
-                    false -> false,
-                    true ->
-                        walk_param_constraints(
-                            tables,
-                            resolved,
-                            machine_id,
-                            param_place_id,
-                            param_sc_term,
-                            param_ma_term,
-                            arg_scalars,
-                            arg_maths,
-                            c_start,
-                            c_count,
-                            c_offset + 1u32,
-                            next_clause_idx,
-                            catalog
-                        )
-                }
-            }
-        };
-        walk_c_res
-    }
-
     machine walk_params_for_domains(
         tables: @|trees|::SyntaxTreeTables,
         parameters: @|machine_decl|::ParameterPage,
         resolved: @|resolved_side|::ResolvedSyntaxSideTable,
         typed: @|typed_side|::TypedSyntaxSideTable,
         prepared: @|prepared_side|::PreparedSyntaxSideTable,
-        gen: u32,
+        generation: u32,
         machine_symbol: u32,
         machine_id: u32,
         param_start: u32,
@@ -6105,54 +5731,54 @@ machine lower_machine_param_domain_assumptions(
         let walk_p_res: bool8 = match offset == param_count {
             true -> true,
             false -> {
-                let pslot: u64 = (param_start as u64) +| (offset as u64);
+                let param_slot: u64 = (param_start as u64) +| (offset as u64);
                 mutable next_clause: u32 = clause_counter;
-                let step_ok: bool8 = match pslot < parameters.items.length && pslot <= 4294967295u64 {
+                let step_ok: bool8 = match param_slot < parameters.items.length && param_slot <= 4294967295u64 {
                     false -> true,
                     true -> {
-                        let pnode: |machine_decl|::StateParameterNode = |machine_decl|::param_items_get(parameters, pslot);
-                        let raw_tref: |reloc|::PageHandle = pnode.type_reference;
-                        let raw_idx: u64 = raw_tref.arena_index as u64;
-                        let target_tref: |reloc|::PageHandle = match raw_tref.generation == gen && raw_idx > 0u64 && raw_idx <= tables.type_references.count
-                                && raw_idx <= tables.type_references.nodes.length {
-                            false -> raw_tref,
+                        let param_node: |machine_decl|::StateParameterNode = |machine_decl|::param_items_get(parameters, param_slot);
+                        let raw_type_ref: |reloc|::PageHandle = param_node.type_reference;
+                        let raw_index: u64 = raw_type_ref.arena_index as u64;
+                        let target_type_ref: |reloc|::PageHandle = match raw_type_ref.generation == generation && raw_index > 0u64 && raw_index <= tables.type_references.count
+                                && raw_index <= tables.type_references.nodes.length {
+                            false -> raw_type_ref,
                             true ->
-                                match |syntax_types|::tref_nodes_get(@tables.type_references, raw_idx - 1u64) {
+                                match |syntax_types|::tref_nodes_get(@tables.type_references, raw_index - 1u64) {
                                     |syntax_types|::TypeReferenceNode::Reference { referee,.. } -> referee,
-                                    _ -> raw_tref
+                                    _ -> raw_type_ref
                                 }
                         };
-                        let tref_idx: u64 = target_tref.arena_index as u64;
-                        match target_tref.generation == gen && tref_idx > 0u64 && tref_idx <= tables.type_references.count && tref_idx <= tables.type_references.nodes.length {
+                        let type_ref_index: u64 = target_type_ref.arena_index as u64;
+                        match target_type_ref.generation == generation && type_ref_index > 0u64 && type_ref_index <= tables.type_references.count
+                                && type_ref_index <= tables.type_references.nodes.length {
                             false -> true,
                             true ->
-                                match |syntax_types|::tref_nodes_get(@tables.type_references, tref_idx - 1u64) {
+                                match |syntax_types|::tref_nodes_get(@tables.type_references, type_ref_index - 1u64) {
                                     |syntax_types|::TypeReferenceNode::Constrained { base_type, constraints } ->
-                                        match constraints.count > 0u32 && constraints.start.arena_index > 0u32 && constraints.start.generation == gen {
+                                        match constraints.count > 0u32 && constraints.start.arena_index > 0u32 && constraints.start.generation == generation {
                                             false -> true,
                                             true -> {
-                                                let param_sym: u32 = |resolved_side|::find_child_by_decl_and_kind(
+                                                let param_symbol: u32 = |resolved_side|::find_child_by_decl_and_kind(
                                                     resolved,
                                                     machine_symbol,
-                                                    pslot as u32,
+                                                    param_slot as u32,
                                                     |resolved_side|::KIND_PARAMETER
                                                 );
-                                                let hit: |sc|::ClauseBindingLookup = |sc|::clause_scope_lookup_symbol(scope, param_sym);
+                                                let hit: |sc|::ClauseBindingLookup = |sc|::clause_scope_lookup_symbol(scope, param_symbol);
                                                 let param_place: u32 = match hit.found {
                                                     true -> hit.row.place_id,
-                                                    false -> param_sym
+                                                    false -> param_symbol
                                                 };
-                                                let param_sc: u32 = match hit.found {
+                                                let param_scalar: u32 = match hit.found {
                                                     true -> intern_scope_binding_scalar(@mutable catalog.contract_props, @typed.pool, hit.row),
                                                     false -> |sa|::SYMBOLIC_NONE
                                                 };
-                                                let param_ma: u32 = match param_sc != |sa|::SYMBOLIC_NONE && |sc|::is_fixed_or_address_int_type(
-                                                        @typed.pool,
-                                                        |sc|::unwrap_policy_type(@typed.pool, hit.row.type_id)
-                                                    ) {
-                                                    true -> |sa|::symbolic_arena_intern_math_embed(@mutable catalog.contract_props, param_sc),
-                                                    false -> |sa|::SYMBOLIC_NONE
-                                                };
+                                                let param_math: u32 = intern_math_embed_if_int(
+                                                    @mutable catalog.contract_props,
+                                                    @typed.pool,
+                                                    param_scalar,
+                                                    hit.row.type_id
+                                                );
                                                 match |dynamic_buffer|::allocate::<u32>(0u64) {
                                                     |dynamic_buffer|::CreateOutcome::Failed -> false,
                                                     |dynamic_buffer|::CreateOutcome::Ok { buffer as sc_init } ->
@@ -6164,52 +5790,45 @@ machine lower_machine_param_domain_assumptions(
                                                             |dynamic_buffer|::CreateOutcome::Ok { buffer as ma_init } -> {
                                                                 mutable arg_scalars: |dynamic_buffer|::DynamicBuffer<u32> = move sc_init;
                                                                 mutable arg_maths: |dynamic_buffer|::DynamicBuffer<u32> = move ma_init;
-                                                                let bidx: u64 = base_type.arena_index as u64;
-                                                                let args_ok: bool8 = match base_type.generation == gen && bidx > 0u64 && bidx <= tables.type_references.count
-                                                                        && bidx <= tables.type_references.nodes.length {
-                                                                    false -> true,
+                                                                let generic_args: |reloc|::PageHandleSpan = extract_generic_arguments_span(
+                                                                    tables,
+                                                                    generation,
+                                                                    base_type
+                                                                );
+                                                                let args_ok: bool8 = match generic_args.count > 0u32 && generic_args.start.arena_index > 0u32 {
                                                                     true ->
-                                                                        match |syntax_types|::tref_nodes_get(@tables.type_references, bidx - 1u64) {
-                                                                            |syntax_types|::TypeReferenceNode::Generic { arguments,.. } ->
-                                                                                match arguments.count > 0u32 && arguments.start.arena_index > 0u32
-                                                                                        && arguments.start.generation == gen {
-                                                                                    true ->
-                                                                                        build_param_generic_arg_terms(
-                                                                                            tables,
-                                                                                            resolved,
-                                                                                            typed,
-                                                                                            prepared,
-                                                                                            gen,
-                                                                                            scope,
-                                                                                            arguments.start.arena_index - 1u32,
-                                                                                            arguments.count,
-                                                                                            0u32,
-                                                                                            @mutable catalog.contract_props,
-                                                                                            @mutable arg_scalars,
-                                                                                            @mutable arg_maths
-                                                                                        ),
-                                                                                    false -> true
-                                                                                },
-                                                                            _ -> true
-                                                                        }
+                                                                        build_param_generic_arg_terms(
+                                                                            tables,
+                                                                            resolved,
+                                                                            typed,
+                                                                            prepared,
+                                                                            generation,
+                                                                            scope,
+                                                                            generic_args.start.arena_index - 1u32,
+                                                                            generic_args.count,
+                                                                            0u32,
+                                                                            @mutable catalog.contract_props,
+                                                                            @mutable arg_scalars,
+                                                                            @mutable arg_maths
+                                                                        ),
+                                                                    false -> true
                                                                 };
                                                                 // Emit parameter domain assumptions only when generic args are present
-                                                                // (e.g. `Region<..., base, length> in Backed`) or `param_sc` is a concrete scalar.
+                                                                // (e.g. `Region<..., base, length> in Backed`) or `param_scalar` is a concrete scalar.
                                                                 let walk_ok: bool8 = args_ok && arg_scalars.length == arg_maths.length && match arg_scalars.length > 0u64 {
                                                                     false -> true,
                                                                     true ->
-                                                                        walk_param_constraints(
+                                                                        lower_domain_constraint_for_target(
+                                                                            false,
                                                                             tables,
                                                                             resolved,
                                                                             machine_id,
                                                                             param_place,
-                                                                            param_sc,
-                                                                            param_ma,
+                                                                            param_scalar,
+                                                                            param_math,
                                                                             |dynamic_buffer|::as_slice::<u32>(@arg_scalars),
                                                                             |dynamic_buffer|::as_slice::<u32>(@arg_maths),
-                                                                            constraints.start.arena_index - 1u32,
-                                                                            constraints.count,
-                                                                            0u32,
+                                                                            constraints,
                                                                             @mutable next_clause,
                                                                             catalog
                                                                         )
@@ -6236,7 +5855,7 @@ machine lower_machine_param_domain_assumptions(
                             resolved,
                             typed,
                             prepared,
-                            gen,
+                            generation,
                             machine_symbol,
                             machine_id,
                             param_start,

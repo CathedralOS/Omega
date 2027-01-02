@@ -1,8 +1,8 @@
 // Report writers for scalar, call, cleanup, element-view, and structural operations.
 use inspection/module_psi_report/format_primitives.omg;
 use inspection/module_psi_report/contract_scanners.omg as scan;
-use inspection/module_psi_report/declaration_writers.omg as decl_w;
-use inspection/module_psi_report/term_and_prop_writers.omg as term_w;
+use inspection/module_psi_report/declaration_writers.omg;
+use inspection/module_psi_report/term_and_prop_writers.omg as term_writers;
 use inspection/module_psi_report/extended_operation_writers.omg;
 use {psi_declaration_encoding}/declarations/crash_routes.omg as routes;
 use {psi_declaration_encoding}/wire.omg;
@@ -22,17 +22,10 @@ machine write_path_qualifications_debug(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8]
 ) {
-    let count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 12u64);
-    match count.status == |codec|::CODEC_OK {
-        false -> {
-            cursor.ok = false;
-        },
-        true -> {
-            |format_primitives|::write_slice(cursor, output_bytes, "[");
-            write_pq_loop(cursor, output_bytes, reader, bytes, 0u64, count.value);
-            |format_primitives|::write_slice(cursor, output_bytes, "]");
-        }
-    };
+    let count: u64 = |declaration_writers|::read_bounded_count_checked(cursor, reader, bytes, 12u64);
+    |format_primitives|::write_slice(cursor, output_bytes, "[");
+    write_pq_loop(cursor, output_bytes, reader, bytes, 0u64, count);
+    |format_primitives|::write_slice(cursor, output_bytes, "]");
 
     machine write_pq_loop(
         cursor: @mutable |format_primitives|::ReportCursor,
@@ -53,22 +46,12 @@ machine write_path_qualifications_debug(
                     false -> {}
                 };
                 |format_primitives|::write_slice(cursor, destination, "StructuralPathQualification { path: ");
-                |decl_w|::write_structural_path_debug(cursor, destination, reader, bytes, |format_primitives|::PATH_MODE_QUALIFICATION);
-                let dom: |wire|::ReadU64Result = match cursor.ok {
-                    true -> |wire|::read_id(reader, bytes),
-                    false -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 0u64 }
-                };
-                match dom.status == |codec|::CODEC_OK {
-                    false -> {
-                        cursor.ok = false;
-                    },
-                    true -> {
-                        |format_primitives|::write_slice(cursor, destination, ", domain: StructuralDomainId(");
-                        |format_primitives|::write_u64(cursor, destination, dom.value);
-                        |format_primitives|::write_slice(cursor, destination, ") }");
-                        write_pq_loop(cursor, destination, reader, bytes, index + 1u64, total)
-                    }
-                }
+                |declaration_writers|::write_structural_path_debug(cursor, destination, reader, bytes, |format_primitives|::PATH_MODE_QUALIFICATION);
+                let domain_id: u64 = |declaration_writers|::read_id_checked(cursor, reader, bytes);
+                |format_primitives|::write_slice(cursor, destination, ", domain: StructuralDomainId(");
+                |format_primitives|::write_u64(cursor, destination, domain_id);
+                |format_primitives|::write_slice(cursor, destination, ") }");
+                write_pq_loop(cursor, destination, reader, bytes, index + 1u64, total)
             }
         };
     }
@@ -80,17 +63,10 @@ machine write_qualification_establishments_debug(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8]
 ) {
-    let count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 12u64);
-    match count.status == |codec|::CODEC_OK {
-        false -> {
-            cursor.ok = false;
-        },
-        true -> {
-            |format_primitives|::write_slice(cursor, output_bytes, "[");
-            write_est_loop(cursor, output_bytes, reader, bytes, 0u64, count.value);
-            |format_primitives|::write_slice(cursor, output_bytes, "]");
-        }
-    };
+    let count: u64 = |declaration_writers|::read_bounded_count_checked(cursor, reader, bytes, 12u64);
+    |format_primitives|::write_slice(cursor, output_bytes, "[");
+    write_est_loop(cursor, output_bytes, reader, bytes, 0u64, count);
+    |format_primitives|::write_slice(cursor, output_bytes, "]");
 
     machine write_est_loop(
         cursor: @mutable |format_primitives|::ReportCursor,
@@ -106,28 +82,18 @@ machine write_qualification_establishments_debug(
         match index == total || !cursor.ok {
             true -> {},
             false -> {
-                let dom: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-                let route: |wire|::ReadU32Result = match dom.status == |codec|::CODEC_OK {
-                    true -> |wire|::read_u32(reader, bytes),
-                    false -> |wire|::ReadU32Result { status: dom.status, value: 0u32 }
+                let domain_id: u64 = |declaration_writers|::read_id_checked(cursor, reader, bytes);
+                let route: u32 = |declaration_writers|::read_u32_checked(cursor, reader, bytes);
+                match index > 0u64 {
+                    true -> |format_primitives|::write_slice(cursor, destination, ", "),
+                    false -> {}
                 };
-                match route.status == |codec|::CODEC_OK {
-                    false -> {
-                        cursor.ok = false;
-                    },
-                    true -> {
-                        match index > 0u64 {
-                            true -> |format_primitives|::write_slice(cursor, destination, ", "),
-                            false -> {}
-                        };
-                        |format_primitives|::write_slice(cursor, destination, "ResultQualificationEstablishment { domain: StructuralDomainId(");
-                        |format_primitives|::write_u64(cursor, destination, dom.value);
-                        |format_primitives|::write_slice(cursor, destination, "), route: ");
-                        |format_primitives|::write_u64(cursor, destination, route.value as u64);
-                        |format_primitives|::write_slice(cursor, destination, " }");
-                        write_est_loop(cursor, destination, reader, bytes, index + 1u64, total)
-                    }
-                }
+                |format_primitives|::write_slice(cursor, destination, "ResultQualificationEstablishment { domain: StructuralDomainId(");
+                |format_primitives|::write_u64(cursor, destination, domain_id);
+                |format_primitives|::write_slice(cursor, destination, "), route: ");
+                |format_primitives|::write_u64(cursor, destination, route as u64);
+                |format_primitives|::write_slice(cursor, destination, " }");
+                write_est_loop(cursor, destination, reader, bytes, index + 1u64, total)
             }
         };
     }
@@ -139,17 +105,10 @@ machine write_claim_bindings_debug(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8]
 ) {
-    let count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 12u64);
-    match count.status == |codec|::CODEC_OK {
-        false -> {
-            cursor.ok = false;
-        },
-        true -> {
-            |format_primitives|::write_slice(cursor, output_bytes, "[");
-            write_cb_loop(cursor, output_bytes, reader, bytes, 0u64, count.value);
-            |format_primitives|::write_slice(cursor, output_bytes, "]");
-        }
-    };
+    let count: u64 = |declaration_writers|::read_bounded_count_checked(cursor, reader, bytes, 12u64);
+    |format_primitives|::write_slice(cursor, output_bytes, "[");
+    write_cb_loop(cursor, output_bytes, reader, bytes, 0u64, count);
+    |format_primitives|::write_slice(cursor, output_bytes, "]");
 
     machine write_cb_loop(
         cursor: @mutable |format_primitives|::ReportCursor,
@@ -165,24 +124,17 @@ machine write_claim_bindings_debug(
         match index == total || !cursor.ok {
             true -> {},
             false -> {
-                let claim_id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-                match claim_id.status == |codec|::CODEC_OK {
-                    false -> {
-                        cursor.ok = false;
-                    },
-                    true -> {
-                        match index > 0u64 {
-                            true -> |format_primitives|::write_slice(cursor, destination, ", "),
-                            false -> {}
-                        };
-                        |format_primitives|::write_slice(cursor, destination, "StructuralResultClaimBinding { claim: ClaimId(");
-                        |format_primitives|::write_u64(cursor, destination, claim_id.value);
-                        |format_primitives|::write_slice(cursor, destination, "), path: ");
-                        |decl_w|::write_structural_path_debug(cursor, destination, reader, bytes, |format_primitives|::PATH_MODE_OPERAND);
-                        |format_primitives|::write_slice(cursor, destination, " }");
-                        write_cb_loop(cursor, destination, reader, bytes, index + 1u64, total)
-                    }
-                }
+                let claim_id: u64 = |declaration_writers|::read_id_checked(cursor, reader, bytes);
+                match index > 0u64 {
+                    true -> |format_primitives|::write_slice(cursor, destination, ", "),
+                    false -> {}
+                };
+                |format_primitives|::write_slice(cursor, destination, "StructuralResultClaimBinding { claim: ClaimId(");
+                |format_primitives|::write_u64(cursor, destination, claim_id);
+                |format_primitives|::write_slice(cursor, destination, "), path: ");
+                |declaration_writers|::write_structural_path_debug(cursor, destination, reader, bytes, |format_primitives|::PATH_MODE_OPERAND);
+                |format_primitives|::write_slice(cursor, destination, " }");
+                write_cb_loop(cursor, destination, reader, bytes, index + 1u64, total)
             }
         };
     }
@@ -194,17 +146,10 @@ machine write_argument_places_bracketed(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8]
 ) {
-    let count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 13u64);
-    match count.status == |codec|::CODEC_OK {
-        false -> {
-            cursor.ok = false;
-        },
-        true -> {
-            |format_primitives|::write_slice(cursor, output_bytes, "[");
-            write_places_loop(cursor, output_bytes, reader, bytes, 0u64, count.value);
-            |format_primitives|::write_slice(cursor, output_bytes, "]");
-        }
-    };
+    let count: u64 = |declaration_writers|::read_bounded_count_checked(cursor, reader, bytes, 13u64);
+    |format_primitives|::write_slice(cursor, output_bytes, "[");
+    write_places_loop(cursor, output_bytes, reader, bytes, 0u64, count);
+    |format_primitives|::write_slice(cursor, output_bytes, "]");
 
     machine write_places_loop(
         cursor: @mutable |format_primitives|::ReportCursor,
@@ -220,29 +165,19 @@ machine write_argument_places_bracketed(
         match index == total || !cursor.ok {
             true -> {},
             false -> {
-                let place: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-                let access: |wire|::ReadU8Result = match place.status == |codec|::CODEC_OK {
-                    true -> |scan|::read_access_wire(reader, bytes),
-                    false -> |wire|::ReadU8Result { status: place.status, value: 0u8 }
+                let place_id: u64 = |declaration_writers|::read_id_checked(cursor, reader, bytes);
+                let access_mode: u8 = |declaration_writers|::read_access_checked(cursor, reader, bytes);
+                match cursor.ok {
+                    true -> |declaration_writers|::latch_status(cursor, |scan|::skip_structural_path(reader, bytes, |format_primitives|::PATH_MODE_OPERAND)),
+                    false -> {}
                 };
-                let path_s: u8 = match access.status == |codec|::CODEC_OK {
-                    true -> |scan|::skip_structural_path(reader, bytes, |format_primitives|::PATH_MODE_OPERAND),
-                    false -> access.status
+                match index > 0u64 {
+                    true -> |format_primitives|::write_slice(cursor, destination, ","),
+                    false -> {}
                 };
-                match path_s == |codec|::CODEC_OK {
-                    false -> {
-                        cursor.ok = false;
-                    },
-                    true -> {
-                        match index > 0u64 {
-                            true -> |format_primitives|::write_slice(cursor, destination, ","),
-                            false -> {}
-                        };
-                        |format_primitives|::write_slice(cursor, destination, "place:");
-                        |format_primitives|::write_u64(cursor, destination, place.value);
-                        write_places_loop(cursor, destination, reader, bytes, index + 1u64, total)
-                    }
-                }
+                |format_primitives|::write_slice(cursor, destination, "place:");
+                |format_primitives|::write_u64(cursor, destination, place_id);
+                write_places_loop(cursor, destination, reader, bytes, index + 1u64, total)
             }
         };
     }
@@ -254,17 +189,10 @@ machine write_claim_transfers_bracketed(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8]
 ) {
-    let count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 16u64);
-    match count.status == |codec|::CODEC_OK {
-        false -> {
-            cursor.ok = false;
-        },
-        true -> {
-            |format_primitives|::write_slice(cursor, output_bytes, "[");
-            write_ct_bracketed_loop(cursor, output_bytes, reader, bytes, 0u64, count.value);
-            |format_primitives|::write_slice(cursor, output_bytes, "]");
-        }
-    };
+    let count: u64 = |declaration_writers|::read_bounded_count_checked(cursor, reader, bytes, 16u64);
+    |format_primitives|::write_slice(cursor, output_bytes, "[");
+    write_ct_bracketed_loop(cursor, output_bytes, reader, bytes, 0u64, count);
+    |format_primitives|::write_slice(cursor, output_bytes, "]");
 
     machine write_ct_bracketed_loop(
         cursor: @mutable |format_primitives|::ReportCursor,
@@ -280,31 +208,21 @@ machine write_claim_transfers_bracketed(
         match index == total || !cursor.ok {
             true -> {},
             false -> {
-                let claim: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-                let argument_index: |wire|::ReadU32Result = match claim.status == |codec|::CODEC_OK {
-                    true -> |wire|::read_u32(reader, bytes),
-                    false -> |wire|::ReadU32Result { status: claim.status, value: 0u32 }
+                let claim_id: u64 = |declaration_writers|::read_id_checked(cursor, reader, bytes);
+                let argument_index: u32 = |declaration_writers|::read_u32_checked(cursor, reader, bytes);
+                match cursor.ok {
+                    true -> |declaration_writers|::latch_status(cursor, |scan|::skip_structural_path(reader, bytes, |format_primitives|::PATH_MODE_OPERAND)),
+                    false -> {}
                 };
-                let path_s: u8 = match argument_index.status == |codec|::CODEC_OK {
-                    true -> |scan|::skip_structural_path(reader, bytes, |format_primitives|::PATH_MODE_OPERAND),
-                    false -> argument_index.status
+                match index > 0u64 {
+                    true -> |format_primitives|::write_slice(cursor, destination, ","),
+                    false -> {}
                 };
-                match path_s == |codec|::CODEC_OK {
-                    false -> {
-                        cursor.ok = false;
-                    },
-                    true -> {
-                        match index > 0u64 {
-                            true -> |format_primitives|::write_slice(cursor, destination, ","),
-                            false -> {}
-                        };
-                        |format_primitives|::write_slice(cursor, destination, "claim:");
-                        |format_primitives|::write_u64(cursor, destination, claim.value);
-                        |format_primitives|::write_slice(cursor, destination, "->argument:");
-                        |format_primitives|::write_u64(cursor, destination, argument_index.value as u64);
-                        write_ct_bracketed_loop(cursor, destination, reader, bytes, index + 1u64, total)
-                    }
-                }
+                |format_primitives|::write_slice(cursor, destination, "claim:");
+                |format_primitives|::write_u64(cursor, destination, claim_id);
+                |format_primitives|::write_slice(cursor, destination, "->argument:");
+                |format_primitives|::write_u64(cursor, destination, argument_index as u64);
+                write_ct_bracketed_loop(cursor, destination, reader, bytes, index + 1u64, total)
             }
         };
     }
@@ -316,17 +234,10 @@ machine write_cleanup_actions_debug(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8]
 ) {
-    let count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 9u64);
-    match count.status == |codec|::CODEC_OK {
-        false -> {
-            cursor.ok = false;
-        },
-        true -> {
-            |format_primitives|::write_slice(cursor, output_bytes, "[");
-            write_cleanup_loop(cursor, output_bytes, reader, bytes, 0u64, count.value);
-            |format_primitives|::write_slice(cursor, output_bytes, "]");
-        }
-    };
+    let count: u64 = |declaration_writers|::read_bounded_count_checked(cursor, reader, bytes, 9u64);
+    |format_primitives|::write_slice(cursor, output_bytes, "[");
+    write_cleanup_loop(cursor, output_bytes, reader, bytes, 0u64, count);
+    |format_primitives|::write_slice(cursor, output_bytes, "]");
 
     machine write_cleanup_loop(
         cursor: @mutable |format_primitives|::ReportCursor,
@@ -346,92 +257,46 @@ machine write_cleanup_actions_debug(
                     true -> |format_primitives|::write_slice(cursor, destination, ", "),
                     false -> {}
                 };
-                let tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+                let tag: u8 = |declaration_writers|::read_u8_checked(cursor, reader, bytes);
                 match {
-                    tag.status != |codec|::CODEC_OK -> {
-                        cursor.ok = false;
+                    !cursor.ok -> {},
+                    tag == 1u8 -> {
+                        let place_id: u64 = |declaration_writers|::read_id_checked(cursor, reader, bytes);
+                        |format_primitives|::write_slice(cursor, destination, "DiscardRoot(PlaceId(");
+                        |format_primitives|::write_u64(cursor, destination, place_id);
+                        |format_primitives|::write_slice(cursor, destination, "))");
                     },
-                    tag.value == 1u8 -> {
-                        let place: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-                        match place.status == |codec|::CODEC_OK {
-                            false -> {
-                                cursor.ok = false;
-                            },
-                            true -> {
-                                |format_primitives|::write_slice(cursor, destination, "DiscardRoot(PlaceId(");
-                                |format_primitives|::write_u64(cursor, destination, place.value);
-                                |format_primitives|::write_slice(cursor, destination, "))");
-                            }
-                        };
+                    tag == 2u8 -> {
+                        let place_id: u64 = |declaration_writers|::read_id_checked(cursor, reader, bytes);
+                        |format_primitives|::write_slice(cursor, destination, "DiscardResidual(StructuralAffineDiscard { place: PlaceId(");
+                        |format_primitives|::write_u64(cursor, destination, place_id);
+                        |format_primitives|::write_slice(cursor, destination, "), path: ");
+                        |declaration_writers|::write_structural_path_debug(cursor, destination, reader, bytes, |format_primitives|::PATH_MODE_OPERAND);
+                        let structural_type: u64 = |declaration_writers|::read_id_checked(cursor, reader, bytes);
+                        |format_primitives|::write_slice(cursor, destination, ", structural_type: StructuralTypeId(");
+                        |format_primitives|::write_u64(cursor, destination, structural_type);
+                        |format_primitives|::write_slice(cursor, destination, ") })");
                     },
-                    tag.value == 2u8 -> {
-                        let place: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-                        match place.status == |codec|::CODEC_OK {
-                            false -> {
-                                cursor.ok = false;
-                            },
-                            true -> {
-                                |format_primitives|::write_slice(cursor, destination, "DiscardResidual(StructuralAffineDiscard { place: PlaceId(");
-                                |format_primitives|::write_u64(cursor, destination, place.value);
-                                |format_primitives|::write_slice(cursor, destination, "), path: ");
-                                |decl_w|::write_structural_path_debug(cursor, destination, reader, bytes, |format_primitives|::PATH_MODE_OPERAND);
-                                let ty: |wire|::ReadU64Result = match cursor.ok {
-                                    true -> |wire|::read_id(reader, bytes),
-                                    false -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 0u64 }
-                                };
-                                match ty.status == |codec|::CODEC_OK {
-                                    false -> {
-                                        cursor.ok = false;
-                                    },
-                                    true -> {
-                                        |format_primitives|::write_slice(cursor, destination, ", structural_type: StructuralTypeId(");
-                                        |format_primitives|::write_u64(cursor, destination, ty.value);
-                                        |format_primitives|::write_slice(cursor, destination, ") })");
-                                    }
-                                };
-                            }
-                        };
+                    tag == 4u8 -> {
+                        let place_id: u64 = |declaration_writers|::read_id_checked(cursor, reader, bytes);
+                        |format_primitives|::write_slice(cursor, destination, "RetireHome(PlaceId(");
+                        |format_primitives|::write_u64(cursor, destination, place_id);
+                        |format_primitives|::write_slice(cursor, destination, "))");
                     },
-                    tag.value == 4u8 -> {
-                        let place: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-                        match place.status == |codec|::CODEC_OK {
-                            false -> {
-                                cursor.ok = false;
-                            },
-                            true -> {
-                                |format_primitives|::write_slice(cursor, destination, "RetireHome(PlaceId(");
-                                |format_primitives|::write_u64(cursor, destination, place.value);
-                                |format_primitives|::write_slice(cursor, destination, "))");
-                            }
-                        };
-                    },
-                    tag.value == 6u8 -> {
+                    tag == 6u8 -> {
                         |format_primitives|::write_slice(cursor, destination, "InvokeOwned(OwnedCleanupInvocation { subject: ");
-                        |term_w|::write_structural_argument_debug(cursor, destination, reader, bytes);
-                        let ty: |wire|::ReadU64Result = match cursor.ok {
-                            true -> |wire|::read_id(reader, bytes),
-                            false -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 0u64 }
-                        };
-                        let mc: |wire|::ReadU64Result = match ty.status == |codec|::CODEC_OK {
-                            true -> |wire|::read_id(reader, bytes),
-                            false -> |wire|::ReadU64Result { status: ty.status, value: 0u64 }
-                        };
-                        match mc.status == |codec|::CODEC_OK {
-                            false -> {
-                                cursor.ok = false;
-                            },
-                            true -> {
-                                |format_primitives|::write_slice(cursor, destination, ", structural_type: StructuralTypeId(");
-                                |format_primitives|::write_u64(cursor, destination, ty.value);
-                                |format_primitives|::write_slice(cursor, destination, "), cleanup_machine: MachineId(");
-                                |format_primitives|::write_u64(cursor, destination, mc.value);
-                                |format_primitives|::write_slice(cursor, destination, "), claim_transfers: ");
-                                |term_w|::write_claim_transfers_debug(cursor, destination, reader, bytes);
-                                |format_primitives|::write_slice(cursor, destination, ", requirement_obligations: ");
-                                |term_w|::write_prefixed_id_list_debug(cursor, destination, reader, bytes, "ObligationId(");
-                                |format_primitives|::write_slice(cursor, destination, " })");
-                            }
-                        };
+                        |term_writers|::write_structural_argument_debug(cursor, destination, reader, bytes);
+                        let structural_type: u64 = |declaration_writers|::read_id_checked(cursor, reader, bytes);
+                        let cleanup_machine: u64 = |declaration_writers|::read_id_checked(cursor, reader, bytes);
+                        |format_primitives|::write_slice(cursor, destination, ", structural_type: StructuralTypeId(");
+                        |format_primitives|::write_u64(cursor, destination, structural_type);
+                        |format_primitives|::write_slice(cursor, destination, "), cleanup_machine: MachineId(");
+                        |format_primitives|::write_u64(cursor, destination, cleanup_machine);
+                        |format_primitives|::write_slice(cursor, destination, "), claim_transfers: ");
+                        |term_writers|::write_claim_transfers_debug(cursor, destination, reader, bytes);
+                        |format_primitives|::write_slice(cursor, destination, ", requirement_obligations: ");
+                        |term_writers|::write_prefixed_id_list_debug(cursor, destination, reader, bytes, "ObligationId(");
+                        |format_primitives|::write_slice(cursor, destination, " })");
                     },
                     _ -> {
                         cursor.ok = false;
@@ -449,17 +314,10 @@ machine write_record_fields_debug(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8]
 ) {
-    let count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 9u64);
-    match count.status == |codec|::CODEC_OK {
-        false -> {
-            cursor.ok = false;
-        },
-        true -> {
-            |format_primitives|::write_slice(cursor, output_bytes, "[");
-            write_rf_loop(cursor, output_bytes, reader, bytes, 0u64, count.value);
-            |format_primitives|::write_slice(cursor, output_bytes, "]");
-        }
-    };
+    let count: u64 = |declaration_writers|::read_bounded_count_checked(cursor, reader, bytes, 9u64);
+    |format_primitives|::write_slice(cursor, output_bytes, "[");
+    write_rf_loop(cursor, output_bytes, reader, bytes, 0u64, count);
+    |format_primitives|::write_slice(cursor, output_bytes, "]");
 
     machine write_rf_loop(
         cursor: @mutable |format_primitives|::ReportCursor,
@@ -475,61 +333,39 @@ machine write_record_fields_debug(
         match index == total || !cursor.ok {
             true -> {},
             false -> {
-                let field_id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-                let value_tag: |wire|::ReadU8Result = match field_id.status == |codec|::CODEC_OK {
-                    true -> |wire|::read_u8(reader, bytes),
-                    false -> |wire|::ReadU8Result { status: field_id.status, value: 0u8 }
-                };
-                match value_tag.status == |codec|::CODEC_OK {
-                    false -> {
-                        cursor.ok = false;
-                    },
+                let field_id: u64 = |declaration_writers|::read_id_checked(cursor, reader, bytes);
+                let value_tag: u8 = |declaration_writers|::read_u8_checked(cursor, reader, bytes);
+                match cursor.ok {
+                    false -> {},
                     true -> {
                         match index > 0u64 {
                             true -> |format_primitives|::write_slice(cursor, destination, ", "),
                             false -> {}
                         };
                         |format_primitives|::write_slice(cursor, destination, "RecordFieldInitializer { field: StructuralFieldId(");
-                        |format_primitives|::write_u64(cursor, destination, field_id.value);
+                        |format_primitives|::write_u64(cursor, destination, field_id);
                         |format_primitives|::write_slice(cursor, destination, "), value: ");
-                        match value_tag.value {
+                        match value_tag {
                             1u8 -> {
-                                let val_id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-                                let obl: |wire|::ReadOptIdResult = match val_id.status == |codec|::CODEC_OK {
-                                    true -> |wire|::read_optional_id(reader, bytes),
-                                    false -> |wire|::ReadOptIdResult { status: val_id.status, present: false, value: 0u64 }
-                                };
-                                match obl.status == |codec|::CODEC_OK {
-                                    false -> {
-                                        cursor.ok = false;
-                                    },
-                                    true -> {
-                                        |format_primitives|::write_slice(cursor, destination, "Scalar { value: ValueId(");
-                                        |format_primitives|::write_u64(cursor, destination, val_id.value);
-                                        |format_primitives|::write_slice(cursor, destination, "), range_obligation: ");
-                                        |term_w|::write_optional_obligation_debug(cursor, destination, obl.present, obl.value);
-                                        |format_primitives|::write_slice(cursor, destination, " }");
-                                    }
-                                };
+                                let value_id: u64 = |declaration_writers|::read_id_checked(cursor, reader, bytes);
+                                let obligation: |wire|::ReadOptIdResult = |declaration_writers|::read_optional_id_checked(cursor, reader, bytes);
+                                |format_primitives|::write_slice(cursor, destination, "Scalar { value: ValueId(");
+                                |format_primitives|::write_u64(cursor, destination, value_id);
+                                |format_primitives|::write_slice(cursor, destination, "), range_obligation: ");
+                                |term_writers|::write_optional_obligation_debug(cursor, destination, obligation.present, obligation.value);
+                                |format_primitives|::write_slice(cursor, destination, " }");
                             },
                             2u8 -> {
                                 |format_primitives|::write_slice(cursor, destination, "Structural(");
-                                |term_w|::write_structural_argument_debug(cursor, destination, reader, bytes);
+                                |term_writers|::write_structural_argument_debug(cursor, destination, reader, bytes);
                                 |format_primitives|::write_slice(cursor, destination, ")");
                             },
                             3u8 -> |format_primitives|::write_slice(cursor, destination, "Uninitialized"),
                             4u8 -> {
-                                let val_id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-                                match val_id.status == |codec|::CODEC_OK {
-                                    false -> {
-                                        cursor.ok = false;
-                                    },
-                                    true -> {
-                                        |format_primitives|::write_slice(cursor, destination, "PendingScalar { value: ValueId(");
-                                        |format_primitives|::write_u64(cursor, destination, val_id.value);
-                                        |format_primitives|::write_slice(cursor, destination, ") }");
-                                    }
-                                };
+                                let value_id: u64 = |declaration_writers|::read_id_checked(cursor, reader, bytes);
+                                |format_primitives|::write_slice(cursor, destination, "PendingScalar { value: ValueId(");
+                                |format_primitives|::write_u64(cursor, destination, value_id);
+                                |format_primitives|::write_slice(cursor, destination, ") }");
                             },
                             _ -> {
                                 cursor.ok = false;
@@ -550,17 +386,10 @@ machine write_scalar_case_fields_debug(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8]
 ) {
-    let count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 17u64);
-    match count.status == |codec|::CODEC_OK {
-        false -> {
-            cursor.ok = false;
-        },
-        true -> {
-            |format_primitives|::write_slice(cursor, output_bytes, "[");
-            write_scf_loop(cursor, output_bytes, reader, bytes, 0u64, count.value);
-            |format_primitives|::write_slice(cursor, output_bytes, "]");
-        }
-    };
+    let count: u64 = |declaration_writers|::read_bounded_count_checked(cursor, reader, bytes, 17u64);
+    |format_primitives|::write_slice(cursor, output_bytes, "[");
+    write_scf_loop(cursor, output_bytes, reader, bytes, 0u64, count);
+    |format_primitives|::write_slice(cursor, output_bytes, "]");
 
     machine write_scf_loop(
         cursor: @mutable |format_primitives|::ReportCursor,
@@ -576,34 +405,21 @@ machine write_scalar_case_fields_debug(
         match index == total || !cursor.ok {
             true -> {},
             false -> {
-                let field_id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-                let value_id: |wire|::ReadU64Result = match field_id.status == |codec|::CODEC_OK {
-                    true -> |wire|::read_id(reader, bytes),
-                    false -> |wire|::ReadU64Result { status: field_id.status, value: 0u64 }
+                let field_id: u64 = |declaration_writers|::read_id_checked(cursor, reader, bytes);
+                let value_id: u64 = |declaration_writers|::read_id_checked(cursor, reader, bytes);
+                let obligation: |wire|::ReadOptIdResult = |declaration_writers|::read_optional_id_checked(cursor, reader, bytes);
+                match index > 0u64 {
+                    true -> |format_primitives|::write_slice(cursor, destination, ", "),
+                    false -> {}
                 };
-                let obl: |wire|::ReadOptIdResult = match value_id.status == |codec|::CODEC_OK {
-                    true -> |wire|::read_optional_id(reader, bytes),
-                    false -> |wire|::ReadOptIdResult { status: value_id.status, present: false, value: 0u64 }
-                };
-                match obl.status == |codec|::CODEC_OK {
-                    false -> {
-                        cursor.ok = false;
-                    },
-                    true -> {
-                        match index > 0u64 {
-                            true -> |format_primitives|::write_slice(cursor, destination, ", "),
-                            false -> {}
-                        };
-                        |format_primitives|::write_slice(cursor, destination, "ScalarCaseField { field: StructuralFieldId(");
-                        |format_primitives|::write_u64(cursor, destination, field_id.value);
-                        |format_primitives|::write_slice(cursor, destination, "), value: ValueId(");
-                        |format_primitives|::write_u64(cursor, destination, value_id.value);
-                        |format_primitives|::write_slice(cursor, destination, "), range_obligation: ");
-                        |term_w|::write_optional_obligation_debug(cursor, destination, obl.present, obl.value);
-                        |format_primitives|::write_slice(cursor, destination, " }");
-                        write_scf_loop(cursor, destination, reader, bytes, index + 1u64, total)
-                    }
-                }
+                |format_primitives|::write_slice(cursor, destination, "ScalarCaseField { field: StructuralFieldId(");
+                |format_primitives|::write_u64(cursor, destination, field_id);
+                |format_primitives|::write_slice(cursor, destination, "), value: ValueId(");
+                |format_primitives|::write_u64(cursor, destination, value_id);
+                |format_primitives|::write_slice(cursor, destination, "), range_obligation: ");
+                |term_writers|::write_optional_obligation_debug(cursor, destination, obligation.present, obligation.value);
+                |format_primitives|::write_slice(cursor, destination, " }");
+                write_scf_loop(cursor, destination, reader, bytes, index + 1u64, total)
             }
         };
     }
@@ -656,18 +472,11 @@ machine write_unary_value_op(
     bytes: @[u8],
     name: @[u8]
 ) {
-    let operand: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-    match operand.status == |codec|::CODEC_OK {
-        false -> {
-            cursor.ok = false;
-        },
-        true -> {
-            |format_primitives|::write_slice(cursor, output_bytes, name);
-            |format_primitives|::write_slice(cursor, output_bytes, " { operand: ValueId(");
-            |format_primitives|::write_u64(cursor, output_bytes, operand.value);
-            |format_primitives|::write_slice(cursor, output_bytes, ") }");
-        }
-    };
+    let operand: u64 = |declaration_writers|::read_id_checked(cursor, reader, bytes);
+    |format_primitives|::write_slice(cursor, output_bytes, name);
+    |format_primitives|::write_slice(cursor, output_bytes, " { operand: ValueId(");
+    |format_primitives|::write_u64(cursor, output_bytes, operand);
+    |format_primitives|::write_slice(cursor, output_bytes, ") }");
 }
 
 machine write_binary_lr_op(
@@ -677,24 +486,14 @@ machine write_binary_lr_op(
     bytes: @[u8],
     name: @[u8]
 ) {
-    let left: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-    let right: |wire|::ReadU64Result = match left.status == |codec|::CODEC_OK {
-        true -> |wire|::read_id(reader, bytes),
-        false -> |wire|::ReadU64Result { status: left.status, value: 0u64 }
-    };
-    match right.status == |codec|::CODEC_OK {
-        false -> {
-            cursor.ok = false;
-        },
-        true -> {
-            |format_primitives|::write_slice(cursor, output_bytes, name);
-            |format_primitives|::write_slice(cursor, output_bytes, " { left: ValueId(");
-            |format_primitives|::write_u64(cursor, output_bytes, left.value);
-            |format_primitives|::write_slice(cursor, output_bytes, "), right: ValueId(");
-            |format_primitives|::write_u64(cursor, output_bytes, right.value);
-            |format_primitives|::write_slice(cursor, output_bytes, ") }");
-        }
-    };
+    let left: u64 = |declaration_writers|::read_id_checked(cursor, reader, bytes);
+    let right: u64 = |declaration_writers|::read_id_checked(cursor, reader, bytes);
+    |format_primitives|::write_slice(cursor, output_bytes, name);
+    |format_primitives|::write_slice(cursor, output_bytes, " { left: ValueId(");
+    |format_primitives|::write_u64(cursor, output_bytes, left);
+    |format_primitives|::write_slice(cursor, output_bytes, "), right: ValueId(");
+    |format_primitives|::write_u64(cursor, output_bytes, right);
+    |format_primitives|::write_slice(cursor, output_bytes, ") }");
 }
 
 machine write_binary_vc_op(
@@ -704,24 +503,14 @@ machine write_binary_vc_op(
     bytes: @[u8],
     name: @[u8]
 ) {
-    let item_value: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-    let count: |wire|::ReadU64Result = match item_value.status == |codec|::CODEC_OK {
-        true -> |wire|::read_id(reader, bytes),
-        false -> |wire|::ReadU64Result { status: item_value.status, value: 0u64 }
-    };
-    match count.status == |codec|::CODEC_OK {
-        false -> {
-            cursor.ok = false;
-        },
-        true -> {
-            |format_primitives|::write_slice(cursor, output_bytes, name);
-            |format_primitives|::write_slice(cursor, output_bytes, " { value: ValueId(");
-            |format_primitives|::write_u64(cursor, output_bytes, item_value.value);
-            |format_primitives|::write_slice(cursor, output_bytes, "), count: ValueId(");
-            |format_primitives|::write_u64(cursor, output_bytes, count.value);
-            |format_primitives|::write_slice(cursor, output_bytes, ") }");
-        }
-    };
+    let item_value: u64 = |declaration_writers|::read_id_checked(cursor, reader, bytes);
+    let count: u64 = |declaration_writers|::read_id_checked(cursor, reader, bytes);
+    |format_primitives|::write_slice(cursor, output_bytes, name);
+    |format_primitives|::write_slice(cursor, output_bytes, " { value: ValueId(");
+    |format_primitives|::write_u64(cursor, output_bytes, item_value);
+    |format_primitives|::write_slice(cursor, output_bytes, "), count: ValueId(");
+    |format_primitives|::write_u64(cursor, output_bytes, count);
+    |format_primitives|::write_slice(cursor, output_bytes, ") }");
 }
 
 machine write_exact_lr_op(
@@ -731,30 +520,17 @@ machine write_exact_lr_op(
     bytes: @[u8],
     name: @[u8]
 ) {
-    let left: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-    let right: |wire|::ReadU64Result = match left.status == |codec|::CODEC_OK {
-        true -> |wire|::read_id(reader, bytes),
-        false -> |wire|::ReadU64Result { status: left.status, value: 0u64 }
-    };
-    let obl: |wire|::ReadU64Result = match right.status == |codec|::CODEC_OK {
-        true -> |wire|::read_id(reader, bytes),
-        false -> |wire|::ReadU64Result { status: right.status, value: 0u64 }
-    };
-    match obl.status == |codec|::CODEC_OK {
-        false -> {
-            cursor.ok = false;
-        },
-        true -> {
-            |format_primitives|::write_slice(cursor, output_bytes, name);
-            |format_primitives|::write_slice(cursor, output_bytes, " { left: ValueId(");
-            |format_primitives|::write_u64(cursor, output_bytes, left.value);
-            |format_primitives|::write_slice(cursor, output_bytes, "), right: ValueId(");
-            |format_primitives|::write_u64(cursor, output_bytes, right.value);
-            |format_primitives|::write_slice(cursor, output_bytes, "), obligation: ObligationId(");
-            |format_primitives|::write_u64(cursor, output_bytes, obl.value);
-            |format_primitives|::write_slice(cursor, output_bytes, ") }");
-        }
-    };
+    let left: u64 = |declaration_writers|::read_id_checked(cursor, reader, bytes);
+    let right: u64 = |declaration_writers|::read_id_checked(cursor, reader, bytes);
+    let obligation: u64 = |declaration_writers|::read_id_checked(cursor, reader, bytes);
+    |format_primitives|::write_slice(cursor, output_bytes, name);
+    |format_primitives|::write_slice(cursor, output_bytes, " { left: ValueId(");
+    |format_primitives|::write_u64(cursor, output_bytes, left);
+    |format_primitives|::write_slice(cursor, output_bytes, "), right: ValueId(");
+    |format_primitives|::write_u64(cursor, output_bytes, right);
+    |format_primitives|::write_slice(cursor, output_bytes, "), obligation: ObligationId(");
+    |format_primitives|::write_u64(cursor, output_bytes, obligation);
+    |format_primitives|::write_slice(cursor, output_bytes, ") }");
 }
 
 machine write_exact_vc_op(
@@ -764,30 +540,17 @@ machine write_exact_vc_op(
     bytes: @[u8],
     name: @[u8]
 ) {
-    let item_value: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-    let count: |wire|::ReadU64Result = match item_value.status == |codec|::CODEC_OK {
-        true -> |wire|::read_id(reader, bytes),
-        false -> |wire|::ReadU64Result { status: item_value.status, value: 0u64 }
-    };
-    let obl: |wire|::ReadU64Result = match count.status == |codec|::CODEC_OK {
-        true -> |wire|::read_id(reader, bytes),
-        false -> |wire|::ReadU64Result { status: count.status, value: 0u64 }
-    };
-    match obl.status == |codec|::CODEC_OK {
-        false -> {
-            cursor.ok = false;
-        },
-        true -> {
-            |format_primitives|::write_slice(cursor, output_bytes, name);
-            |format_primitives|::write_slice(cursor, output_bytes, " { value: ValueId(");
-            |format_primitives|::write_u64(cursor, output_bytes, item_value.value);
-            |format_primitives|::write_slice(cursor, output_bytes, "), count: ValueId(");
-            |format_primitives|::write_u64(cursor, output_bytes, count.value);
-            |format_primitives|::write_slice(cursor, output_bytes, "), obligation: ObligationId(");
-            |format_primitives|::write_u64(cursor, output_bytes, obl.value);
-            |format_primitives|::write_slice(cursor, output_bytes, ") }");
-        }
-    };
+    let item_value: u64 = |declaration_writers|::read_id_checked(cursor, reader, bytes);
+    let count: u64 = |declaration_writers|::read_id_checked(cursor, reader, bytes);
+    let obligation: u64 = |declaration_writers|::read_id_checked(cursor, reader, bytes);
+    |format_primitives|::write_slice(cursor, output_bytes, name);
+    |format_primitives|::write_slice(cursor, output_bytes, " { value: ValueId(");
+    |format_primitives|::write_u64(cursor, output_bytes, item_value);
+    |format_primitives|::write_slice(cursor, output_bytes, "), count: ValueId(");
+    |format_primitives|::write_u64(cursor, output_bytes, count);
+    |format_primitives|::write_slice(cursor, output_bytes, "), obligation: ObligationId(");
+    |format_primitives|::write_u64(cursor, output_bytes, obligation);
+    |format_primitives|::write_slice(cursor, output_bytes, ") }");
 }
 
 // Match Debug for the nested TrappingIntegerOperation in the Rust report.
@@ -797,32 +560,18 @@ machine write_trapping_integer(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8]
 ) {
-    let kind: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+    let kind: u8 = |declaration_writers|::read_u8_checked(cursor, reader, bytes);
     |format_primitives|::write_slice(cursor, output_bytes, "TrappingInteger { operation: ");
     match {
-        kind.status != |codec|::CODEC_OK -> {
-            cursor.ok = false;
-        },
-        kind.value == |structural_operation_encode|::TRAPPING_ADD -> write_binary_lr_op(cursor, output_bytes, reader, bytes, "Add"),
-        kind.value == |structural_operation_encode|::TRAPPING_SUBTRACT -> write_binary_lr_op(cursor, output_bytes, reader, bytes, "Subtract"),
-        kind.value == |structural_operation_encode|::TRAPPING_MULTIPLY -> write_binary_lr_op(cursor, output_bytes, reader, bytes, "Multiply"),
-        kind.value == |structural_operation_encode|::TRAPPING_DIVIDE -> write_binary_lr_op(cursor, output_bytes, reader, bytes, "Divide"),
-        kind.value == |structural_operation_encode|::TRAPPING_REMAINDER -> write_binary_lr_op(cursor, output_bytes, reader, bytes, "Remainder"),
-        kind.value == |structural_operation_encode|::TRAPPING_SHIFT_LEFT -> write_binary_vc_op(cursor, output_bytes, reader, bytes, "ShiftLeft"),
-        kind.value == |structural_operation_encode|::TRAPPING_SHIFT_RIGHT -> write_binary_vc_op(cursor, output_bytes, reader, bytes, "ShiftRight"),
-        kind.value == |structural_operation_encode|::TRAPPING_CONVERT -> {
-            let operand: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-            match operand.status == |codec|::CODEC_OK {
-                true -> {
-                    |format_primitives|::write_slice(cursor, output_bytes, "Convert { operand: ValueId(");
-                    |format_primitives|::write_u64(cursor, output_bytes, operand.value);
-                    |format_primitives|::write_slice(cursor, output_bytes, ") }");
-                },
-                false -> {
-                    cursor.ok = false;
-                }
-            };
-        },
+        !cursor.ok -> {},
+        kind == |structural_operation_encode|::TRAPPING_ADD -> write_binary_lr_op(cursor, output_bytes, reader, bytes, "Add"),
+        kind == |structural_operation_encode|::TRAPPING_SUBTRACT -> write_binary_lr_op(cursor, output_bytes, reader, bytes, "Subtract"),
+        kind == |structural_operation_encode|::TRAPPING_MULTIPLY -> write_binary_lr_op(cursor, output_bytes, reader, bytes, "Multiply"),
+        kind == |structural_operation_encode|::TRAPPING_DIVIDE -> write_binary_lr_op(cursor, output_bytes, reader, bytes, "Divide"),
+        kind == |structural_operation_encode|::TRAPPING_REMAINDER -> write_binary_lr_op(cursor, output_bytes, reader, bytes, "Remainder"),
+        kind == |structural_operation_encode|::TRAPPING_SHIFT_LEFT -> write_binary_vc_op(cursor, output_bytes, reader, bytes, "ShiftLeft"),
+        kind == |structural_operation_encode|::TRAPPING_SHIFT_RIGHT -> write_binary_vc_op(cursor, output_bytes, reader, bytes, "ShiftRight"),
+        kind == |structural_operation_encode|::TRAPPING_CONVERT -> write_unary_value_op(cursor, output_bytes, reader, bytes, "Convert"),
         _ -> {
             cursor.ok = false;
         }
@@ -840,30 +589,16 @@ machine write_scalar_op_kind(
     match op_tag {
         1u8 -> {
             mutable item_value: |integers|::IntegerValue;
-            let status: u8 = |integers|::read_value(reader, bytes, @mutable item_value);
-            match status == |codec|::CODEC_OK {
-                false -> {
-                    cursor.ok = false;
-                },
-                true -> {
-                    |format_primitives|::write_slice(cursor, output_bytes, "IntegerConstant { value: ");
-                    |decl_w|::write_integer_value(cursor, output_bytes, item_value);
-                    |format_primitives|::write_slice(cursor, output_bytes, " }");
-                }
-            };
+            |declaration_writers|::latch_status(cursor, |integers|::read_value(reader, bytes, @mutable item_value));
+            |format_primitives|::write_slice(cursor, output_bytes, "IntegerConstant { value: ");
+            |declaration_writers|::write_integer_value(cursor, output_bytes, item_value);
+            |format_primitives|::write_slice(cursor, output_bytes, " }");
         },
         2u8 -> {
-            let scalar_value: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
-            match scalar_value.status == |codec|::CODEC_OK {
-                false -> {
-                    cursor.ok = false;
-                },
-                true -> {
-                    |format_primitives|::write_slice(cursor, output_bytes, "BooleanConstant { value: ");
-                    |format_primitives|::write_bool(cursor, output_bytes, scalar_value.value);
-                    |format_primitives|::write_slice(cursor, output_bytes, " }");
-                }
-            };
+            let scalar_value: bool8 = |declaration_writers|::read_bool_checked(cursor, reader, bytes);
+            |format_primitives|::write_slice(cursor, output_bytes, "BooleanConstant { value: ");
+            |format_primitives|::write_bool(cursor, output_bytes, scalar_value);
+            |format_primitives|::write_slice(cursor, output_bytes, " }");
         },
         3u8 -> write_binary_lr_op(cursor, output_bytes, reader, bytes, "WrappingIntegerAdd"),
         4u8 -> write_binary_lr_op(cursor, output_bytes, reader, bytes, "SaturatingIntegerAdd"),
@@ -884,23 +619,13 @@ machine write_scalar_op_kind(
         19u8 -> write_unary_value_op(cursor, output_bytes, reader, bytes, "IntegerBitwiseNot"),
         20u8 -> write_unary_value_op(cursor, output_bytes, reader, bytes, "IntegerWiden"),
         21u8 -> {
-            let operation_value: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-            let obl: |wire|::ReadU64Result = match operation_value.status == |codec|::CODEC_OK {
-                true -> |wire|::read_id(reader, bytes),
-                false -> |wire|::ReadU64Result { status: operation_value.status, value: 0u64 }
-            };
-            match obl.status == |codec|::CODEC_OK {
-                false -> {
-                    cursor.ok = false;
-                },
-                true -> {
-                    |format_primitives|::write_slice(cursor, output_bytes, "IntegerExactCast { operand: ValueId(");
-                    |format_primitives|::write_u64(cursor, output_bytes, operation_value.value);
-                    |format_primitives|::write_slice(cursor, output_bytes, "), obligation: ObligationId(");
-                    |format_primitives|::write_u64(cursor, output_bytes, obl.value);
-                    |format_primitives|::write_slice(cursor, output_bytes, ") }");
-                }
-            };
+            let operand: u64 = |declaration_writers|::read_id_checked(cursor, reader, bytes);
+            let obligation: u64 = |declaration_writers|::read_id_checked(cursor, reader, bytes);
+            |format_primitives|::write_slice(cursor, output_bytes, "IntegerExactCast { operand: ValueId(");
+            |format_primitives|::write_u64(cursor, output_bytes, operand);
+            |format_primitives|::write_slice(cursor, output_bytes, "), obligation: ObligationId(");
+            |format_primitives|::write_u64(cursor, output_bytes, obligation);
+            |format_primitives|::write_slice(cursor, output_bytes, ") }");
         },
         22u8 -> write_exact_vc_op(cursor, output_bytes, reader, bytes, "ExactIntegerShiftRight"),
         23u8 -> write_exact_vc_op(cursor, output_bytes, reader, bytes, "ExactIntegerShiftLeft"),
@@ -926,87 +651,82 @@ machine write_call_op_kind(
     bytes: @[u8],
     call_kind: u8
 ) {
-    let callee: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-    match callee.status == |codec|::CODEC_OK {
-        false -> {
-            cursor.ok = false;
+    let callee: u64 = |declaration_writers|::read_id_checked(cursor, reader, bytes);
+    match {
+        !cursor.ok -> {},
+        call_kind == 1u8 -> {
+            |format_primitives|::write_slice(cursor, output_bytes, "Call { callee: MachineId(");
+            |format_primitives|::write_u64(cursor, output_bytes, callee);
+            |format_primitives|::write_slice(cursor, output_bytes, "), arguments: ");
+            |term_writers|::write_prefixed_id_list_debug(cursor, output_bytes, reader, bytes, "ValueId(");
+            |format_primitives|::write_slice(cursor, output_bytes, ", erased_arguments: ");
+            |term_writers|::write_scalar_term_list_debug(cursor, output_bytes, reader, bytes);
+            |format_primitives|::write_slice(cursor, output_bytes, ", erased_proof_arguments: ");
+            |term_writers|::write_proof_term_list_debug(cursor, output_bytes, reader, bytes);
+            |format_primitives|::write_slice(cursor, output_bytes, ", requirement_obligations: ");
+            |term_writers|::write_prefixed_id_list_debug(cursor, output_bytes, reader, bytes, "ObligationId(");
+            |format_primitives|::write_slice(cursor, output_bytes, ", crash_continuations: ");
+            |term_writers|::write_crash_routes_debug(cursor, output_bytes, reader, bytes);
+            |format_primitives|::write_slice(cursor, output_bytes, " }");
         },
-        true ->
-            match call_kind {
-                1u8 -> {
-                    |format_primitives|::write_slice(cursor, output_bytes, "Call { callee: MachineId(");
-                    |format_primitives|::write_u64(cursor, output_bytes, callee.value);
-                    |format_primitives|::write_slice(cursor, output_bytes, "), arguments: ");
-                    |term_w|::write_prefixed_id_list_debug(cursor, output_bytes, reader, bytes, "ValueId(");
-                    |format_primitives|::write_slice(cursor, output_bytes, ", erased_arguments: ");
-                    |term_w|::write_scalar_term_list_debug(cursor, output_bytes, reader, bytes);
-                    |format_primitives|::write_slice(cursor, output_bytes, ", erased_proof_arguments: ");
-                    |term_w|::write_proof_term_list_debug(cursor, output_bytes, reader, bytes);
-                    |format_primitives|::write_slice(cursor, output_bytes, ", requirement_obligations: ");
-                    |term_w|::write_prefixed_id_list_debug(cursor, output_bytes, reader, bytes, "ObligationId(");
-                    |format_primitives|::write_slice(cursor, output_bytes, ", crash_continuations: ");
-                    |term_w|::write_crash_routes_debug(cursor, output_bytes, reader, bytes);
-                    |format_primitives|::write_slice(cursor, output_bytes, " }");
-                },
-                3u8 -> {
-                    |format_primitives|::write_slice(cursor, output_bytes, "CallStructuralScalar { callee: MachineId(");
-                    |format_primitives|::write_u64(cursor, output_bytes, callee.value);
-                    |format_primitives|::write_slice(cursor, output_bytes, "), arguments: ");
-                    |term_w|::write_prefixed_id_list_debug(cursor, output_bytes, reader, bytes, "ValueId(");
-                    |format_primitives|::write_slice(cursor, output_bytes, ", erased_arguments: ");
-                    |term_w|::write_scalar_term_list_debug(cursor, output_bytes, reader, bytes);
-                    |format_primitives|::write_slice(cursor, output_bytes, ", erased_proof_arguments: ");
-                    |term_w|::write_proof_term_list_debug(cursor, output_bytes, reader, bytes);
-                    |format_primitives|::write_slice(cursor, output_bytes, ", structural_arguments: ");
-                    |term_w|::write_structural_arguments_debug(cursor, output_bytes, reader, bytes);
-                    |format_primitives|::write_slice(cursor, output_bytes, ", claim_transfers: ");
-                    |term_w|::write_claim_transfers_debug(cursor, output_bytes, reader, bytes);
-                    |format_primitives|::write_slice(cursor, output_bytes, ", requirement_obligations: ");
-                    |term_w|::write_prefixed_id_list_debug(cursor, output_bytes, reader, bytes, "ObligationId(");
-                    |format_primitives|::write_slice(cursor, output_bytes, ", crash_continuations: ");
-                    |term_w|::write_crash_routes_debug(cursor, output_bytes, reader, bytes);
-                    |format_primitives|::write_slice(cursor, output_bytes, " }");
-                },
-                4u8 -> {
-                    |format_primitives|::write_slice(cursor, output_bytes, "CallStructural { callee: MachineId(");
-                    |format_primitives|::write_u64(cursor, output_bytes, callee.value);
-                    |format_primitives|::write_slice(cursor, output_bytes, "), structural_arguments: ");
-                    |term_w|::write_structural_arguments_debug(cursor, output_bytes, reader, bytes);
-                    |format_primitives|::write_slice(cursor, output_bytes, ", claim_transfers: ");
-                    |term_w|::write_claim_transfers_debug(cursor, output_bytes, reader, bytes);
-                    |format_primitives|::write_slice(cursor, output_bytes, ", requirement_obligations: ");
-                    |term_w|::write_prefixed_id_list_debug(cursor, output_bytes, reader, bytes, "ObligationId(");
-                    |format_primitives|::write_slice(cursor, output_bytes, ", crash_continuations: ");
-                    |term_w|::write_crash_routes_debug(cursor, output_bytes, reader, bytes);
-                    |format_primitives|::write_slice(cursor, output_bytes, ", selected_evidence: ");
-                    |term_w|::write_selected_evidence_list_debug(cursor, output_bytes, reader, bytes);
-                    |format_primitives|::write_slice(cursor, output_bytes, " }");
-                },
-                5u8 -> {
-                    |format_primitives|::write_slice(cursor, output_bytes, "CallStructuralWithScalarArguments { callee: MachineId(");
-                    |format_primitives|::write_u64(cursor, output_bytes, callee.value);
-                    |format_primitives|::write_slice(cursor, output_bytes, "), arguments: ");
-                    |term_w|::write_prefixed_id_list_debug(cursor, output_bytes, reader, bytes, "ValueId(");
-                    |format_primitives|::write_slice(cursor, output_bytes, ", erased_arguments: ");
-                    |term_w|::write_scalar_term_list_debug(cursor, output_bytes, reader, bytes);
-                    |format_primitives|::write_slice(cursor, output_bytes, ", erased_proof_arguments: ");
-                    |term_w|::write_proof_term_list_debug(cursor, output_bytes, reader, bytes);
-                    |format_primitives|::write_slice(cursor, output_bytes, ", structural_arguments: ");
-                    |term_w|::write_structural_arguments_debug(cursor, output_bytes, reader, bytes);
-                    |format_primitives|::write_slice(cursor, output_bytes, ", claim_transfers: ");
-                    |term_w|::write_claim_transfers_debug(cursor, output_bytes, reader, bytes);
-                    |format_primitives|::write_slice(cursor, output_bytes, ", requirement_obligations: ");
-                    |term_w|::write_prefixed_id_list_debug(cursor, output_bytes, reader, bytes, "ObligationId(");
-                    |format_primitives|::write_slice(cursor, output_bytes, ", crash_continuations: ");
-                    |term_w|::write_crash_routes_debug(cursor, output_bytes, reader, bytes);
-                    |format_primitives|::write_slice(cursor, output_bytes, ", selected_evidence: ");
-                    |term_w|::write_selected_evidence_list_debug(cursor, output_bytes, reader, bytes);
-                    |format_primitives|::write_slice(cursor, output_bytes, " }");
-                },
-                _ -> {
-                    cursor.ok = false;
-                }
-            }
+        call_kind == 3u8 -> {
+            |format_primitives|::write_slice(cursor, output_bytes, "CallStructuralScalar { callee: MachineId(");
+            |format_primitives|::write_u64(cursor, output_bytes, callee);
+            |format_primitives|::write_slice(cursor, output_bytes, "), arguments: ");
+            |term_writers|::write_prefixed_id_list_debug(cursor, output_bytes, reader, bytes, "ValueId(");
+            |format_primitives|::write_slice(cursor, output_bytes, ", erased_arguments: ");
+            |term_writers|::write_scalar_term_list_debug(cursor, output_bytes, reader, bytes);
+            |format_primitives|::write_slice(cursor, output_bytes, ", erased_proof_arguments: ");
+            |term_writers|::write_proof_term_list_debug(cursor, output_bytes, reader, bytes);
+            |format_primitives|::write_slice(cursor, output_bytes, ", structural_arguments: ");
+            |term_writers|::write_structural_arguments_debug(cursor, output_bytes, reader, bytes);
+            |format_primitives|::write_slice(cursor, output_bytes, ", claim_transfers: ");
+            |term_writers|::write_claim_transfers_debug(cursor, output_bytes, reader, bytes);
+            |format_primitives|::write_slice(cursor, output_bytes, ", requirement_obligations: ");
+            |term_writers|::write_prefixed_id_list_debug(cursor, output_bytes, reader, bytes, "ObligationId(");
+            |format_primitives|::write_slice(cursor, output_bytes, ", crash_continuations: ");
+            |term_writers|::write_crash_routes_debug(cursor, output_bytes, reader, bytes);
+            |format_primitives|::write_slice(cursor, output_bytes, " }");
+        },
+        call_kind == 4u8 -> {
+            |format_primitives|::write_slice(cursor, output_bytes, "CallStructural { callee: MachineId(");
+            |format_primitives|::write_u64(cursor, output_bytes, callee);
+            |format_primitives|::write_slice(cursor, output_bytes, "), structural_arguments: ");
+            |term_writers|::write_structural_arguments_debug(cursor, output_bytes, reader, bytes);
+            |format_primitives|::write_slice(cursor, output_bytes, ", claim_transfers: ");
+            |term_writers|::write_claim_transfers_debug(cursor, output_bytes, reader, bytes);
+            |format_primitives|::write_slice(cursor, output_bytes, ", requirement_obligations: ");
+            |term_writers|::write_prefixed_id_list_debug(cursor, output_bytes, reader, bytes, "ObligationId(");
+            |format_primitives|::write_slice(cursor, output_bytes, ", crash_continuations: ");
+            |term_writers|::write_crash_routes_debug(cursor, output_bytes, reader, bytes);
+            |format_primitives|::write_slice(cursor, output_bytes, ", selected_evidence: ");
+            |term_writers|::write_selected_evidence_list_debug(cursor, output_bytes, reader, bytes);
+            |format_primitives|::write_slice(cursor, output_bytes, " }");
+        },
+        call_kind == 5u8 -> {
+            |format_primitives|::write_slice(cursor, output_bytes, "CallStructuralWithScalarArguments { callee: MachineId(");
+            |format_primitives|::write_u64(cursor, output_bytes, callee);
+            |format_primitives|::write_slice(cursor, output_bytes, "), arguments: ");
+            |term_writers|::write_prefixed_id_list_debug(cursor, output_bytes, reader, bytes, "ValueId(");
+            |format_primitives|::write_slice(cursor, output_bytes, ", erased_arguments: ");
+            |term_writers|::write_scalar_term_list_debug(cursor, output_bytes, reader, bytes);
+            |format_primitives|::write_slice(cursor, output_bytes, ", erased_proof_arguments: ");
+            |term_writers|::write_proof_term_list_debug(cursor, output_bytes, reader, bytes);
+            |format_primitives|::write_slice(cursor, output_bytes, ", structural_arguments: ");
+            |term_writers|::write_structural_arguments_debug(cursor, output_bytes, reader, bytes);
+            |format_primitives|::write_slice(cursor, output_bytes, ", claim_transfers: ");
+            |term_writers|::write_claim_transfers_debug(cursor, output_bytes, reader, bytes);
+            |format_primitives|::write_slice(cursor, output_bytes, ", requirement_obligations: ");
+            |term_writers|::write_prefixed_id_list_debug(cursor, output_bytes, reader, bytes, "ObligationId(");
+            |format_primitives|::write_slice(cursor, output_bytes, ", crash_continuations: ");
+            |term_writers|::write_crash_routes_debug(cursor, output_bytes, reader, bytes);
+            |format_primitives|::write_slice(cursor, output_bytes, ", selected_evidence: ");
+            |term_writers|::write_selected_evidence_list_debug(cursor, output_bytes, reader, bytes);
+            |format_primitives|::write_slice(cursor, output_bytes, " }");
+        },
+        _ -> {
+            cursor.ok = false;
+        }
     };
 }
 
@@ -1016,52 +736,38 @@ machine write_store_structural_field_op(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8]
 ) {
-    let mode: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-    let destination: |wire|::ReadU64Result = match mode.status == |codec|::CODEC_OK && mode.value <= 2u8 {
-        true -> |wire|::read_id(reader, bytes),
-        false -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_INVALID_TAG, value: 0u64 }
-    };
-    match destination.status == |codec|::CODEC_OK {
+    let mode: u8 = |declaration_writers|::read_u8_checked(cursor, reader, bytes);
+    match mode <= 2u8 {
+        true -> {},
         false -> {
             cursor.ok = false;
-        },
-        true -> {
-            |format_primitives|::write_slice(cursor, output_bytes, "StoreStructuralField { streaming: ");
-            |format_primitives|::write_bool(cursor, output_bytes, mode.value == 2u8);
-            |format_primitives|::write_slice(cursor, output_bytes, ", disposition: ");
-            match mode.value != 0u8 {
-                true -> |format_primitives|::write_slice(cursor, output_bytes, "ReplaceDiscardable"),
-                false -> |format_primitives|::write_slice(cursor, output_bytes, "Vacant")
-            };
-            |format_primitives|::write_slice(cursor, output_bytes, ", destination: PlaceId(");
-            |format_primitives|::write_u64(cursor, output_bytes, destination.value);
-            |format_primitives|::write_slice(cursor, output_bytes, "), path: ");
-            |decl_w|::write_structural_path_debug(cursor, output_bytes, reader, bytes, |format_primitives|::PATH_MODE_OPERAND);
-            let opt_field: |wire|::ReadU64Result = match cursor.ok {
-                true -> |wire|::read_u64(reader, bytes),
-                false -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 0u64 }
-            };
-            match opt_field.status == |codec|::CODEC_OK {
-                false -> {
-                    cursor.ok = false;
-                },
-                true -> {
-                    |format_primitives|::write_slice(cursor, output_bytes, ", field: ");
-                    match opt_field.value == 0u64 {
-                        true -> |format_primitives|::write_slice(cursor, output_bytes, "None"),
-                        false -> {
-                            |format_primitives|::write_slice(cursor, output_bytes, "Some(StructuralFieldId(");
-                            |format_primitives|::write_u64(cursor, output_bytes, opt_field.value);
-                            |format_primitives|::write_slice(cursor, output_bytes, "))");
-                        }
-                    };
-                    |format_primitives|::write_slice(cursor, output_bytes, ", value: ");
-                    |term_w|::write_structural_argument_debug(cursor, output_bytes, reader, bytes);
-                    |format_primitives|::write_slice(cursor, output_bytes, " }");
-                }
-            };
         }
     };
+    let destination: u64 = |declaration_writers|::read_id_checked(cursor, reader, bytes);
+    |format_primitives|::write_slice(cursor, output_bytes, "StoreStructuralField { streaming: ");
+    |format_primitives|::write_bool(cursor, output_bytes, mode == 2u8);
+    |format_primitives|::write_slice(cursor, output_bytes, ", disposition: ");
+    match mode != 0u8 {
+        true -> |format_primitives|::write_slice(cursor, output_bytes, "ReplaceDiscardable"),
+        false -> |format_primitives|::write_slice(cursor, output_bytes, "Vacant")
+    };
+    |format_primitives|::write_slice(cursor, output_bytes, ", destination: PlaceId(");
+    |format_primitives|::write_u64(cursor, output_bytes, destination);
+    |format_primitives|::write_slice(cursor, output_bytes, "), path: ");
+    |declaration_writers|::write_structural_path_debug(cursor, output_bytes, reader, bytes, |format_primitives|::PATH_MODE_OPERAND);
+    let optional_field: u64 = |declaration_writers|::read_u64_checked(cursor, reader, bytes);
+    |format_primitives|::write_slice(cursor, output_bytes, ", field: ");
+    match optional_field == 0u64 {
+        true -> |format_primitives|::write_slice(cursor, output_bytes, "None"),
+        false -> {
+            |format_primitives|::write_slice(cursor, output_bytes, "Some(StructuralFieldId(");
+            |format_primitives|::write_u64(cursor, output_bytes, optional_field);
+            |format_primitives|::write_slice(cursor, output_bytes, "))");
+        }
+    };
+    |format_primitives|::write_slice(cursor, output_bytes, ", value: ");
+    |term_writers|::write_structural_argument_debug(cursor, output_bytes, reader, bytes);
+    |format_primitives|::write_slice(cursor, output_bytes, " }");
 }
 
 machine write_structural_field_read_op(
@@ -1070,32 +776,15 @@ machine write_structural_field_read_op(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8]
 ) {
-    let source: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-    match source.status == |codec|::CODEC_OK {
-        false -> {
-            cursor.ok = false;
-        },
-        true -> {
-            |format_primitives|::write_slice(cursor, output_bytes, "ScalarStructuralField { source: PlaceId(");
-            |format_primitives|::write_u64(cursor, output_bytes, source.value);
-            |format_primitives|::write_slice(cursor, output_bytes, "), path: ");
-            |term_w|::write_canonical_structural_path_debug(cursor, output_bytes, reader, bytes);
-            let field_id: |wire|::ReadU64Result = match cursor.ok {
-                true -> |wire|::read_id(reader, bytes),
-                false -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 0u64 }
-            };
-            match field_id.status == |codec|::CODEC_OK {
-                false -> {
-                    cursor.ok = false;
-                },
-                true -> {
-                    |format_primitives|::write_slice(cursor, output_bytes, ", field: StructuralFieldId(");
-                    |format_primitives|::write_u64(cursor, output_bytes, field_id.value);
-                    |format_primitives|::write_slice(cursor, output_bytes, ") }");
-                }
-            };
-        }
-    };
+    let source: u64 = |declaration_writers|::read_id_checked(cursor, reader, bytes);
+    |format_primitives|::write_slice(cursor, output_bytes, "ScalarStructuralField { source: PlaceId(");
+    |format_primitives|::write_u64(cursor, output_bytes, source);
+    |format_primitives|::write_slice(cursor, output_bytes, "), path: ");
+    |term_writers|::write_canonical_structural_path_debug(cursor, output_bytes, reader, bytes);
+    let field_id: u64 = |declaration_writers|::read_id_checked(cursor, reader, bytes);
+    |format_primitives|::write_slice(cursor, output_bytes, ", field: StructuralFieldId(");
+    |format_primitives|::write_u64(cursor, output_bytes, field_id);
+    |format_primitives|::write_slice(cursor, output_bytes, ") }");
 }
 
 machine write_structural_scalar_field_store_op(
@@ -1104,44 +793,21 @@ machine write_structural_scalar_field_store_op(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8]
 ) {
-    let destination: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-    match destination.status == |codec|::CODEC_OK {
-        false -> {
-            cursor.ok = false;
-        },
-        true -> {
-            |format_primitives|::write_slice(cursor, output_bytes, "StructuralScalarFieldStore { destination: PlaceId(");
-            |format_primitives|::write_u64(cursor, output_bytes, destination.value);
-            |format_primitives|::write_slice(cursor, output_bytes, "), path: ");
-            |decl_w|::write_structural_path_debug(cursor, output_bytes, reader, bytes, |format_primitives|::PATH_MODE_OPERAND);
-            let field_id: |wire|::ReadU64Result = match cursor.ok {
-                true -> |wire|::read_id(reader, bytes),
-                false -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 0u64 }
-            };
-            let value_id: |wire|::ReadU64Result = match field_id.status == |codec|::CODEC_OK {
-                true -> |wire|::read_id(reader, bytes),
-                false -> |wire|::ReadU64Result { status: field_id.status, value: 0u64 }
-            };
-            let obl: |wire|::ReadOptIdResult = match value_id.status == |codec|::CODEC_OK {
-                true -> |wire|::read_optional_id(reader, bytes),
-                false -> |wire|::ReadOptIdResult { status: value_id.status, present: false, value: 0u64 }
-            };
-            match obl.status == |codec|::CODEC_OK {
-                false -> {
-                    cursor.ok = false;
-                },
-                true -> {
-                    |format_primitives|::write_slice(cursor, output_bytes, ", field: StructuralFieldId(");
-                    |format_primitives|::write_u64(cursor, output_bytes, field_id.value);
-                    |format_primitives|::write_slice(cursor, output_bytes, "), value: ValueId(");
-                    |format_primitives|::write_u64(cursor, output_bytes, value_id.value);
-                    |format_primitives|::write_slice(cursor, output_bytes, "), range_obligation: ");
-                    |term_w|::write_optional_obligation_debug(cursor, output_bytes, obl.present, obl.value);
-                    |format_primitives|::write_slice(cursor, output_bytes, " }");
-                }
-            };
-        }
-    };
+    let destination: u64 = |declaration_writers|::read_id_checked(cursor, reader, bytes);
+    |format_primitives|::write_slice(cursor, output_bytes, "StructuralScalarFieldStore { destination: PlaceId(");
+    |format_primitives|::write_u64(cursor, output_bytes, destination);
+    |format_primitives|::write_slice(cursor, output_bytes, "), path: ");
+    |declaration_writers|::write_structural_path_debug(cursor, output_bytes, reader, bytes, |format_primitives|::PATH_MODE_OPERAND);
+    let field_id: u64 = |declaration_writers|::read_id_checked(cursor, reader, bytes);
+    let value_id: u64 = |declaration_writers|::read_id_checked(cursor, reader, bytes);
+    let obligation: |wire|::ReadOptIdResult = |declaration_writers|::read_optional_id_checked(cursor, reader, bytes);
+    |format_primitives|::write_slice(cursor, output_bytes, ", field: StructuralFieldId(");
+    |format_primitives|::write_u64(cursor, output_bytes, field_id);
+    |format_primitives|::write_slice(cursor, output_bytes, "), value: ValueId(");
+    |format_primitives|::write_u64(cursor, output_bytes, value_id);
+    |format_primitives|::write_slice(cursor, output_bytes, "), range_obligation: ");
+    |term_writers|::write_optional_obligation_debug(cursor, output_bytes, obligation.present, obligation.value);
+    |format_primitives|::write_slice(cursor, output_bytes, " }");
 }
 
 machine write_write_only_primitive_store_op(
@@ -1150,38 +816,18 @@ machine write_write_only_primitive_store_op(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8]
 ) {
-    let destination: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-    match destination.status == |codec|::CODEC_OK {
-        false -> {
-            cursor.ok = false;
-        },
-        true -> {
-            |format_primitives|::write_slice(cursor, output_bytes, "WriteOnlyPrimitiveStore { destination: PlaceId(");
-            |format_primitives|::write_u64(cursor, output_bytes, destination.value);
-            |format_primitives|::write_slice(cursor, output_bytes, "), path: ");
-            |decl_w|::write_structural_path_debug(cursor, output_bytes, reader, bytes, |format_primitives|::PATH_MODE_OPERAND);
-            let value_id: |wire|::ReadU64Result = match cursor.ok {
-                true -> |wire|::read_id(reader, bytes),
-                false -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 0u64 }
-            };
-            let obl: |wire|::ReadOptIdResult = match value_id.status == |codec|::CODEC_OK {
-                true -> |wire|::read_optional_id(reader, bytes),
-                false -> |wire|::ReadOptIdResult { status: value_id.status, present: false, value: 0u64 }
-            };
-            match obl.status == |codec|::CODEC_OK {
-                false -> {
-                    cursor.ok = false;
-                },
-                true -> {
-                    |format_primitives|::write_slice(cursor, output_bytes, ", value: ValueId(");
-                    |format_primitives|::write_u64(cursor, output_bytes, value_id.value);
-                    |format_primitives|::write_slice(cursor, output_bytes, "), range_obligation: ");
-                    |term_w|::write_optional_obligation_debug(cursor, output_bytes, obl.present, obl.value);
-                    |format_primitives|::write_slice(cursor, output_bytes, " }");
-                }
-            };
-        }
-    };
+    let destination: u64 = |declaration_writers|::read_id_checked(cursor, reader, bytes);
+    |format_primitives|::write_slice(cursor, output_bytes, "WriteOnlyPrimitiveStore { destination: PlaceId(");
+    |format_primitives|::write_u64(cursor, output_bytes, destination);
+    |format_primitives|::write_slice(cursor, output_bytes, "), path: ");
+    |declaration_writers|::write_structural_path_debug(cursor, output_bytes, reader, bytes, |format_primitives|::PATH_MODE_OPERAND);
+    let value_id: u64 = |declaration_writers|::read_id_checked(cursor, reader, bytes);
+    let obligation: |wire|::ReadOptIdResult = |declaration_writers|::read_optional_id_checked(cursor, reader, bytes);
+    |format_primitives|::write_slice(cursor, output_bytes, ", value: ValueId(");
+    |format_primitives|::write_u64(cursor, output_bytes, value_id);
+    |format_primitives|::write_slice(cursor, output_bytes, "), range_obligation: ");
+    |term_writers|::write_optional_obligation_debug(cursor, output_bytes, obligation.present, obligation.value);
+    |format_primitives|::write_slice(cursor, output_bytes, " }");
 }
 
 machine write_establish_reference_op(
@@ -1191,67 +837,38 @@ machine write_establish_reference_op(
     bytes: @[u8]
 ) {
     |format_primitives|::write_slice(cursor, output_bytes, "EstablishReference { source: ");
-    |term_w|::write_structural_argument_debug(cursor, output_bytes, reader, bytes);
+    |term_writers|::write_structural_argument_debug(cursor, output_bytes, reader, bytes);
     |format_primitives|::write_slice(cursor, output_bytes, ", storage: ");
-    let has_storage: |wire|::ReadBoolResult = match cursor.ok {
-        true -> |wire|::read_bool(reader, bytes),
-        false -> |wire|::ReadBoolResult {
-                status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-                value: false
-            }
-    };
+    let has_storage: bool8 = |declaration_writers|::read_bool_checked(cursor, reader, bytes);
     match {
-        has_storage.status != |codec|::CODEC_OK -> {
-            cursor.ok = false;
-        },
-        !has_storage.value -> |format_primitives|::write_slice(cursor, output_bytes, "None }"),
+        !cursor.ok -> {},
+        !has_storage -> |format_primitives|::write_slice(cursor, output_bytes, "None }"),
         _ -> {
-            let byte_off: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-            let view_tag: |wire|::ReadU8Result = match byte_off.status == |codec|::CODEC_OK {
-                true -> |wire|::read_u8(reader, bytes),
-                false -> |wire|::ReadU8Result { status: byte_off.status, value: 0u8 }
-            };
-            match view_tag.status == |codec|::CODEC_OK {
-                false -> {
-                    cursor.ok = false;
-                },
+            let byte_offset: u64 = |declaration_writers|::read_id_checked(cursor, reader, bytes);
+            let view_tag: u8 = |declaration_writers|::read_u8_checked(cursor, reader, bytes);
+            match cursor.ok {
+                false -> {},
                 true -> {
                     |format_primitives|::write_slice(cursor, output_bytes, "Some(ReferenceStorageView { byte_offset: ValueId(");
-                    |format_primitives|::write_u64(cursor, output_bytes, byte_off.value);
+                    |format_primitives|::write_u64(cursor, output_bytes, byte_offset);
                     |format_primitives|::write_slice(cursor, output_bytes, "), window_end: ");
-                    match view_tag.value {
+                    match view_tag {
                         0u8 -> |format_primitives|::write_slice(cursor, output_bytes, "None, stored_scalar: None }) }"),
                         1u8 -> {
                             let scalar: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(reader, bytes);
-                            match scalar.status == |codec|::CODEC_OK {
-                                false -> {
-                                    cursor.ok = false;
-                                },
-                                true -> {
-                                    |format_primitives|::write_slice(cursor, output_bytes, "None, stored_scalar: Some(");
-                                    |decl_w|::write_scalar_type(cursor, output_bytes, scalar.value);
-                                    |format_primitives|::write_slice(cursor, output_bytes, ") }) }");
-                                }
-                            };
+                            |declaration_writers|::latch_status(cursor, scalar.status);
+                            |format_primitives|::write_slice(cursor, output_bytes, "None, stored_scalar: Some(");
+                            |declaration_writers|::write_scalar_type(cursor, output_bytes, scalar.value);
+                            |format_primitives|::write_slice(cursor, output_bytes, ") }) }");
                         },
                         2u8 -> {
-                            let end_id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-                            let obl_id: |wire|::ReadU64Result = match end_id.status == |codec|::CODEC_OK {
-                                true -> |wire|::read_id(reader, bytes),
-                                false -> |wire|::ReadU64Result { status: end_id.status, value: 0u64 }
-                            };
-                            match obl_id.status == |codec|::CODEC_OK {
-                                false -> {
-                                    cursor.ok = false;
-                                },
-                                true -> {
-                                    |format_primitives|::write_slice(cursor, output_bytes, "Some((ValueId(");
-                                    |format_primitives|::write_u64(cursor, output_bytes, end_id.value);
-                                    |format_primitives|::write_slice(cursor, output_bytes, "), ObligationId(");
-                                    |format_primitives|::write_u64(cursor, output_bytes, obl_id.value);
-                                    |format_primitives|::write_slice(cursor, output_bytes, "))), stored_scalar: None }) }");
-                                }
-                            };
+                            let end_id: u64 = |declaration_writers|::read_id_checked(cursor, reader, bytes);
+                            let obligation_id: u64 = |declaration_writers|::read_id_checked(cursor, reader, bytes);
+                            |format_primitives|::write_slice(cursor, output_bytes, "Some((ValueId(");
+                            |format_primitives|::write_u64(cursor, output_bytes, end_id);
+                            |format_primitives|::write_slice(cursor, output_bytes, "), ObligationId(");
+                            |format_primitives|::write_u64(cursor, output_bytes, obligation_id);
+                            |format_primitives|::write_slice(cursor, output_bytes, "))), stored_scalar: None }) }");
                         },
                         _ -> {
                             cursor.ok = false;
@@ -1269,21 +886,19 @@ machine write_element_view_region(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8]
 ) {
-    let region: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+    let region: u8 = |declaration_writers|::read_u8_checked(cursor, reader, bytes);
     match {
-        region.status != |codec|::CODEC_OK -> {
-            cursor.ok = false;
-        },
-        region.value == 0u8 -> |format_primitives|::write_slice(cursor, output_bytes, "WholeCollection"),
-        region.value == 1u8 -> {
-            |term_w|::write_operand_id(cursor, output_bytes, reader, bytes, "RepresentationBytes { start: ValueId(");
-            |term_w|::write_operand_id(cursor, output_bytes, reader, bytes, ", end: ValueId(");
-            |term_w|::write_operand_id(cursor, output_bytes, reader, bytes, ", obligation: ObligationId(");
+        !cursor.ok -> {},
+        region == 0u8 -> |format_primitives|::write_slice(cursor, output_bytes, "WholeCollection"),
+        region == 1u8 -> {
+            |term_writers|::write_operand_id(cursor, output_bytes, reader, bytes, "RepresentationBytes { start: ValueId(");
+            |term_writers|::write_operand_id(cursor, output_bytes, reader, bytes, ", end: ValueId(");
+            |term_writers|::write_operand_id(cursor, output_bytes, reader, bytes, ", obligation: ObligationId(");
             |format_primitives|::write_slice(cursor, output_bytes, " }");
         },
-        region.value == 2u8 -> {
-            |term_w|::write_operand_id(cursor, output_bytes, reader, bytes, "WholeRepresentation { source_length: ValueId(");
-            |term_w|::write_operand_id(cursor, output_bytes, reader, bytes, ", obligation: ObligationId(");
+        region == 2u8 -> {
+            |term_writers|::write_operand_id(cursor, output_bytes, reader, bytes, "WholeRepresentation { source_length: ValueId(");
+            |term_writers|::write_operand_id(cursor, output_bytes, reader, bytes, ", obligation: ObligationId(");
             |format_primitives|::write_slice(cursor, output_bytes, " }");
         },
         _ -> {
@@ -1308,22 +923,22 @@ machine write_sequence_access(
             cursor.ok = false;
         }
     };
-    |term_w|::write_structural_argument_debug(cursor, output_bytes, reader, bytes);
+    |term_writers|::write_structural_argument_debug(cursor, output_bytes, reader, bytes);
     match op_tag == 113u8 || op_tag == 114u8 {
         true -> {
-            |term_w|::write_operand_id(cursor, output_bytes, reader, bytes, ", start: ValueId(");
-            |term_w|::write_operand_id(cursor, output_bytes, reader, bytes, ", end: ValueId(");
+            |term_writers|::write_operand_id(cursor, output_bytes, reader, bytes, ", start: ValueId(");
+            |term_writers|::write_operand_id(cursor, output_bytes, reader, bytes, ", end: ValueId(");
         },
         false -> {
-            |term_w|::write_operand_id(cursor, output_bytes, reader, bytes, ", index: ValueId(");
+            |term_writers|::write_operand_id(cursor, output_bytes, reader, bytes, ", index: ValueId(");
             match op_tag == 152u8 {
-                true -> |term_w|::write_operand_id(cursor, output_bytes, reader, bytes, ", value: ValueId("),
+                true -> |term_writers|::write_operand_id(cursor, output_bytes, reader, bytes, ", value: ValueId("),
                 false -> {}
             };
         }
     };
-    |term_w|::write_operand_id(cursor, output_bytes, reader, bytes, ", length: ValueId(");
-    |term_w|::write_operand_id(cursor, output_bytes, reader, bytes, ", obligation: ObligationId(");
+    |term_writers|::write_operand_id(cursor, output_bytes, reader, bytes, ", length: ValueId(");
+    |term_writers|::write_operand_id(cursor, output_bytes, reader, bytes, ", obligation: ObligationId(");
     |format_primitives|::write_slice(cursor, output_bytes, " }");
 }
 
@@ -1338,10 +953,10 @@ machine write_element_view_op(
         true -> |format_primitives|::write_slice(cursor, output_bytes, "EstablishMutableElementView"),
         false -> |format_primitives|::write_slice(cursor, output_bytes, "EstablishElementView")
     };
-    |term_w|::write_operand_id(cursor, output_bytes, reader, bytes, " { destination: PlaceId(");
+    |term_writers|::write_operand_id(cursor, output_bytes, reader, bytes, " { destination: PlaceId(");
     |format_primitives|::write_slice(cursor, output_bytes, ", source: ");
-    |term_w|::write_structural_argument_debug(cursor, output_bytes, reader, bytes);
-    |term_w|::write_operand_id(cursor, output_bytes, reader, bytes, ", element: StructuralTypeId(");
+    |term_writers|::write_structural_argument_debug(cursor, output_bytes, reader, bytes);
+    |term_writers|::write_operand_id(cursor, output_bytes, reader, bytes, ", element: StructuralTypeId(");
     |format_primitives|::write_slice(cursor, output_bytes, ", region: ");
     write_element_view_region(cursor, output_bytes, reader, bytes);
     |format_primitives|::write_slice(cursor, output_bytes, " }");
@@ -1354,38 +969,24 @@ machine write_place_read(
     bytes: @[u8],
     membership: bool8
 ) {
-    let source: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-    match source.status == |codec|::CODEC_OK {
-        false -> {
-            cursor.ok = false;
-        },
-        true -> {
-            match membership {
-                true -> |format_primitives|::write_slice(cursor, output_bytes, "StructuralCaseMembership { source: PlaceId("),
-                false -> |format_primitives|::write_slice(cursor, output_bytes, "StructuralLeafCopy { source: PlaceId(")
-            };
-            |format_primitives|::write_u64(cursor, output_bytes, source.value);
-            |format_primitives|::write_slice(cursor, output_bytes, "), path: ");
-            |decl_w|::write_structural_path_debug(cursor, output_bytes, reader, bytes, |format_primitives|::PATH_MODE_OPERAND);
-            match membership && cursor.ok {
-                true -> {
-                    let selected: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-                    match selected.status == |codec|::CODEC_OK {
-                        true -> {
-                            |format_primitives|::write_slice(cursor, output_bytes, ", case: StructuralCaseId(");
-                            |format_primitives|::write_u64(cursor, output_bytes, selected.value);
-                            |format_primitives|::write_byte(cursor, output_bytes, 41u8);
-                        },
-                        false -> {
-                            cursor.ok = false;
-                        }
-                    };
-                },
-                false -> {}
-            };
-            |format_primitives|::write_slice(cursor, output_bytes, " }");
-        }
+    let source: u64 = |declaration_writers|::read_id_checked(cursor, reader, bytes);
+    match membership {
+        true -> |format_primitives|::write_slice(cursor, output_bytes, "StructuralCaseMembership { source: PlaceId("),
+        false -> |format_primitives|::write_slice(cursor, output_bytes, "StructuralLeafCopy { source: PlaceId(")
     };
+    |format_primitives|::write_u64(cursor, output_bytes, source);
+    |format_primitives|::write_slice(cursor, output_bytes, "), path: ");
+    |declaration_writers|::write_structural_path_debug(cursor, output_bytes, reader, bytes, |format_primitives|::PATH_MODE_OPERAND);
+    match membership {
+        true -> {
+            let selected_case: u64 = |declaration_writers|::read_id_checked(cursor, reader, bytes);
+            |format_primitives|::write_slice(cursor, output_bytes, ", case: StructuralCaseId(");
+            |format_primitives|::write_u64(cursor, output_bytes, selected_case);
+            |format_primitives|::write_byte(cursor, output_bytes, 41u8);
+        },
+        false -> {}
+    };
+    |format_primitives|::write_slice(cursor, output_bytes, " }");
 }
 
 machine write_structural_op_kind(
@@ -1397,10 +998,14 @@ machine write_structural_op_kind(
 ) {
     match op_tag {
         40u8 -> {
-            let destination: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-            let span: |wire|::ReadSpanResult = match destination.status == |codec|::CODEC_OK {
+            let destination: u64 = |declaration_writers|::read_id_checked(cursor, reader, bytes);
+            let span: |wire|::ReadSpanResult = match cursor.ok {
                 true -> |wire|::read_bytes_span(reader, bytes),
-                false -> |wire|::ReadSpanResult { status: destination.status, start: 0u64, len: 0u64 }
+                false -> |wire|::ReadSpanResult {
+                        status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                        start: 0u64,
+                        len: 0u64
+                    }
             };
             match span.status == |codec|::CODEC_OK && span.start <= bytes.length && span.len <= bytes.length - span.start {
                 false -> {
@@ -1408,38 +1013,31 @@ machine write_structural_op_kind(
                 },
                 true -> {
                     |format_primitives|::write_slice(cursor, output_bytes, "EstablishByteSequenceLiteral { destination: PlaceId(");
-                    |format_primitives|::write_u64(cursor, output_bytes, destination.value);
+                    |format_primitives|::write_u64(cursor, output_bytes, destination);
                     |format_primitives|::write_slice(cursor, output_bytes, "), bytes: ");
                     write_byte_span_decimal_debug(cursor, output_bytes, bytes, span.start, span.len);
                     |format_primitives|::write_slice(cursor, output_bytes, ", qualifications: ");
-                    |term_w|::write_prefixed_id_list_debug(cursor, output_bytes, reader, bytes, "StructuralDomainId(");
+                    |term_writers|::write_prefixed_id_list_debug(cursor, output_bytes, reader, bytes, "StructuralDomainId(");
                     |format_primitives|::write_slice(cursor, output_bytes, " }");
                 }
             };
         },
         42u8 -> {
-            let case_id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-            match case_id.status == |codec|::CODEC_OK {
-                false -> {
-                    cursor.ok = false;
-                },
-                true -> {
-                    |format_primitives|::write_slice(cursor, output_bytes, "EstablishScalarCase { result_case: StructuralCaseId(");
-                    |format_primitives|::write_u64(cursor, output_bytes, case_id.value);
-                    |format_primitives|::write_slice(cursor, output_bytes, "), fields: ");
-                    write_scalar_case_fields_debug(cursor, output_bytes, reader, bytes);
-                    |format_primitives|::write_slice(cursor, output_bytes, " }");
-                }
-            };
+            let case_id: u64 = |declaration_writers|::read_id_checked(cursor, reader, bytes);
+            |format_primitives|::write_slice(cursor, output_bytes, "EstablishScalarCase { result_case: StructuralCaseId(");
+            |format_primitives|::write_u64(cursor, output_bytes, case_id);
+            |format_primitives|::write_slice(cursor, output_bytes, "), fields: ");
+            write_scalar_case_fields_debug(cursor, output_bytes, reader, bytes);
+            |format_primitives|::write_slice(cursor, output_bytes, " }");
         },
         64u8 -> {
             |format_primitives|::write_slice(cursor, output_bytes, "EstablishScalarArray { elements: ");
-            |term_w|::write_prefixed_id_list_debug(cursor, output_bytes, reader, bytes, "ValueId(");
+            |term_writers|::write_prefixed_id_list_debug(cursor, output_bytes, reader, bytes, "ValueId(");
             |format_primitives|::write_slice(cursor, output_bytes, " }");
         },
         |structural_operation_encode|::OP_ESTABLISH_STRUCTURAL_ARRAY -> {
             |format_primitives|::write_slice(cursor, output_bytes, "EstablishStructuralArray { elements: ");
-            |term_w|::write_structural_arguments_debug(cursor, output_bytes, reader, bytes);
+            |term_writers|::write_structural_arguments_debug(cursor, output_bytes, reader, bytes);
             |format_primitives|::write_slice(cursor, output_bytes, " }");
         },
         79u8 -> write_element_view_op(cursor, output_bytes, reader, bytes, op_tag),
@@ -1450,45 +1048,31 @@ machine write_structural_op_kind(
         152u8 -> write_sequence_access(cursor, output_bytes, reader, bytes, op_tag),
         |structural_operation_encode|::OP_FIXED_ARRAY_LENGTH -> {
             |format_primitives|::write_slice(cursor, output_bytes, "FixedArrayLength { source: ");
-            |term_w|::write_structural_argument_debug(cursor, output_bytes, reader, bytes);
+            |term_writers|::write_structural_argument_debug(cursor, output_bytes, reader, bytes);
             |format_primitives|::write_slice(cursor, output_bytes, " }");
         },
         115u8 -> {
             |format_primitives|::write_slice(cursor, output_bytes, "ByteSequenceLength { source: ");
-            |term_w|::write_structural_argument_debug(cursor, output_bytes, reader, bytes);
+            |term_writers|::write_structural_argument_debug(cursor, output_bytes, reader, bytes);
             |format_primitives|::write_slice(cursor, output_bytes, " }");
         },
         117u8 -> {
-            |term_w|::write_operand_id(cursor, output_bytes, reader, bytes, "EstablishPrimitiveLocal { value: ValueId(");
-            let obligation: |wire|::ReadOptIdResult = |wire|::read_optional_id(reader, bytes);
-            match obligation.status == |codec|::CODEC_OK {
-                false -> {
-                    cursor.ok = false;
-                },
-                true -> {
-                    |format_primitives|::write_slice(cursor, output_bytes, ", range_obligation: ");
-                    |term_w|::write_optional_obligation_debug(cursor, output_bytes, obligation.present, obligation.value);
-                    |format_primitives|::write_slice(cursor, output_bytes, " }");
-                }
-            };
+            |term_writers|::write_operand_id(cursor, output_bytes, reader, bytes, "EstablishPrimitiveLocal { value: ValueId(");
+            let obligation: |wire|::ReadOptIdResult = |declaration_writers|::read_optional_id_checked(cursor, reader, bytes);
+            |format_primitives|::write_slice(cursor, output_bytes, ", range_obligation: ");
+            |term_writers|::write_optional_obligation_debug(cursor, output_bytes, obligation.present, obligation.value);
+            |format_primitives|::write_slice(cursor, output_bytes, " }");
         },
         43u8 -> write_write_only_primitive_store_op(cursor, output_bytes, reader, bytes),
         46u8 -> write_structural_scalar_field_store_op(cursor, output_bytes, reader, bytes),
         47u8 -> write_structural_field_read_op(cursor, output_bytes, reader, bytes),
         62u8 -> {
-            let source: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-            match source.status == |codec|::CODEC_OK {
-                false -> {
-                    cursor.ok = false;
-                },
-                true -> {
-                    |format_primitives|::write_slice(cursor, output_bytes, "PrimitiveScalarRead { source: PlaceId(");
-                    |format_primitives|::write_u64(cursor, output_bytes, source.value);
-                    |format_primitives|::write_slice(cursor, output_bytes, "), path: ");
-                    |decl_w|::write_structural_path_debug(cursor, output_bytes, reader, bytes, |format_primitives|::PATH_MODE_OPERAND);
-                    |format_primitives|::write_slice(cursor, output_bytes, " }");
-                }
-            };
+            let source: u64 = |declaration_writers|::read_id_checked(cursor, reader, bytes);
+            |format_primitives|::write_slice(cursor, output_bytes, "PrimitiveScalarRead { source: PlaceId(");
+            |format_primitives|::write_u64(cursor, output_bytes, source);
+            |format_primitives|::write_slice(cursor, output_bytes, "), path: ");
+            |declaration_writers|::write_structural_path_debug(cursor, output_bytes, reader, bytes, |format_primitives|::PATH_MODE_OPERAND);
+            |format_primitives|::write_slice(cursor, output_bytes, " }");
         },
         66u8 -> write_place_read(cursor, output_bytes, reader, bytes, true),
         68u8 -> {
@@ -1498,95 +1082,53 @@ machine write_structural_op_kind(
         },
         69u8 -> write_establish_reference_op(cursor, output_bytes, reader, bytes),
         70u8 -> {
-            let source_bytes: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-            match source_bytes.status == |codec|::CODEC_OK {
-                false -> {
-                    cursor.ok = false;
-                },
-                true -> {
-                    |format_primitives|::write_slice(cursor, output_bytes, "ReleaseReference { source: PlaceId(");
-                    |format_primitives|::write_u64(cursor, output_bytes, source_bytes.value);
-                    |format_primitives|::write_slice(cursor, output_bytes, "), path: ");
-                    |decl_w|::write_structural_path_debug(cursor, output_bytes, reader, bytes, |format_primitives|::PATH_MODE_OPERAND);
-                    |format_primitives|::write_slice(cursor, output_bytes, " }");
-                }
-            };
+            let source: u64 = |declaration_writers|::read_id_checked(cursor, reader, bytes);
+            |format_primitives|::write_slice(cursor, output_bytes, "ReleaseReference { source: PlaceId(");
+            |format_primitives|::write_u64(cursor, output_bytes, source);
+            |format_primitives|::write_slice(cursor, output_bytes, "), path: ");
+            |declaration_writers|::write_structural_path_debug(cursor, output_bytes, reader, bytes, |format_primitives|::PATH_MODE_OPERAND);
+            |format_primitives|::write_slice(cursor, output_bytes, " }");
         },
         77u8 -> {
-            let source_index: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-            match source_index.status == |codec|::CODEC_OK {
-                false -> {
-                    cursor.ok = false;
-                },
+            let source: u64 = |declaration_writers|::read_id_checked(cursor, reader, bytes);
+            |format_primitives|::write_slice(cursor, output_bytes, "MoveStructuralField { source: PlaceId(");
+            |format_primitives|::write_u64(cursor, output_bytes, source);
+            |format_primitives|::write_slice(cursor, output_bytes, "), path: ");
+            |declaration_writers|::write_structural_path_debug(cursor, output_bytes, reader, bytes, |format_primitives|::PATH_MODE_OPERAND);
+            let field: |wire|::ReadOptIdResult = |declaration_writers|::read_optional_id_checked(cursor, reader, bytes);
+            |format_primitives|::write_slice(cursor, output_bytes, ", field: ");
+            match field.present {
                 true -> {
-                    |format_primitives|::write_slice(cursor, output_bytes, "MoveStructuralField { source: PlaceId(");
-                    |format_primitives|::write_u64(cursor, output_bytes, source_index.value);
-                    |format_primitives|::write_slice(cursor, output_bytes, "), path: ");
-                    |decl_w|::write_structural_path_debug(cursor, output_bytes, reader, bytes, |format_primitives|::PATH_MODE_OPERAND);
-                    let field: |wire|::ReadOptIdResult = match cursor.ok {
-                        true -> |wire|::read_optional_id(reader, bytes),
-                        false -> |wire|::ReadOptIdResult {
-                                status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-                                present: false,
-                                value: 0u64
-                            }
-                    };
-                    match field.status == |codec|::CODEC_OK {
-                        false -> {
-                            cursor.ok = false;
-                        },
-                        true -> {
-                            |format_primitives|::write_slice(cursor, output_bytes, ", field: ");
-                            match field.present {
-                                true -> {
-                                    |format_primitives|::write_slice(cursor, output_bytes, "Some(StructuralFieldId(");
-                                    |format_primitives|::write_u64(cursor, output_bytes, field.value);
-                                    |format_primitives|::write_slice(cursor, output_bytes, ")) }");
-                                },
-                                false -> |format_primitives|::write_slice(cursor, output_bytes, "None }")
-                            };
-                        }
-                    };
-                }
+                    |format_primitives|::write_slice(cursor, output_bytes, "Some(StructuralFieldId(");
+                    |format_primitives|::write_u64(cursor, output_bytes, field.value);
+                    |format_primitives|::write_slice(cursor, output_bytes, ")) }");
+                },
+                false -> |format_primitives|::write_slice(cursor, output_bytes, "None }")
             };
         },
         78u8 -> write_store_structural_field_op(cursor, output_bytes, reader, bytes),
         83u8 -> {
-            let case_id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-            match case_id.status == |codec|::CODEC_OK {
-                false -> {
-                    cursor.ok = false;
-                },
-                true -> {
-                    |format_primitives|::write_slice(cursor, output_bytes, "EstablishStructuralCase { result_case: StructuralCaseId(");
-                    |format_primitives|::write_u64(cursor, output_bytes, case_id.value);
-                    |format_primitives|::write_slice(cursor, output_bytes, "), fields: ");
-                    write_record_fields_debug(cursor, output_bytes, reader, bytes);
-                    |format_primitives|::write_slice(cursor, output_bytes, " }");
-                }
-            };
+            let case_id: u64 = |declaration_writers|::read_id_checked(cursor, reader, bytes);
+            |format_primitives|::write_slice(cursor, output_bytes, "EstablishStructuralCase { result_case: StructuralCaseId(");
+            |format_primitives|::write_u64(cursor, output_bytes, case_id);
+            |format_primitives|::write_slice(cursor, output_bytes, "), fields: ");
+            write_record_fields_debug(cursor, output_bytes, reader, bytes);
+            |format_primitives|::write_slice(cursor, output_bytes, " }");
         },
         84u8 -> write_place_read(cursor, output_bytes, reader, bytes, false),
         85u8 -> {
-            let source_2: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-            match source_2.status == |codec|::CODEC_OK {
-                false -> {
-                    cursor.ok = false;
-                },
-                true -> {
-                    |format_primitives|::write_slice(cursor, output_bytes, "StructuralCaseLeafCopy { source: PlaceId(");
-                    |format_primitives|::write_u64(cursor, output_bytes, source_2.value);
-                    |format_primitives|::write_slice(cursor, output_bytes, "), path: ");
-                    |term_w|::write_canonical_structural_path_debug(cursor, output_bytes, reader, bytes);
-                    |format_primitives|::write_slice(cursor, output_bytes, " }");
-                }
-            };
+            let source: u64 = |declaration_writers|::read_id_checked(cursor, reader, bytes);
+            |format_primitives|::write_slice(cursor, output_bytes, "StructuralCaseLeafCopy { source: PlaceId(");
+            |format_primitives|::write_u64(cursor, output_bytes, source);
+            |format_primitives|::write_slice(cursor, output_bytes, "), path: ");
+            |term_writers|::write_canonical_structural_path_debug(cursor, output_bytes, reader, bytes);
+            |format_primitives|::write_slice(cursor, output_bytes, " }");
         },
         94u8 -> |format_primitives|::write_slice(cursor, output_bytes, "EstablishZeroedStructural"),
         103u8 -> |format_primitives|::write_slice(cursor, output_bytes, "EstablishStructuralLocal"),
         124u8 -> {
             |format_primitives|::write_slice(cursor, output_bytes, "MoveStructuralValue { source: ");
-            |term_w|::write_structural_argument_debug(cursor, output_bytes, reader, bytes);
+            |term_writers|::write_structural_argument_debug(cursor, output_bytes, reader, bytes);
             |format_primitives|::write_slice(cursor, output_bytes, " }");
         },
         _ -> |extended_operation_writers|::write_extended_op_kind(cursor, output_bytes, reader, bytes, op_tag)
@@ -1603,43 +1145,45 @@ machine write_structural_operation_result(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8]
 ) {
-    let place: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-    let id_read: |wire|::ReadU64Result = match place.status == |codec|::CODEC_OK {
-        true -> |wire|::read_id(reader, bytes),
-        false -> |wire|::ReadU64Result { status: place.status, value: 0u64 }
-    };
-    let mult: |wire|::ReadU8Result = match id_read.status == |codec|::CODEC_OK {
-        true -> |scan|::read_multiplicity_wire(reader, bytes),
-        false -> |wire|::ReadU8Result { status: id_read.status, value: 0u8 }
-    };
-    match mult.status == |codec|::CODEC_OK {
-        false -> {
-            cursor.ok = false;
-        },
-        true -> {
-            |format_primitives|::write_slice(cursor, output_bytes, "structural_result machine=machine:");
-            |format_primitives|::write_u64(cursor, output_bytes, machine_id);
-            |format_primitives|::write_slice(cursor, output_bytes, " operation=operation:");
-            |format_primitives|::write_u64(cursor, output_bytes, op_id);
-            |format_primitives|::write_slice(cursor, output_bytes, " result=StructuralOperationResult { place: PlaceId(");
-            |format_primitives|::write_u64(cursor, output_bytes, place.value);
-            |format_primitives|::write_slice(cursor, output_bytes, "), structural_type: StructuralTypeId(");
-            |format_primitives|::write_u64(cursor, output_bytes, id_read.value);
-            |format_primitives|::write_slice(cursor, output_bytes, "), multiplicity: ");
-            |decl_w|::write_multiplicity(cursor, output_bytes, mult.value);
-            |format_primitives|::write_slice(cursor, output_bytes, ", qualifications: ");
-            |term_w|::write_prefixed_id_list_debug(cursor, output_bytes, reader, bytes, "StructuralDomainId(");
-            |format_primitives|::write_slice(cursor, output_bytes, ", projected_qualifications: ");
-            write_path_qualifications_debug(cursor, output_bytes, reader, bytes);
-            |format_primitives|::write_slice(cursor, output_bytes, ", additional_input_qualifications: ");
-            write_path_qualifications_debug(cursor, output_bytes, reader, bytes);
-            |format_primitives|::write_slice(cursor, output_bytes, ", qualification_establishments: ");
-            write_qualification_establishments_debug(cursor, output_bytes, reader, bytes);
-            |format_primitives|::write_slice(cursor, output_bytes, ", claims: ");
-            write_claim_bindings_debug(cursor, output_bytes, reader, bytes);
-            |format_primitives|::write_slice(cursor, output_bytes, " }\n");
-        }
-    };
+    let place: u64 = |declaration_writers|::read_id_checked(cursor, reader, bytes);
+    let structural_type: u64 = |declaration_writers|::read_id_checked(cursor, reader, bytes);
+    let multiplicity: u8 = |declaration_writers|::read_multiplicity_checked(cursor, reader, bytes);
+    |format_primitives|::write_slice(cursor, output_bytes, "structural_result machine=machine:");
+    |format_primitives|::write_u64(cursor, output_bytes, machine_id);
+    |format_primitives|::write_slice(cursor, output_bytes, " operation=operation:");
+    |format_primitives|::write_u64(cursor, output_bytes, op_id);
+    |format_primitives|::write_slice(cursor, output_bytes, " result=StructuralOperationResult { place: PlaceId(");
+    |format_primitives|::write_u64(cursor, output_bytes, place);
+    |format_primitives|::write_slice(cursor, output_bytes, "), structural_type: StructuralTypeId(");
+    |format_primitives|::write_u64(cursor, output_bytes, structural_type);
+    |format_primitives|::write_slice(cursor, output_bytes, "), multiplicity: ");
+    |declaration_writers|::write_multiplicity(cursor, output_bytes, multiplicity);
+    |format_primitives|::write_slice(cursor, output_bytes, ", qualifications: ");
+    |term_writers|::write_prefixed_id_list_debug(cursor, output_bytes, reader, bytes, "StructuralDomainId(");
+    |format_primitives|::write_slice(cursor, output_bytes, ", projected_qualifications: ");
+    write_path_qualifications_debug(cursor, output_bytes, reader, bytes);
+    |format_primitives|::write_slice(cursor, output_bytes, ", additional_input_qualifications: ");
+    write_path_qualifications_debug(cursor, output_bytes, reader, bytes);
+    |format_primitives|::write_slice(cursor, output_bytes, ", qualification_establishments: ");
+    write_qualification_establishments_debug(cursor, output_bytes, reader, bytes);
+    |format_primitives|::write_slice(cursor, output_bytes, ", claims: ");
+    write_claim_bindings_debug(cursor, output_bytes, reader, bytes);
+    |format_primitives|::write_slice(cursor, output_bytes, " }\n");
+}
+
+machine write_operation_header(
+    cursor: @mutable |format_primitives|::ReportCursor,
+    output_bytes: @mutable [u8],
+    machine_id: u64,
+    block_id: u64,
+    op_id: u64
+) {
+    |format_primitives|::write_slice(cursor, output_bytes, "operation machine=machine:");
+    |format_primitives|::write_u64(cursor, output_bytes, machine_id);
+    |format_primitives|::write_slice(cursor, output_bytes, " block=block:");
+    |format_primitives|::write_u64(cursor, output_bytes, block_id);
+    |format_primitives|::write_slice(cursor, output_bytes, " id=operation:");
+    |format_primitives|::write_u64(cursor, output_bytes, op_id);
 }
 
 machine skip_optional_u32_flag_wire(
@@ -1647,16 +1191,18 @@ machine skip_optional_u32_flag_wire(
     bytes: @[u8]
 ) -> u8 {
     let flag: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
-    let outcome: u8 = match {
-        flag.status != |codec|::CODEC_OK -> flag.status,
-        _ -> {
+    let status: u8 = match flag.status == |codec|::CODEC_OK {
+        false -> flag.status,
+        true ->
             match flag.value {
-                true -> |wire|::read_u32(reader, bytes).status,
-                false -> |codec|::CODEC_OK
+                false -> |codec|::CODEC_OK,
+                true -> {
+                    let skipped: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
+                    skipped.status
+                }
             }
-        }
     };
-    outcome
+    status
 }
 
 machine skip_optional_id_flag_wire(
@@ -1664,16 +1210,18 @@ machine skip_optional_id_flag_wire(
     bytes: @[u8]
 ) -> u8 {
     let flag: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
-    let outcome: u8 = match {
-        flag.status != |codec|::CODEC_OK -> flag.status,
-        _ -> {
+    let status: u8 = match flag.status == |codec|::CODEC_OK {
+        false -> flag.status,
+        true ->
             match flag.value {
-                true -> |wire|::read_id(reader, bytes).status,
-                false -> |codec|::CODEC_OK
+                false -> |codec|::CODEC_OK,
+                true -> {
+                    let skipped: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+                    skipped.status
+                }
             }
-        }
     };
-    outcome
+    status
 }
 
 machine write_single_operation(
@@ -1690,235 +1238,133 @@ machine write_single_operation(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8]
 ) {
-    let op_id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-    let reach_s: u8 = match op_id.status == |codec|::CODEC_OK {
-        true -> skip_optional_u32_flag_wire(reader, bytes),
-        false -> op_id.status
+    let op_id: u64 = |declaration_writers|::read_id_checked(cursor, reader, bytes);
+    match cursor.ok {
+        true -> |declaration_writers|::latch_status(cursor, skip_optional_u32_flag_wire(reader, bytes)),
+        false -> {}
     };
-    let contract_s: u8 = match reach_s == |codec|::CODEC_OK {
-        true -> skip_optional_id_flag_wire(reader, bytes),
-        false -> reach_s
+    match cursor.ok {
+        true -> |declaration_writers|::latch_status(cursor, skip_optional_id_flag_wire(reader, bytes)),
+        false -> {}
     };
-    let result_tag: |wire|::ReadU8Result = match contract_s == |codec|::CODEC_OK {
-        true -> |wire|::read_u8(reader, bytes),
-        false -> |wire|::ReadU8Result { status: contract_s, value: 0u8 }
-    };
-    match result_tag.status == |codec|::CODEC_OK {
-        false -> {
+    let result_tag: u8 = |declaration_writers|::read_u8_checked(cursor, reader, bytes);
+    match {
+        !cursor.ok -> {},
+        result_tag == 0u8 -> {},
+        result_tag == 1u8 -> |declaration_writers|::latch_status(cursor, |scan|::skip_value_declaration(reader, bytes)),
+        result_tag == 2u8 -> write_structural_operation_result(cursor, output_bytes, machine_id, op_id, reader, bytes),
+        _ -> {
             cursor.ok = false;
-        },
-        true -> {
-            match result_tag.value {
-                0u8 -> {},
-                1u8 -> {
-                    match |scan|::skip_value_declaration(reader, bytes) == |codec|::CODEC_OK {
-                        true -> {},
-                        false -> {
-                            cursor.ok = false;
-                        }
-                    };
-                },
-                2u8 -> write_structural_operation_result(cursor, output_bytes, machine_id, op_id.value, reader, bytes),
-                _ -> {
-                    cursor.ok = false;
-                }
-            };
-            let op_tag: |wire|::ReadU8Result = match cursor.ok {
-                true -> |wire|::read_u8(reader, bytes),
-                false -> |wire|::ReadU8Result { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 0u8 }
-            };
+        }
+    };
+    let op_tag: u8 = |declaration_writers|::read_u8_checked(cursor, reader, bytes);
+    match {
+        !cursor.ok -> {},
+        op_tag == 33u8 -> {
+            let call_kind: u8 = |declaration_writers|::read_u8_checked(cursor, reader, bytes);
             match {
-                op_tag.status != |codec|::CODEC_OK -> {
-                    cursor.ok = false;
-                },
-                op_tag.value == 33u8 -> {
-                    let call_kind: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-                    match {
-                        call_kind.status != |codec|::CODEC_OK -> {
-                            cursor.ok = false;
-                        },
-                        call_kind.value == 2u8 -> {
-                            // `CallUnit`: two lines (`call_lanes` then `operation`).
-                            let callee: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-                            match callee.status == |codec|::CODEC_OK {
-                                false -> {
-                                    cursor.ok = false;
-                                },
-                                true -> {
-                                    |format_primitives|::write_slice(cursor, output_bytes, "call_lanes machine=machine:");
-                                    |format_primitives|::write_u64(cursor, output_bytes, machine_id);
-                                    |format_primitives|::write_slice(cursor, output_bytes, " block=block:");
-                                    |format_primitives|::write_u64(cursor, output_bytes, block_id);
-                                    |format_primitives|::write_slice(cursor, output_bytes, " operation=operation:");
-                                    |format_primitives|::write_u64(cursor, output_bytes, op_id.value);
-                                    |format_primitives|::write_slice(cursor, output_bytes, " runtime_scalars=");
-                                    |term_w|::write_prefixed_id_list_debug(cursor, output_bytes, reader, bytes, "ValueId(");
-                                    |format_primitives|::write_slice(cursor, output_bytes, " erased_scalars=");
-                                    |term_w|::write_scalar_term_list_debug(cursor, output_bytes, reader, bytes);
-                                    |format_primitives|::write_slice(cursor, output_bytes, " erased_proofs=");
-                                    |term_w|::write_proof_term_list_debug(cursor, output_bytes, reader, bytes);
-                                    |format_primitives|::write_byte(cursor, output_bytes, 10u8);
-
-                                    |format_primitives|::write_slice(cursor, output_bytes, "operation machine=machine:");
-                                    |format_primitives|::write_u64(cursor, output_bytes, machine_id);
-                                    |format_primitives|::write_slice(cursor, output_bytes, " block=block:");
-                                    |format_primitives|::write_u64(cursor, output_bytes, block_id);
-                                    |format_primitives|::write_slice(cursor, output_bytes, " id=operation:");
-                                    |format_primitives|::write_u64(cursor, output_bytes, op_id.value);
-                                    |format_primitives|::write_slice(cursor, output_bytes, " kind=CallUnit callee=machine:");
-                                    |format_primitives|::write_u64(cursor, output_bytes, callee.value);
-                                    |format_primitives|::write_slice(cursor, output_bytes, " callee_attachment=");
-                                    |format_primitives|::write_machine_attachment_by_id(
-                                        cursor,
-                                        output_bytes,
-                                        semantic,
-                                        identities,
-                                        types_table,
-                                        machines,
-                                        callee.value
-                                    );
-                                    |format_primitives|::write_slice(cursor, output_bytes, " arguments=");
-                                    write_argument_places_bracketed(cursor, output_bytes, reader, bytes);
-                                    |format_primitives|::write_slice(cursor, output_bytes, " transfers=");
-                                    write_claim_transfers_bracketed(cursor, output_bytes, reader, bytes);
-                                    |format_primitives|::write_byte(cursor, output_bytes, 10u8);
-
-                                    let req_s: u8 = match cursor.ok {
-                                        true -> |scan|::skip_ids_list(reader, bytes, false),
-                                        false -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL
-                                    };
-                                    let cr_s: u8 = match req_s == |codec|::CODEC_OK {
-                                        true -> |routes|::read(reader, bytes).status,
-                                        false -> req_s
-                                    };
-                                    match cr_s == |codec|::CODEC_OK {
-                                        true -> {},
-                                        false -> {
-                                            cursor.ok = false;
-                                        }
-                                    };
-                                }
-                            };
-                        },
-                        call_kind.value == 1u8 || call_kind.value == 3u8 || call_kind.value == 4u8 || call_kind.value == 5u8 -> {
-                            |format_primitives|::write_slice(cursor, output_bytes, "operation machine=machine:");
-                            |format_primitives|::write_u64(cursor, output_bytes, machine_id);
-                            |format_primitives|::write_slice(cursor, output_bytes, " block=block:");
-                            |format_primitives|::write_u64(cursor, output_bytes, block_id);
-                            |format_primitives|::write_slice(cursor, output_bytes, " id=operation:");
-                            |format_primitives|::write_u64(cursor, output_bytes, op_id.value);
-                            |format_primitives|::write_slice(cursor, output_bytes, " kind=");
-                            write_call_op_kind(cursor, output_bytes, reader, bytes, call_kind.value);
-                            |format_primitives|::write_byte(cursor, output_bytes, 10u8);
-                        },
-                        _ -> {
-                            cursor.ok = false;
-                        }
-                    };
-                },
-                op_tag.value == 35u8 -> {
-                    // `BoundaryCall`: custom format.
-                    let b_id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-                    let arguments_status: u8 = match b_id.status == |codec|::CODEC_OK {
-                        true -> |scan|::skip_ids_list(reader, bytes, false),
-                        false -> b_id.status
-                    };
-                    match arguments_status == |codec|::CODEC_OK {
-                        false -> {
-                            cursor.ok = false;
-                        },
-                        true -> {
-                            |format_primitives|::write_slice(cursor, output_bytes, "operation machine=machine:");
-                            |format_primitives|::write_u64(cursor, output_bytes, machine_id);
-                            |format_primitives|::write_slice(cursor, output_bytes, " block=block:");
-                            |format_primitives|::write_u64(cursor, output_bytes, block_id);
-                            |format_primitives|::write_slice(cursor, output_bytes, " id=operation:");
-                            |format_primitives|::write_u64(cursor, output_bytes, op_id.value);
-                            |format_primitives|::write_slice(cursor, output_bytes, " kind=BoundaryCall boundary=boundary:");
-                            |format_primitives|::write_u64(cursor, output_bytes, b_id.value);
-                            |format_primitives|::write_slice(cursor, output_bytes, " boundary_identity=");
-                            |format_primitives|::write_boundary_name(cursor, output_bytes, semantic, identities, boundaries, b_id.value);
-                            |format_primitives|::write_slice(cursor, output_bytes, " arguments=");
-                            write_argument_places_bracketed(cursor, output_bytes, reader, bytes);
-                            |format_primitives|::write_slice(cursor, output_bytes, " completion_receipts=");
-                            write_claim_transfers_bracketed(cursor, output_bytes, reader, bytes);
-                            |format_primitives|::write_byte(cursor, output_bytes, 10u8);
-
-                            let req_s: u8 = match cursor.ok {
-                                true -> |scan|::skip_ids_list(reader, bytes, false),
-                                false -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL
-                            };
-                            match req_s == |codec|::CODEC_OK {
-                                true -> {},
-                                false -> {
-                                    cursor.ok = false;
-                                }
-                            };
-                        }
-                    };
-                },
-                op_tag.value == 36u8 -> {
-                    // `PortWrite`: custom format.
-                    let svc_id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-                    let port: |wire|::ReadU16Result = match svc_id.status == |codec|::CODEC_OK {
-                        true -> |wire|::read_u16(reader, bytes),
-                        false -> |wire|::ReadU16Result { status: svc_id.status, value: 0u16 }
-                    };
-                    let item_value: |wire|::ReadU8Result = match port.status == |codec|::CODEC_OK {
-                        true -> |wire|::read_u8(reader, bytes),
-                        false -> |wire|::ReadU8Result { status: port.status, value: 0u8 }
-                    };
-                    match item_value.status == |codec|::CODEC_OK {
-                        false -> {
-                            cursor.ok = false;
-                        },
-                        true -> {
-                            |format_primitives|::write_slice(cursor, output_bytes, "operation machine=machine:");
-                            |format_primitives|::write_u64(cursor, output_bytes, machine_id);
-                            |format_primitives|::write_slice(cursor, output_bytes, " block=block:");
-                            |format_primitives|::write_u64(cursor, output_bytes, block_id);
-                            |format_primitives|::write_slice(cursor, output_bytes, " id=operation:");
-                            |format_primitives|::write_u64(cursor, output_bytes, op_id.value);
-                            |format_primitives|::write_slice(cursor, output_bytes, " kind=PortWrite service=service:");
-                            |format_primitives|::write_u64(cursor, output_bytes, svc_id.value);
-                            |format_primitives|::write_slice(cursor, output_bytes, " service_identity=");
-                            |decl_w|::write_service_name(cursor, output_bytes, semantic, identities, services, svc_id.value);
-                            |format_primitives|::write_slice(cursor, output_bytes, " port=0x");
-                            |format_primitives|::write_hex_u16(cursor, output_bytes, port.value);
-                            |format_primitives|::write_slice(cursor, output_bytes, " value=0x");
-                            |format_primitives|::write_hex_u8(cursor, output_bytes, item_value.value);
-                            |format_primitives|::write_byte(cursor, output_bytes, 10u8);
-                        }
-                    };
-                },
-                _ -> {
-                    |format_primitives|::write_slice(cursor, output_bytes, "operation machine=machine:");
+                !cursor.ok -> {},
+                call_kind == 2u8 -> {
+                    // `CallUnit`: two lines (`call_lanes` then `operation`).
+                    let callee: u64 = |declaration_writers|::read_id_checked(cursor, reader, bytes);
+                    |format_primitives|::write_slice(cursor, output_bytes, "call_lanes machine=machine:");
                     |format_primitives|::write_u64(cursor, output_bytes, machine_id);
                     |format_primitives|::write_slice(cursor, output_bytes, " block=block:");
                     |format_primitives|::write_u64(cursor, output_bytes, block_id);
-                    |format_primitives|::write_slice(cursor, output_bytes, " id=operation:");
-                    |format_primitives|::write_u64(cursor, output_bytes, op_id.value);
-                    |format_primitives|::write_slice(cursor, output_bytes, " kind=");
-                    match {
-                        op_tag.value == |structural_operation_encode|::OP_TRAPPING_INTEGER -> write_trapping_integer(cursor, output_bytes, reader, bytes),
-                        op_tag.value >= 1u8 && op_tag.value <= 32u8 -> write_scalar_op_kind(cursor, output_bytes, reader, bytes, op_tag.value),
-                        _ -> write_structural_op_kind(cursor, output_bytes, reader, bytes, op_tag.value)
-                    };
+                    |format_primitives|::write_slice(cursor, output_bytes, " operation=operation:");
+                    |format_primitives|::write_u64(cursor, output_bytes, op_id);
+                    |format_primitives|::write_slice(cursor, output_bytes, " runtime_scalars=");
+                    |term_writers|::write_prefixed_id_list_debug(cursor, output_bytes, reader, bytes, "ValueId(");
+                    |format_primitives|::write_slice(cursor, output_bytes, " erased_scalars=");
+                    |term_writers|::write_scalar_term_list_debug(cursor, output_bytes, reader, bytes);
+                    |format_primitives|::write_slice(cursor, output_bytes, " erased_proofs=");
+                    |term_writers|::write_proof_term_list_debug(cursor, output_bytes, reader, bytes);
                     |format_primitives|::write_byte(cursor, output_bytes, 10u8);
-                }
-            };
-            // Trailing `suspension_crossing: Optional<Id>`.
-            let susp_s: u8 = match cursor.ok {
-                true -> skip_optional_id_flag_wire(reader, bytes),
-                false -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL
-            };
-            match susp_s == |codec|::CODEC_OK {
-                true -> {},
-                false -> {
+
+                    write_operation_header(cursor, output_bytes, machine_id, block_id, op_id);
+                    |format_primitives|::write_slice(cursor, output_bytes, " kind=CallUnit callee=machine:");
+                    |format_primitives|::write_u64(cursor, output_bytes, callee);
+                    |format_primitives|::write_slice(cursor, output_bytes, " callee_attachment=");
+                    |format_primitives|::write_machine_attachment_by_id(cursor, output_bytes, semantic, identities, types_table, machines, callee);
+                    |format_primitives|::write_slice(cursor, output_bytes, " arguments=");
+                    write_argument_places_bracketed(cursor, output_bytes, reader, bytes);
+                    |format_primitives|::write_slice(cursor, output_bytes, " transfers=");
+                    write_claim_transfers_bracketed(cursor, output_bytes, reader, bytes);
+                    |format_primitives|::write_byte(cursor, output_bytes, 10u8);
+
+                    match cursor.ok {
+                        true -> |declaration_writers|::latch_status(cursor, |scan|::skip_ids_list(reader, bytes, false)),
+                        false -> {}
+                    };
+                    match cursor.ok {
+                        true -> |declaration_writers|::latch_status(cursor, |routes|::read(reader, bytes).status),
+                        false -> {}
+                    };
+                },
+                call_kind == 1u8 || call_kind == 3u8 || call_kind == 4u8 || call_kind == 5u8 -> {
+                    write_operation_header(cursor, output_bytes, machine_id, block_id, op_id);
+                    |format_primitives|::write_slice(cursor, output_bytes, " kind=");
+                    write_call_op_kind(cursor, output_bytes, reader, bytes, call_kind);
+                    |format_primitives|::write_byte(cursor, output_bytes, 10u8);
+                },
+                _ -> {
                     cursor.ok = false;
                 }
             };
+        },
+        op_tag == 35u8 -> {
+            // `BoundaryCall`: custom format.
+            let boundary_id: u64 = |declaration_writers|::read_id_checked(cursor, reader, bytes);
+            match cursor.ok {
+                true -> |declaration_writers|::latch_status(cursor, |scan|::skip_ids_list(reader, bytes, false)),
+                false -> {}
+            };
+            write_operation_header(cursor, output_bytes, machine_id, block_id, op_id);
+            |format_primitives|::write_slice(cursor, output_bytes, " kind=BoundaryCall boundary=boundary:");
+            |format_primitives|::write_u64(cursor, output_bytes, boundary_id);
+            |format_primitives|::write_slice(cursor, output_bytes, " boundary_identity=");
+            |format_primitives|::write_boundary_name(cursor, output_bytes, semantic, identities, boundaries, boundary_id);
+            |format_primitives|::write_slice(cursor, output_bytes, " arguments=");
+            write_argument_places_bracketed(cursor, output_bytes, reader, bytes);
+            |format_primitives|::write_slice(cursor, output_bytes, " completion_receipts=");
+            write_claim_transfers_bracketed(cursor, output_bytes, reader, bytes);
+            |format_primitives|::write_byte(cursor, output_bytes, 10u8);
+            match cursor.ok {
+                true -> |declaration_writers|::latch_status(cursor, |scan|::skip_ids_list(reader, bytes, false)),
+                false -> {}
+            };
+        },
+        op_tag == 36u8 -> {
+            // `PortWrite`: custom format.
+            let service_id: u64 = |declaration_writers|::read_id_checked(cursor, reader, bytes);
+            let port: u16 = |declaration_writers|::read_u16_checked(cursor, reader, bytes);
+            let byte_value: u8 = |declaration_writers|::read_u8_checked(cursor, reader, bytes);
+            write_operation_header(cursor, output_bytes, machine_id, block_id, op_id);
+            |format_primitives|::write_slice(cursor, output_bytes, " kind=PortWrite service=service:");
+            |format_primitives|::write_u64(cursor, output_bytes, service_id);
+            |format_primitives|::write_slice(cursor, output_bytes, " service_identity=");
+            |declaration_writers|::write_service_name(cursor, output_bytes, semantic, identities, services, service_id);
+            |format_primitives|::write_slice(cursor, output_bytes, " port=0x");
+            |format_primitives|::write_hex_u16(cursor, output_bytes, port);
+            |format_primitives|::write_slice(cursor, output_bytes, " value=0x");
+            |format_primitives|::write_hex_u8(cursor, output_bytes, byte_value);
+            |format_primitives|::write_byte(cursor, output_bytes, 10u8);
+        },
+        _ -> {
+            write_operation_header(cursor, output_bytes, machine_id, block_id, op_id);
+            |format_primitives|::write_slice(cursor, output_bytes, " kind=");
+            match {
+                op_tag == |structural_operation_encode|::OP_TRAPPING_INTEGER -> write_trapping_integer(cursor, output_bytes, reader, bytes),
+                op_tag >= 1u8 && op_tag <= 32u8 -> write_scalar_op_kind(cursor, output_bytes, reader, bytes, op_tag),
+                _ -> write_structural_op_kind(cursor, output_bytes, reader, bytes, op_tag)
+            };
+            |format_primitives|::write_byte(cursor, output_bytes, 10u8);
         }
+    };
+    // Trailing `suspension_crossing: Optional<Id>`.
+    match cursor.ok {
+        true -> |declaration_writers|::latch_status(cursor, skip_optional_id_flag_wire(reader, bytes)),
+        false -> {}
     };
 }
 
@@ -1930,31 +1376,21 @@ machine write_successor_edge_debug(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8]
 ) {
-    let edge_id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-    let target_id: |wire|::ReadU64Result = match edge_id.status == |codec|::CODEC_OK {
-        true -> |wire|::read_id(reader, bytes),
-        false -> |wire|::ReadU64Result { status: edge_id.status, value: 0u64 }
-    };
-    match target_id.status == |codec|::CODEC_OK {
-        false -> {
-            cursor.ok = false;
-        },
-        true -> {
-            |format_primitives|::write_slice(cursor, output_bytes, "SuccessorEdge { edge: EdgeId(");
-            |format_primitives|::write_u64(cursor, output_bytes, edge_id.value);
-            |format_primitives|::write_slice(cursor, output_bytes, "), target: BlockId(");
-            |format_primitives|::write_u64(cursor, output_bytes, target_id.value);
-            |format_primitives|::write_slice(cursor, output_bytes, "), arguments: ");
-            |term_w|::write_prefixed_id_list_debug(cursor, output_bytes, reader, bytes, "ValueId(");
-            |format_primitives|::write_slice(cursor, output_bytes, ", erased_arguments: ");
-            |term_w|::write_scalar_term_list_debug(cursor, output_bytes, reader, bytes);
-            |format_primitives|::write_slice(cursor, output_bytes, ", erased_proof_arguments: ");
-            |term_w|::write_proof_term_list_debug(cursor, output_bytes, reader, bytes);
-            |format_primitives|::write_slice(cursor, output_bytes, ", structural_arguments: ");
-            |term_w|::write_structural_arguments_debug(cursor, output_bytes, reader, bytes);
-            |format_primitives|::write_slice(cursor, output_bytes, ", cleanup_actions: ");
-            write_cleanup_actions_debug(cursor, output_bytes, reader, bytes);
-            |format_primitives|::write_slice(cursor, output_bytes, " }");
-        }
-    };
+    let edge_id: u64 = |declaration_writers|::read_id_checked(cursor, reader, bytes);
+    let target_id: u64 = |declaration_writers|::read_id_checked(cursor, reader, bytes);
+    |format_primitives|::write_slice(cursor, output_bytes, "SuccessorEdge { edge: EdgeId(");
+    |format_primitives|::write_u64(cursor, output_bytes, edge_id);
+    |format_primitives|::write_slice(cursor, output_bytes, "), target: BlockId(");
+    |format_primitives|::write_u64(cursor, output_bytes, target_id);
+    |format_primitives|::write_slice(cursor, output_bytes, "), arguments: ");
+    |term_writers|::write_prefixed_id_list_debug(cursor, output_bytes, reader, bytes, "ValueId(");
+    |format_primitives|::write_slice(cursor, output_bytes, ", erased_arguments: ");
+    |term_writers|::write_scalar_term_list_debug(cursor, output_bytes, reader, bytes);
+    |format_primitives|::write_slice(cursor, output_bytes, ", erased_proof_arguments: ");
+    |term_writers|::write_proof_term_list_debug(cursor, output_bytes, reader, bytes);
+    |format_primitives|::write_slice(cursor, output_bytes, ", structural_arguments: ");
+    |term_writers|::write_structural_arguments_debug(cursor, output_bytes, reader, bytes);
+    |format_primitives|::write_slice(cursor, output_bytes, ", cleanup_actions: ");
+    write_cleanup_actions_debug(cursor, output_bytes, reader, bytes);
+    |format_primitives|::write_slice(cursor, output_bytes, " }");
 }

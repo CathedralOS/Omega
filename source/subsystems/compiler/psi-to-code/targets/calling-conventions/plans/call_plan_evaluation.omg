@@ -1,7 +1,6 @@
 // Deterministic CallPlan evaluation and structural validation across
 // Microsoft x64, System V AMD64, AAPCS64, Darwin AAPCS64, RISC-V LP64D,
-// Linux x86-64/AArch64/RISC-V 64 syscalls, Alpha and Wasm policies.
-// Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/calling-conventions/src/plans/call_plan_evaluation.rs` 1:1.
+// Linux x86-64/AArch64/RISC-V 64 syscalls, Alpha, and Wasm policies.
 
 use {omega}/language/core/numeric/numeric_policy.omg;
 use {compiler_foundation}/language-core/machine/native_arch.omg as native_architecture;
@@ -214,17 +213,109 @@ machine u16_clamp(
     outcome
 }
 
-machine u16_sat_sub(
+machine val_loop_error(
+    error: u8,
+    state: ValLoopState
+) -> ValLoopState {
+    ValLoopState {
+        error: error,
+        regs: state.regs,
+        stack_count: state.stack_count
+    }
+}
+
+machine riscv_val_error(
+    error: u8,
+    state: RiscvValState
+) -> RiscvValState {
+    RiscvValState {
+        error: error,
+        int_cur: state.int_cur,
+        flt_cur: state.flt_cur,
+        stack_off: state.stack_off
+    }
+}
+
+machine split_state_make(
+    error: u8,
+    int_idx: u64,
+    flt_idx: u8,
+    stack_off: u32,
+    loc_len: u64
+) -> SplitState
+    ensures result.loc_len == loc_len
+{
+    SplitState {
+        error: error,
+        int_idx: int_idx,
+        flt_idx: flt_idx,
+        stack_off: stack_off,
+        loc_len: loc_len
+    }
+}
+
+machine split_state_error(
+    error: u8,
+    state: SplitState
+) -> SplitState
+    ensures result.loc_len == state.loc_len
+{
+    SplitState {
+        error: error,
+        int_idx: state.int_idx,
+        flt_idx: state.flt_idx,
+        stack_off: state.stack_off,
+        loc_len: state.loc_len
+    }
+}
+
+machine loc_append_result(
+    error: u8,
+    next_loc_len: u64,
+    next_stack_off: u32
+) -> LocAppendResult
+    ensures result.next_loc_len == next_loc_len
+{
+    LocAppendResult {
+        error: error,
+        next_loc_len: next_loc_len,
+        next_stack_off: next_stack_off
+    }
+}
+
+machine ok_summary(
+    policy: u8,
+    param_count: u64,
+    loc_count: u64,
+    has_result: bool8,
+    result: |plan_identity|::PlacementRef,
+    clobber_count: u64,
+    stack_alignment: u16,
+    shadow_bytes: u16,
+    entry_control: |vocabulary|::EntryControl
+) -> CallPlanSummary {
+    CallPlanSummary {
+        error: PLAN_OK,
+        policy: policy,
+        param_count: param_count,
+        loc_count: loc_count,
+        has_result: has_result,
+        result: result,
+        clobber_count: clobber_count,
+        stack_alignment: stack_alignment,
+        shadow_bytes: shadow_bytes,
+        entry_control: entry_control
+    }
+}
+
+machine u16_saturating_sub(
     left: u16,
     right: u16
 ) -> u16 {
-    let outcome: u16 = match left >= right {
-        true -> {
-            left - right
-        },
+    transition left >= right {
+        true -> left - right,
         false -> 0u16
-    };
-    outcome
+    }
 }
 
 machine u32_min(
@@ -247,7 +338,7 @@ machine u16_min(
     }
 }
 
-machine reg_arch(
+machine register_architecture(
     register: |native_architecture|::MachineRegister
 ) -> u8 {
     transition {
@@ -679,11 +770,11 @@ public machine validate_value_placement(
                             true -> 0u32,
                             false -> location.value_byte_offset
                         };
-                        let end_chk: U32Checked = u32_checked_add(v_off, location.byte_size);
-                        match !end_chk.ok || (location.byte_size == 0u32 && !borrowed_class(shape.class_kind)) || end_chk.value > shape.byte_size {
+                        let end_checked: U32Checked = u32_checked_add(v_off, location.byte_size);
+                        match !end_checked.ok || (location.byte_size == 0u32 && !borrowed_class(shape.class_kind)) || end_checked.value > shape.byte_size {
                             true -> PLAN_ERR_EXCEEDS_SHAPE,
                             false -> {
-                                scratch[location_index] = ByteInterval { start: v_off, end: end_chk.value };
+                                scratch[location_index] = ByteInterval { start: v_off, end: end_checked.value };
                                 collect_ranges(shape, locations, architecture, scratch, location_index + 1u64)
                             }
                         }
@@ -702,7 +793,7 @@ public machine validate_value_placement(
     ) -> u8 {
         let outcome: u8 = match location.kind {
             0u8 -> {
-                match architecture == |vocabulary|::ARCH_INVALID || reg_arch(location.register) != architecture {
+                match architecture == |vocabulary|::ARCH_INVALID || register_architecture(location.register) != architecture {
                     true -> PLAN_ERR_REGISTER_ARCH_MISMATCH,
                     false -> PLAN_OK
                 }
@@ -730,7 +821,7 @@ public machine validate_value_placement(
     ) -> u8 {
         let outcome: u8 = match location.pointer_kind {
             0u8 -> {
-                match architecture == |vocabulary|::ARCH_INVALID || reg_arch(location.register) != architecture {
+                match architecture == |vocabulary|::ARCH_INVALID || register_architecture(location.register) != architecture {
                     true -> PLAN_ERR_REGISTER_ARCH_MISMATCH,
                     false -> check_indirect_copy(location)
                 }
@@ -825,12 +916,12 @@ public machine validate_call_plan_structure(
                             match arch == |vocabulary|::ARCH_INVALID {
                                 true -> PLAN_ERR_UNKNOWN_POLICY,
                                 false -> {
-                                    let init_st: ValLoopState = ValLoopState {
+                                    let initial_state: ValLoopState = ValLoopState {
                                         error: PLAN_OK,
                                         regs: RegBitset { words: [0, 0, 0, 0] },
                                         stack_count: 0u64
                                     };
-                                    let pst: ValLoopState = walk_params(
+                                    let param_state: ValLoopState = walk_params(
                                         stack_alignment,
                                         arch,
                                         plan_params,
@@ -840,10 +931,10 @@ public machine validate_call_plan_structure(
                                         scratch_stack,
                                         0u64,
                                         0u64,
-                                        init_st
+                                        initial_state
                                     );
-                                    match pst.error != PLAN_OK {
-                                        true -> pst.error,
+                                    match param_state.error != PLAN_OK {
+                                        true -> param_state.error,
                                         false -> {
                                             let tail_error: u8 = check_tail(
                                                 arch,
@@ -917,18 +1008,10 @@ public machine validate_call_plan_structure(
         requires value_loop_state.stack_count <= scratch_stack.length
     {
         let outcome: ValLoopState = match has_stack_overlap(scratch_stack, value_loop_state.stack_count, start, end, 0u64) {
-            true -> ValLoopState {
-                    error: PLAN_ERR_STACK_OVERLAP,
-                    regs: value_loop_state.regs,
-                    stack_count: value_loop_state.stack_count
-                },
+            true -> val_loop_error(PLAN_ERR_STACK_OVERLAP, value_loop_state),
             false -> {
                 match value_loop_state.stack_count >= scratch_stack.length {
-                    true -> ValLoopState {
-                            error: PLAN_ERR_BUFFER_OVERFLOW,
-                            regs: value_loop_state.regs,
-                            stack_count: value_loop_state.stack_count
-                        },
+                    true -> val_loop_error(PLAN_ERR_BUFFER_OVERFLOW, value_loop_state),
                     false -> {
                         scratch_stack[value_loop_state.stack_count] = ByteInterval { start: start, end: end };
                         ValLoopState {
@@ -987,11 +1070,7 @@ public machine validate_call_plan_structure(
         let outcome: ValLoopState = match location.kind {
             0u8 -> {
                 match reg_bitset_contains(value_loop_state.regs, location.register) {
-                    true -> ValLoopState {
-                            error: PLAN_ERR_REGISTER_REUSED,
-                            regs: value_loop_state.regs,
-                            stack_count: value_loop_state.stack_count
-                        },
+                    true -> val_loop_error(PLAN_ERR_REGISTER_REUSED, value_loop_state),
                     false ->
                         ValLoopState {
                             error: PLAN_OK,
@@ -1001,14 +1080,10 @@ public machine validate_call_plan_structure(
                 }
             },
             1u8 -> {
-                let end_chk: U32Checked = u32_checked_add(location.stack_byte_offset, location.byte_size);
-                match !end_chk.ok {
-                    true -> ValLoopState {
-                            error: PLAN_ERR_STACK_EXTENT_OVERFLOW,
-                            regs: value_loop_state.regs,
-                            stack_count: value_loop_state.stack_count
-                        },
-                    false -> push_stack_interval(scratch_stack, value_loop_state, location.stack_byte_offset, end_chk.value)
+                let end_checked: U32Checked = u32_checked_add(location.stack_byte_offset, location.byte_size);
+                match !end_checked.ok {
+                    true -> val_loop_error(PLAN_ERR_STACK_EXTENT_OVERFLOW, value_loop_state),
+                    false -> push_stack_interval(scratch_stack, value_loop_state, location.stack_byte_offset, end_checked.value)
                 }
             },
             _ -> track_indirect_loc(stack_alignment, location, scratch_stack, value_loop_state)
@@ -1024,43 +1099,36 @@ public machine validate_call_plan_structure(
     ) -> ValLoopState
         requires value_loop_state.stack_count <= scratch_stack.length
     {
-        let pointer_st: ValLoopState = track_ptr(location, scratch_stack, value_loop_state);
-        let outcome: ValLoopState = match pointer_st.error != PLAN_OK {
-            true -> pointer_st,
+        let pointer_state: ValLoopState = track_ptr(location, scratch_stack, value_loop_state);
+        let outcome: ValLoopState = match pointer_state.error != PLAN_OK {
+            true -> pointer_state,
             false -> {
                 match location.has_copy_stack_offset {
                     true -> {
-                        let extra: u32 = u16_sat_sub(location.alignment, stack_alignment) as u32;
-                        let res_chk: U32Checked = u32_checked_add(location.byte_size, extra);
-                        match !res_chk.ok {
-                            true -> ValLoopState {
-                                    error: PLAN_ERR_INDIRECT_COPY_OVERFLOW,
-                                    regs: pointer_st.regs,
-                                    stack_count: pointer_st.stack_count
-                                },
+                        let extra: u32 = u16_saturating_sub(location.alignment, stack_alignment) as u32;
+                        let reserve_checked: U32Checked = u32_checked_add(location.byte_size, extra);
+                        match !reserve_checked.ok {
+                            true -> val_loop_error(PLAN_ERR_INDIRECT_COPY_OVERFLOW, pointer_state),
                             false -> {
-                                let end_chk: U32Checked = u32_checked_add(location.copy_stack_byte_offset, res_chk.value);
-                                match !end_chk.ok {
-                                    true -> ValLoopState {
-                                            error: PLAN_ERR_STACK_EXTENT_OVERFLOW,
-                                            regs: pointer_st.regs,
-                                            stack_count: pointer_st.stack_count
-                                        },
+                                let end_checked: U32Checked = u32_checked_add(location.copy_stack_byte_offset, reserve_checked.value);
+                                match !end_checked.ok {
+                                    true -> val_loop_error(PLAN_ERR_STACK_EXTENT_OVERFLOW, pointer_state),
                                     false -> {
-                                        match pointer_st.stack_count > scratch_stack.length {
-                                            true -> ValLoopState {
+                                        match pointer_state.stack_count > scratch_stack.length {
+                                            true ->
+                                                ValLoopState {
                                                     error: PLAN_ERR_BUFFER_OVERFLOW,
-                                                    regs: pointer_st.regs,
+                                                    regs: pointer_state.regs,
                                                     stack_count: scratch_stack.length
                                                 },
-                                            false -> push_stack_interval(scratch_stack, pointer_st, location.copy_stack_byte_offset, end_chk.value)
+                                            false -> push_stack_interval(scratch_stack, pointer_state, location.copy_stack_byte_offset, end_checked.value)
                                         }
                                     }
                                 }
                             }
                         }
                     },
-                    false -> pointer_st
+                    false -> pointer_state
                 }
             }
         };
@@ -1077,11 +1145,7 @@ public machine validate_call_plan_structure(
         let outcome: ValLoopState = match location.pointer_kind == |vocabulary|::INDIR_PTR_REGISTER {
             true -> {
                 match reg_bitset_contains(value_loop_state.regs, location.register) {
-                    true -> ValLoopState {
-                            error: PLAN_ERR_REGISTER_REUSED,
-                            regs: value_loop_state.regs,
-                            stack_count: value_loop_state.stack_count
-                        },
+                    true -> val_loop_error(PLAN_ERR_REGISTER_REUSED, value_loop_state),
                     false ->
                         ValLoopState {
                             error: PLAN_OK,
@@ -1091,14 +1155,10 @@ public machine validate_call_plan_structure(
                 }
             },
             false -> {
-                let end_chk: U32Checked = u32_checked_add(location.stack_byte_offset, 8u32);
-                match !end_chk.ok {
-                    true -> ValLoopState {
-                            error: PLAN_ERR_STACK_EXTENT_OVERFLOW,
-                            regs: value_loop_state.regs,
-                            stack_count: value_loop_state.stack_count
-                        },
-                    false -> push_stack_interval(scratch_stack, value_loop_state, location.stack_byte_offset, end_chk.value)
+                let end_checked: U32Checked = u32_checked_add(location.stack_byte_offset, 8u32);
+                match !end_checked.ok {
+                    true -> val_loop_error(PLAN_ERR_STACK_EXTENT_OVERFLOW, value_loop_state),
+                    false -> push_stack_interval(scratch_stack, value_loop_state, location.stack_byte_offset, end_checked.value)
                 }
             }
         };
@@ -1152,35 +1212,23 @@ public machine validate_call_plan_structure(
             true -> {
                 let place: |plan_identity|::PlacementRef = plan_parameters[parameter_index];
                 match !|vocabulary|::shape_eq(place.shape, sig_parameters[parameter_index]) {
-                    true -> ValLoopState {
-                            error: PLAN_ERR_PARAM_SHAPE_MISMATCH,
-                            regs: value_loop_state.regs,
-                            stack_count: value_loop_state.stack_count
-                        },
+                    true -> val_loop_error(PLAN_ERR_PARAM_SHAPE_MISMATCH, value_loop_state),
                     false -> {
                         let start_index: u64 = place.locations.start;
                         let end_index: u64 = place.locations.end;
                         match start_index <= end_index && end_index <= location_pool.length {
                             true -> {
                                 let locations: @[|vocabulary|::ValueLocation] = location_pool[start_index..end_index];
-                                let verr: u8 = validate_value_placement(place.shape, locations, arch, scratch_ranges);
+                                let validation_error: u8 = validate_value_placement(place.shape, locations, arch, scratch_ranges);
                                 let has_slot: bool8 = arch == |target_profile|::ARCH_ALPHA && locations.length != 0;
                                 let expected_register: u8 = match alpha_slot < |alpha|::ARGUMENT_COUNT {
                                     true -> |alpha|::ARGUMENT_FIRST +% (alpha_slot as u8),
                                     false -> 0u8
                                 };
                                 match {
-                                    verr != PLAN_OK -> ValLoopState {
-                                            error: verr,
-                                            regs: value_loop_state.regs,
-                                            stack_count: value_loop_state.stack_count
-                                        },
+                                    validation_error != PLAN_OK -> val_loop_error(validation_error, value_loop_state),
                                     has_slot && !alpha_locations_match(locations, alpha_slot < |alpha|::ARGUMENT_COUNT, expected_register, true, 0) ->
-                                        ValLoopState {
-                                            error: PLAN_ERR_ALPHA_REGISTER,
-                                            regs: value_loop_state.regs,
-                                            stack_count: value_loop_state.stack_count
-                                        },
+                                        val_loop_error(PLAN_ERR_ALPHA_REGISTER, value_loop_state),
                                     _ -> {
                                         let next_state: ValLoopState = track_param_locs(stack_alignment, locations, scratch_stack, 0u64, value_loop_state);
                                         match next_state.error != PLAN_OK {
@@ -1215,11 +1263,7 @@ public machine validate_call_plan_structure(
                                     }
                                 }
                             },
-                            false -> ValLoopState {
-                                    error: PLAN_ERR_INVALID_LOC_RANGE,
-                                    regs: value_loop_state.regs,
-                                    stack_count: value_loop_state.stack_count
-                                }
+                            false -> val_loop_error(PLAN_ERR_INVALID_LOC_RANGE, value_loop_state)
                         }
                     }
                 }
@@ -1242,7 +1286,7 @@ public machine validate_call_plan_structure(
         let outcome: u8 = match clobber_index < clobbers.length {
             true -> {
                 match {
-                    reg_arch(clobbers[clobber_index]) != arch -> PLAN_ERR_CLOBBER_ARCH_MISMATCH,
+                    register_architecture(clobbers[clobber_index]) != arch -> PLAN_ERR_CLOBBER_ARCH_MISMATCH,
                     arch == |target_profile|::ARCH_ALPHA && !|alpha|::is_caller_saved(clobbers[clobber_index].index) -> PLAN_ERR_ALPHA_CLOBBER,
                     _ -> check_clobbers(clobbers, arch, clobber_index + 1u64)
                 }
@@ -1261,16 +1305,16 @@ public machine validate_call_plan_structure(
         entry_control: |vocabulary|::EntryControl,
         scratch_ranges: @mutable [ByteInterval]
     ) -> u8 {
-        let rerr: u8 = check_result(arch, plan_has_result, plan_result, location_pool, scratch_ranges);
-        let outcome: u8 = match rerr != PLAN_OK {
-            true -> rerr,
+        let result_error: u8 = check_result(arch, plan_has_result, plan_result, location_pool, scratch_ranges);
+        let outcome: u8 = match result_error != PLAN_OK {
+            true -> result_error,
             false -> {
-                let cerr: u8 = check_clobbers(ordinary_clobbers, arch, 0u64);
-                match cerr != PLAN_OK {
-                    true -> cerr,
+                let clobber_error: u8 = check_clobbers(ordinary_clobbers, arch, 0u64);
+                match clobber_error != PLAN_OK {
+                    true -> clobber_error,
                     false -> {
                         match entry_control.kind > |vocabulary|::ENTRY_CTRL_INTERRUPT_RETURN || (entry_control.kind == |vocabulary|::ENTRY_CTRL_SUPERVISOR_CALL
-                                && reg_arch(entry_control.number_register) != arch) {
+                                && register_architecture(entry_control.number_register) != arch) {
                             true -> PLAN_ERR_ENTRY_CTRL_ARCH_MISMATCH,
                             false -> PLAN_OK
                         }
@@ -1320,9 +1364,8 @@ public machine validate_call_plan_structure(
         number <= 7u8 || (number >= 10u8 && number <= 17u8) || (number >= 28u8 && number <= 31u8)
     }
 
-    // Mirrors Rust `validate_riscv_registers`: verifies LP64D / Linux RISC-V 64
-    // entry control, sequential register/stack argument homes, result registers,
-    // and caller-saved clobber discipline.
+    // Verifies LP64D / Linux RISC-V 64 entry control, sequential register/stack
+    // argument homes, result registers, and caller-saved clobber discipline.
     machine validate_riscv_registers(
         policy: u8,
         stack_alignment: u16,
@@ -1371,19 +1414,19 @@ public machine validate_call_plan_structure(
                             true -> 18u8,
                             false -> 10u8
                         };
-                        let init_st: RiscvValState = RiscvValState {
+                        let initial_state: RiscvValState = RiscvValState {
                             error: PLAN_OK,
                             int_cur: integer_start,
                             flt_cur: 10u8,
                             stack_off: 0u32
                         };
-                        let pst: RiscvValState = walk_rv_params(policy, integer_end, flt_end, plan_params, loc_pool, 0u64, init_st);
-                        match pst.error != PLAN_OK {
-                            true -> pst.error,
+                        let param_state: RiscvValState = walk_rv_params(policy, integer_end, flt_end, plan_params, loc_pool, 0u64, initial_state);
+                        match param_state.error != PLAN_OK {
+                            true -> param_state.error,
                             false -> {
-                                let rerr: u8 = check_rv_result(policy, entry_control, indirect_result, plan_has_result, plan_result, loc_pool);
-                                match rerr != PLAN_OK {
-                                    true -> rerr,
+                                let result_error: u8 = check_rv_result(policy, entry_control, indirect_result, plan_has_result, plan_result, loc_pool);
+                                match result_error != PLAN_OK {
+                                    true -> result_error,
                                     false -> check_rv_clobbers(policy, ordinary_clobbers, 0u64)
                                 }
                             }
@@ -1431,13 +1474,7 @@ public machine validate_call_plan_structure(
                                 false -> walk_rv_params(policy, integer_end, flt_end, plan_parameters, location_pool, parameter_index + 1u64, next_state)
                             }
                         },
-                        false ->
-                            RiscvValState {
-                                error: PLAN_ERR_INVALID_LOC_RANGE,
-                                int_cur: riscv_value_state.int_cur,
-                                flt_cur: riscv_value_state.flt_cur,
-                                stack_off: riscv_value_state.stack_off
-                            }
+                        false -> riscv_val_error(PLAN_ERR_INVALID_LOC_RANGE, riscv_value_state)
                     }
                 },
                 false -> riscv_value_state
@@ -1494,13 +1531,7 @@ public machine validate_call_plan_structure(
                                         flt_cur: riscv_value_state.flt_cur + 1u8,
                                         stack_off: riscv_value_state.stack_off
                                     },
-                                false ->
-                                    RiscvValState {
-                                        error: PLAN_ERR_RISCV_ARGUMENT_LOCATION,
-                                        int_cur: riscv_value_state.int_cur,
-                                        flt_cur: riscv_value_state.flt_cur,
-                                        stack_off: riscv_value_state.stack_off
-                                    }
+                                false -> riscv_val_error(PLAN_ERR_RISCV_ARGUMENT_LOCATION, riscv_value_state)
                             }
                         },
                         location.register.wire_class == |native_architecture|::REG_CLASS_RISCV_X && location.byte_size >= 1u32 && location.byte_size <= 8u32 -> {
@@ -1512,34 +1543,16 @@ public machine validate_call_plan_structure(
                                         flt_cur: riscv_value_state.flt_cur,
                                         stack_off: riscv_value_state.stack_off
                                     },
-                                false ->
-                                    RiscvValState {
-                                        error: PLAN_ERR_RISCV_ARGUMENT_LOCATION,
-                                        int_cur: riscv_value_state.int_cur,
-                                        flt_cur: riscv_value_state.flt_cur,
-                                        stack_off: riscv_value_state.stack_off
-                                    }
+                                false -> riscv_val_error(PLAN_ERR_RISCV_ARGUMENT_LOCATION, riscv_value_state)
                             }
                         },
-                        _ ->
-                            RiscvValState {
-                                error: PLAN_ERR_RISCV_ARGUMENT_LOCATION,
-                                int_cur: riscv_value_state.int_cur,
-                                flt_cur: riscv_value_state.flt_cur,
-                                stack_off: riscv_value_state.stack_off
-                            }
+                        _ -> riscv_val_error(PLAN_ERR_RISCV_ARGUMENT_LOCATION, riscv_value_state)
                     }
                 },
                 1u8 -> {
                     match location.byte_size >= 1u32 && location.byte_size <= 8u32 {
                         true -> check_rv_stack_slot(policy, integer_end, shape, fragment_index, location.stack_byte_offset, riscv_value_state),
-                        false ->
-                            RiscvValState {
-                                error: PLAN_ERR_RISCV_ARGUMENT_LOCATION,
-                                int_cur: riscv_value_state.int_cur,
-                                flt_cur: riscv_value_state.flt_cur,
-                                stack_off: riscv_value_state.stack_off
-                            }
+                        false -> riscv_val_error(PLAN_ERR_RISCV_ARGUMENT_LOCATION, riscv_value_state)
                     }
                 },
                 _ -> {
@@ -1554,13 +1567,7 @@ public machine validate_call_plan_structure(
                                         flt_cur: riscv_value_state.flt_cur,
                                         stack_off: riscv_value_state.stack_off
                                     },
-                                false ->
-                                    RiscvValState {
-                                        error: PLAN_ERR_RISCV_ARGUMENT_LOCATION,
-                                        int_cur: riscv_value_state.int_cur,
-                                        flt_cur: riscv_value_state.flt_cur,
-                                        stack_off: riscv_value_state.stack_off
-                                    }
+                                false -> riscv_val_error(PLAN_ERR_RISCV_ARGUMENT_LOCATION, riscv_value_state)
                             }
                         },
                         false -> check_rv_stack_slot(policy, integer_end, shape, fragment_index, location.stack_byte_offset, riscv_value_state)
@@ -1578,43 +1585,31 @@ public machine validate_call_plan_structure(
             stack_byte_offset: u32,
             riscv_value_state: RiscvValState
         ) -> RiscvValState {
-            let al_chk: U32Checked = match fragment_index == 0u64 && shape.alignment >= 16u16 && !borrowed_class(shape.class_kind) && shape.byte_size <= 16u32 {
+            let aligned_checked: U32Checked = match fragment_index == 0u64 && shape.alignment >= 16u16 && !borrowed_class(shape.class_kind) && shape.byte_size <= 16u32 {
                 true -> u32_align_up(riscv_value_state.stack_off, 16u32),
                 false -> U32Checked { ok: true, value: riscv_value_state.stack_off }
             };
-            let outcome: RiscvValState = match !al_chk.ok {
-                true ->
-                    RiscvValState {
-                        error: PLAN_ERR_STACK_EXTENT_OVERFLOW,
-                        int_cur: riscv_value_state.int_cur,
-                        flt_cur: riscv_value_state.flt_cur,
-                        stack_off: riscv_value_state.stack_off
-                    },
+            let outcome: RiscvValState = match !aligned_checked.ok {
+                true -> riscv_val_error(PLAN_ERR_STACK_EXTENT_OVERFLOW, riscv_value_state),
                 false -> {
-                    let end_chk: U32Checked = u32_checked_add(al_chk.value, 8u32);
-                    match !end_chk.ok {
-                        true ->
-                            RiscvValState {
-                                error: PLAN_ERR_STACK_EXTENT_OVERFLOW,
-                                int_cur: riscv_value_state.int_cur,
-                                flt_cur: riscv_value_state.flt_cur,
-                                stack_off: riscv_value_state.stack_off
-                            },
+                    let end_checked: U32Checked = u32_checked_add(aligned_checked.value, 8u32);
+                    match !end_checked.ok {
+                        true -> riscv_val_error(PLAN_ERR_STACK_EXTENT_OVERFLOW, riscv_value_state),
                         false -> {
-                            match riscv_value_state.int_cur == integer_end && stack_byte_offset == al_chk.value && policy != |vocabulary|::POLICY_LINUX_SYSCALL_RISCV64 {
+                            match riscv_value_state.int_cur == integer_end && stack_byte_offset == aligned_checked.value && policy != |vocabulary|::POLICY_LINUX_SYSCALL_RISCV64 {
                                 true ->
                                     RiscvValState {
                                         error: PLAN_OK,
                                         int_cur: riscv_value_state.int_cur,
                                         flt_cur: riscv_value_state.flt_cur,
-                                        stack_off: end_chk.value
+                                        stack_off: end_checked.value
                                     },
                                 false ->
                                     RiscvValState {
                                         error: PLAN_ERR_RISCV_ARGUMENT_LOCATION,
                                         int_cur: riscv_value_state.int_cur,
                                         flt_cur: riscv_value_state.flt_cur,
-                                        stack_off: end_chk.value
+                                        stack_off: end_checked.value
                                     }
                             }
                         }
@@ -1936,7 +1931,7 @@ machine bank_int_result_count(
     }
 }
 
-machine append_loc(
+machine append_location(
     locations_output: @mutable [|vocabulary|::ValueLocation],
     location_length: u64,
     location: |vocabulary|::ValueLocation
@@ -1944,18 +1939,10 @@ machine append_loc(
     requires location_length <= locations_output.length
 {
     let outcome: LocAppendResult = match location_length >= locations_output.length {
-        true -> LocAppendResult {
-                error: PLAN_ERR_BUFFER_OVERFLOW,
-                next_loc_len: location_length,
-                next_stack_off: 0u32
-            },
+        true -> loc_append_result(PLAN_ERR_BUFFER_OVERFLOW, location_length, 0u32),
         false -> {
             locations_output[location_length] = location;
-            LocAppendResult {
-                error: PLAN_OK,
-                next_loc_len: location_length + 1u64,
-                next_stack_off: 0u32
-            }
+            loc_append_result(PLAN_OK, location_length + 1u64, 0u32)
         }
     };
     outcome
@@ -2090,38 +2077,26 @@ machine append_reg_fragments_for_bank(
 machine spill_integer_fragments(
     shape: |vocabulary|::ValueShape,
     stack_offset: u32,
-    locs_out: @mutable [|vocabulary|::ValueLocation],
-    loc_len: u64
+    locations_output: @mutable [|vocabulary|::ValueLocation],
+    location_length: u64
 ) -> LocAppendResult
-    requires loc_len <= locs_out.length
+    requires location_length <= locations_output.length
 {
     let align_req: u32 = u16_clamp(shape.alignment, 8u16, 16u16) as u32;
-    let first_chk: U32Checked = u32_align_up(stack_offset, align_req);
-    let outcome: LocAppendResult = match !first_chk.ok {
-        true -> LocAppendResult {
-                error: PLAN_ERR_STACK_EXTENT_OVERFLOW,
-                next_loc_len: loc_len,
-                next_stack_off: stack_offset
-            },
+    let first_checked: U32Checked = u32_align_up(stack_offset, align_req);
+    let outcome: LocAppendResult = match !first_checked.ok {
+        true -> loc_append_result(PLAN_ERR_STACK_EXTENT_OVERFLOW, location_length, stack_offset),
         false -> {
-            let aligned_sz_chk: U32Checked = u32_align_up(shape.byte_size, 8u32);
-            match !aligned_sz_chk.ok {
-                true -> LocAppendResult {
-                        error: PLAN_ERR_STACK_EXTENT_OVERFLOW,
-                        next_loc_len: loc_len,
-                        next_stack_off: stack_offset
-                    },
+            let aligned_size_checked: U32Checked = u32_align_up(shape.byte_size, 8u32);
+            match !aligned_size_checked.ok {
+                true -> loc_append_result(PLAN_ERR_STACK_EXTENT_OVERFLOW, location_length, stack_offset),
                 false -> {
-                    let end_chk: U32Checked = u32_checked_add(first_chk.value, aligned_sz_chk.value);
-                    match !end_chk.ok {
-                        true -> LocAppendResult {
-                                error: PLAN_ERR_STACK_EXTENT_OVERFLOW,
-                                next_loc_len: loc_len,
-                                next_stack_off: stack_offset
-                            },
+                    let end_checked: U32Checked = u32_checked_add(first_checked.value, aligned_size_checked.value);
+                    match !end_checked.ok {
+                        true -> loc_append_result(PLAN_ERR_STACK_EXTENT_OVERFLOW, location_length, stack_offset),
                         false -> {
                             let fragments: u32 = u32_div_ceil(shape.byte_size, 8u32);
-                            walk(first_chk.value, end_chk.value, shape.byte_size, fragments, 0u32, locs_out, loc_len)
+                            walk(first_checked.value, end_checked.value, shape.byte_size, fragments, 0u32, locations_output, location_length)
                         }
                     }
                 }
@@ -2145,32 +2120,20 @@ machine spill_integer_fragments(
         let outcome: LocAppendResult = match fragment_index < fragments {
             true -> {
                 match location_length >= locations_output.length {
-                    true -> LocAppendResult {
-                            error: PLAN_ERR_BUFFER_OVERFLOW,
-                            next_loc_len: location_length,
-                            next_stack_off: end_offset
-                        },
+                    true -> loc_append_result(PLAN_ERR_BUFFER_OVERFLOW, location_length, end_offset),
                     false -> {
                         let offset_u64: u64 = (fragment_index as u64) * 8u64;
                         match offset_u64 >= (total_bytes as u64) {
-                            true -> LocAppendResult {
-                                    error: PLAN_ERR_STACK_EXTENT_OVERFLOW,
-                                    next_loc_len: location_length,
-                                    next_stack_off: end_offset
-                                },
+                            true -> loc_append_result(PLAN_ERR_STACK_EXTENT_OVERFLOW, location_length, end_offset),
                             false -> {
                                 let v_off: u32 = offset_u64 as u32;
-                                let s_chk: U32Checked = u32_checked_add(first, v_off);
-                                match !s_chk.ok {
-                                    true -> LocAppendResult {
-                                            error: PLAN_ERR_STACK_EXTENT_OVERFLOW,
-                                            next_loc_len: location_length,
-                                            next_stack_off: end_offset
-                                        },
+                                let stack_checked: U32Checked = u32_checked_add(first, v_off);
+                                match !stack_checked.ok {
+                                    true -> loc_append_result(PLAN_ERR_STACK_EXTENT_OVERFLOW, location_length, end_offset),
                                     false -> {
-                                        let rem_u64: u64 = (total_bytes as u64) - offset_u64;
-                                        let size: u32 = u32_min(rem_u64 as u32, 8u32);
-                                        locations_output[location_length] = |vocabulary|::loc_stack(s_chk.value, v_off, size, 8u16);
+                                        let remaining_u64: u64 = (total_bytes as u64) - offset_u64;
+                                        let size: u32 = u32_min(remaining_u64 as u32, 8u32);
+                                        locations_output[location_length] = |vocabulary|::loc_stack(stack_checked.value, v_off, size, 8u16);
                                         walk(first, end_offset, total_bytes, fragments, fragment_index + 1u32, locations_output, location_length + 1u64)
                                     }
                                 }
@@ -2179,13 +2142,29 @@ machine spill_integer_fragments(
                     }
                 }
             },
-            false -> LocAppendResult {
-                    error: PLAN_OK,
-                    next_loc_len: location_length,
-                    next_stack_off: end_offset
-                }
+            false -> loc_append_result(PLAN_OK, location_length, end_offset)
         };
         outcome
+    }
+}
+
+machine finalize_indirect_copies_and_check(
+    parameters_output: @[|plan_identity|::PlacementRef],
+    parameter_count: u64,
+    locations_output: @mutable [|vocabulary|::ValueLocation],
+    location_length: u64,
+    stack_offset: u32,
+    fixed_16_align: bool8,
+    stack_alignment: u16
+) -> u8
+    requires parameter_count <= parameters_output.length
+    ensures result != PLAN_OK || location_length <= locations_output.length
+{
+    let copy_error: u8 = reserve_indirect_copies(parameters_output, parameter_count, locations_output, stack_offset, fixed_16_align, stack_alignment);
+    transition {
+        copy_error != PLAN_OK -> copy_error,
+        location_length > locations_output.length -> PLAN_ERR_BUFFER_OVERFLOW,
+        _ -> PLAN_OK
     }
 }
 
@@ -2253,7 +2232,7 @@ machine reserve_indirect_copies(
                                                         match !s1.ok {
                                                             true -> PLAN_ERR_STACK_EXTENT_OVERFLOW,
                                                             false -> {
-                                                                let pad: u32 = u16_sat_sub(location.alignment, stack_alignment) as u32;
+                                                                let pad: u32 = u16_saturating_sub(location.alignment, stack_alignment) as u32;
                                                                 let s2: U32Checked = u32_checked_add(s1.value, pad);
                                                                 match !s2.ok {
                                                                     true -> PLAN_ERR_STACK_EXTENT_OVERFLOW,
@@ -2332,8 +2311,8 @@ machine emit_result_placement(
         let outcome: LocAppendResult = match shape.class_kind {
             0u8 -> emit_int_result(policy, shape, locations_output, location_length),
             6u8 -> emit_int_result(policy, shape, locations_output, location_length),
-            1u8 -> append_loc(locations_output, location_length, |vocabulary|::loc_register(bank_float_reg(policy, 0u8), 0u32, shape.byte_size)),
-            7u8 -> append_loc(locations_output, location_length, |vocabulary|::loc_register(bank_float_reg(policy, 0u8), 0u32, shape.byte_size)),
+            1u8 -> append_location(locations_output, location_length, |vocabulary|::loc_register(bank_float_reg(policy, 0u8), 0u32, shape.byte_size)),
+            7u8 -> append_location(locations_output, location_length, |vocabulary|::loc_register(bank_float_reg(policy, 0u8), 0u32, shape.byte_size)),
             2u8 -> {
                 match policy == |vocabulary|::POLICY_SYSTEM_V_AMD64 {
                     true -> append_reg_fragments(policy, true, false, shape, 8u32, 0u64, locations_output, location_length),
@@ -2347,21 +2326,13 @@ machine emit_result_placement(
                         let fbytes: u32 = shape.byte_size / mask;
                         match fbytes > 0u32 {
                             true -> append_reg_fragments(policy, true, false, shape, fbytes, 0u64, locations_output, location_length),
-                            false -> LocAppendResult {
-                                    error: PLAN_ERR_BAD_HFA,
-                                    next_loc_len: location_length,
-                                    next_stack_off: 0u32
-                                }
+                            false -> loc_append_result(PLAN_ERR_BAD_HFA, location_length, 0u32)
                         }
                     }
                 }
             },
             3u8 -> emit_sysv_agg_result(policy, shape, locations_output, location_length),
-            _ -> LocAppendResult {
-                    error: PLAN_ERR_BORROWED_RESULT,
-                    next_loc_len: location_length,
-                    next_stack_off: 0u32
-                }
+            _ -> loc_append_result(PLAN_ERR_BORROWED_RESULT, location_length, 0u32)
         };
         outcome
     }
@@ -2378,13 +2349,13 @@ machine emit_result_placement(
             true -> {
                 match shape.class_kind == |vocabulary|::VAL_CLASS_INTEGER && !|vocabulary|::is_scalar_int_width(shape.byte_size) {
                     true ->
-                        append_loc(
+                        append_location(
                             locations_output,
                             location_length,
                             |vocabulary|::loc_indirect_register(|native_architecture|::reg_x86_gpr(1u8), false, 0u32, shape.byte_size, shape.alignment)
                         ),
                     false ->
-                        append_loc(
+                        append_location(
                             locations_output,
                             location_length,
                             |vocabulary|::loc_register(|native_architecture|::reg_x86_gpr(0u8), 0u32, shape.byte_size)
@@ -2398,7 +2369,7 @@ machine emit_result_placement(
                             true -> |native_architecture|::reg_aarch64_x(8u8),
                             false -> |native_architecture|::reg_x86_gpr(7u8)
                         };
-                        append_loc(
+                        append_location(
                             locations_output,
                             location_length,
                             |vocabulary|::loc_indirect_register(pointer_register, false, 0u32, shape.byte_size, shape.alignment)
@@ -2409,13 +2380,9 @@ machine emit_result_placement(
                             true -> append_reg_fragments(policy, false, true, shape, 8u32, 0u64, locations_output, location_length),
                             false -> {
                                 match bank_int_result_count(policy) == 0u64 {
-                                    true -> LocAppendResult {
-                                            error: PLAN_ERR_NO_INT_RESULT_REG,
-                                            next_loc_len: location_length,
-                                            next_stack_off: 0u32
-                                        },
+                                    true -> loc_append_result(PLAN_ERR_NO_INT_RESULT_REG, location_length, 0u32),
                                     false ->
-                                        append_loc(
+                                        append_location(
                                             locations_output,
                                             location_length,
                                             |vocabulary|::loc_register(bank_int_result_reg(policy, 0u64), 0u32, shape.byte_size)
@@ -2439,18 +2406,10 @@ machine emit_result_placement(
         requires location_length <= locations_output.length
     {
         let outcome: LocAppendResult = match locations_output.length < 2u64 || location_length > locations_output.length - 2u64 {
-            true -> LocAppendResult {
-                    error: PLAN_ERR_BUFFER_OVERFLOW,
-                    next_loc_len: location_length,
-                    next_stack_off: 0u32
-                },
+            true -> loc_append_result(PLAN_ERR_BUFFER_OVERFLOW, location_length, 0u32),
             false -> {
                 match shape.byte_size <= 8u32 {
-                    true -> LocAppendResult {
-                            error: PLAN_ERR_BAD_SYSV_AGGREGATE,
-                            next_loc_len: location_length,
-                            next_stack_off: 0u32
-                        },
+                    true -> loc_append_result(PLAN_ERR_BAD_SYSV_AGGREGATE, location_length, 0u32),
                     false -> {
                         let first_register: |native_architecture|::MachineRegister = match shape.aux_a == |vocabulary|::SYSV_EIGHTBYTE_INTEGER {
                             true -> bank_int_result_reg(policy, 0u64),
@@ -2460,21 +2419,17 @@ machine emit_result_placement(
                             true -> 1u64,
                             false -> 0u64
                         };
-                        let flt_next: u8 = match shape.aux_a == |vocabulary|::SYSV_EIGHTBYTE_SSE {
+                        let float_next: u8 = match shape.aux_a == |vocabulary|::SYSV_EIGHTBYTE_SSE {
                             true -> 1u8,
                             false -> 0u8
                         };
                         let second_register: |native_architecture|::MachineRegister = match shape.aux_b == |vocabulary|::SYSV_EIGHTBYTE_INTEGER {
                             true -> bank_int_result_reg(policy, integer_next),
-                            false -> bank_float_reg(policy, flt_next)
+                            false -> bank_float_reg(policy, float_next)
                         };
                         locations_output[location_length] = |vocabulary|::loc_register(first_register, 0u32, 8u32);
                         locations_output[location_length + 1u64] = |vocabulary|::loc_register(second_register, 8u32, u32_min(shape.byte_size - 8u32, 8u32));
-                        LocAppendResult {
-                            error: PLAN_OK,
-                            next_loc_len: location_length + 2u64,
-                            next_stack_off: 0u32
-                        }
+                        loc_append_result(PLAN_OK, location_length + 2u64, 0u32)
                     }
                 }
             }
@@ -2515,15 +2470,18 @@ machine eval_microsoft_x64(
                         false -> 0u64
                     };
                     let copy_offset: u32 = 32u32 + ((stack_slots * 8u64) as u32);
-                    let cerr: u8 = reserve_indirect_copies(params_out, sig_params.length, locs_out, copy_offset, true, 16u16);
-                    match cerr != PLAN_OK {
-                        true -> fail_summary(cerr, |vocabulary|::POLICY_MICROSOFT_X64),
-                        false -> {
-                            match split_state.loc_len > locs_out.length {
-                                true -> fail_summary(PLAN_ERR_BUFFER_OVERFLOW, |vocabulary|::POLICY_MICROSOFT_X64),
-                                false -> finish_msx64(has_sig_result, sig_result, sig_params.length, locs_out, split_state.loc_len, clobbers_out)
-                            }
-                        }
+                    let copy_error: u8 = finalize_indirect_copies_and_check(
+                        params_out,
+                        sig_params.length,
+                        locs_out,
+                        split_state.loc_len,
+                        copy_offset,
+                        true,
+                        16u16
+                    );
+                    match copy_error != PLAN_OK {
+                        true -> fail_summary(copy_error, |vocabulary|::POLICY_MICROSOFT_X64),
+                        false -> finish_msx64(has_sig_result, sig_result, sig_params.length, locs_out, split_state.loc_len, clobbers_out)
                     }
                 }
             }
@@ -2557,39 +2515,18 @@ machine eval_microsoft_x64(
                     },
                     false -> {
                         match shape.class_kind == |vocabulary|::VAL_CLASS_HFA || shape.class_kind == |vocabulary|::VAL_CLASS_SYSV_AGGREGATE {
-                            true ->
-                                SplitState {
-                                    error: PLAN_ERR_MSX64_UNSUPPORTED_AGGREGATE,
-                                    int_idx: rt_index,
-                                    flt_idx: 0u8,
-                                    stack_off: 0u32,
-                                    loc_len: location_length
-                                },
+                            true -> split_state_make(PLAN_ERR_MSX64_UNSUPPORTED_AGGREGATE, rt_index, 0u8, 0u32, location_length),
                             false -> {
                                 match location_length >= locations_output.length {
-                                    true ->
-                                        SplitState {
-                                            error: PLAN_ERR_BUFFER_OVERFLOW,
-                                            int_idx: rt_index,
-                                            flt_idx: 0u8,
-                                            stack_off: 0u32,
-                                            loc_len: location_length
-                                        },
+                                    true -> split_state_make(PLAN_ERR_BUFFER_OVERFLOW, rt_index, 0u8, 0u32, location_length),
                                     false -> {
                                         match rt_index > 536870907u64 {
-                                            true ->
-                                                SplitState {
-                                                    error: PLAN_ERR_STACK_EXTENT_OVERFLOW,
-                                                    int_idx: rt_index,
-                                                    flt_idx: 0u8,
-                                                    stack_off: 0u32,
-                                                    loc_len: location_length
-                                                },
+                                            true -> split_state_make(PLAN_ERR_STACK_EXTENT_OVERFLOW, rt_index, 0u8, 0u32, location_length),
                                             false -> {
                                                 let slot: u64 = slot_base + rt_index;
-                                                let is_indir: bool8 = borrowed_class(shape.class_kind) || (shape.class_kind == |vocabulary|::VAL_CLASS_INTEGER
+                                                let is_indirect: bool8 = borrowed_class(shape.class_kind) || (shape.class_kind == |vocabulary|::VAL_CLASS_INTEGER
                                                     && !|vocabulary|::is_scalar_int_width(shape.byte_size));
-                                                let location: |vocabulary|::ValueLocation = build_msx64_loc(shape, slot, is_indir);
+                                                let location: |vocabulary|::ValueLocation = build_msx64_loc(shape, slot, is_indirect);
                                                 locations_output[location_length] = location;
                                                 parameters_output[parameter_index] = |plan_identity|::PlacementRef {
                                                     shape: shape,
@@ -2613,13 +2550,7 @@ machine eval_microsoft_x64(
                     }
                 }
             },
-            false -> SplitState {
-                    error: PLAN_OK,
-                    int_idx: rt_index,
-                    flt_idx: 0u8,
-                    stack_off: 0u32,
-                    loc_len: location_length
-                }
+            false -> split_state_make(PLAN_OK, rt_index, 0u8, 0u32, location_length)
         };
         outcome
     }
@@ -2671,48 +2602,47 @@ machine eval_microsoft_x64(
     ) -> CallPlanSummary
         requires location_length <= locations_output.length && clobbers_output.length >= 42u64
     {
-        let clob_n: u64 = |vocabulary|::policy_ordinary_clobbers(|vocabulary|::POLICY_MICROSOFT_X64, clobbers_output);
-        let ctrl: |vocabulary|::EntryControl = |vocabulary|::EntryControl {
+        let clobber_count: u64 = |vocabulary|::policy_ordinary_clobbers(|vocabulary|::POLICY_MICROSOFT_X64, clobbers_output);
+        let control: |vocabulary|::EntryControl = |vocabulary|::EntryControl {
             kind: |vocabulary|::ENTRY_CTRL_CALL_RETURN,
             number_register: |native_architecture|::reg_x86_gpr(0u8),
             immediate: 0u16
         };
+        let shadow_bytes: u16 = policy_shadow_bytes(|vocabulary|::POLICY_MICROSOFT_X64);
         let outcome: CallPlanSummary = match has_sig_result {
             true -> {
-                let rres: LocAppendResult = emit_result_placement(|vocabulary|::POLICY_MICROSOFT_X64, sig_result, locations_output, location_length);
-                match rres.error != PLAN_OK {
-                    true -> fail_summary(rres.error, |vocabulary|::POLICY_MICROSOFT_X64),
+                let result_append: LocAppendResult = emit_result_placement(|vocabulary|::POLICY_MICROSOFT_X64, sig_result, locations_output, location_length);
+                match result_append.error != PLAN_OK {
+                    true -> fail_summary(result_append.error, |vocabulary|::POLICY_MICROSOFT_X64),
                     false ->
-                        CallPlanSummary {
-                            error: PLAN_OK,
-                            policy: |vocabulary|::POLICY_MICROSOFT_X64,
-                            param_count: parameter_count,
-                            loc_count: rres.next_loc_len,
-                            has_result: true,
-                            result: |plan_identity|::PlacementRef {
+                        ok_summary(
+                            |vocabulary|::POLICY_MICROSOFT_X64,
+                            parameter_count,
+                            result_append.next_loc_len,
+                            true,
+                            |plan_identity|::PlacementRef {
                                 shape: sig_result,
-                                locations: |plan_identity|::SliceRange { start: location_length, end: rres.next_loc_len }
+                                locations: |plan_identity|::SliceRange { start: location_length, end: result_append.next_loc_len }
                             },
-                            clobber_count: clob_n,
-                            stack_alignment: 16u16,
-                            shadow_bytes: policy_shadow_bytes(|vocabulary|::POLICY_MICROSOFT_X64),
-                            entry_control: ctrl
-                        }
+                            clobber_count,
+                            16u16,
+                            shadow_bytes,
+                            control
+                        )
                 }
             },
             false ->
-                CallPlanSummary {
-                    error: PLAN_OK,
-                    policy: |vocabulary|::POLICY_MICROSOFT_X64,
-                    param_count: parameter_count,
-                    loc_count: location_length,
-                    has_result: false,
-                    result: empty_placement(|vocabulary|::shape_integer(0u32, 1u16), location_length),
-                    clobber_count: clob_n,
-                    stack_alignment: 16u16,
-                    shadow_bytes: policy_shadow_bytes(|vocabulary|::POLICY_MICROSOFT_X64),
-                    entry_control: ctrl
-                }
+                ok_summary(
+                    |vocabulary|::POLICY_MICROSOFT_X64,
+                    parameter_count,
+                    location_length,
+                    false,
+                    empty_placement(|vocabulary|::shape_integer(0u32, 1u16), location_length),
+                    clobber_count,
+                    16u16,
+                    shadow_bytes,
+                    control
+                )
         };
         outcome
     }
@@ -2794,34 +2724,31 @@ machine eval_split_bank(
         true -> 1u64,
         false -> 0u64
     };
-    let st: SplitState = walk(
+    let split_state: SplitState = walk(
         policy,
         large_arguments,
         extended_aarch64_inputs,
         sig_params,
         0u64,
-        SplitState {
-            error: PLAN_OK,
-            int_idx: init_integer,
-            flt_idx: 0u8,
-            stack_off: 0u32,
-            loc_len: 0u64
-        },
+        split_state_make(PLAN_OK, init_integer, 0u8, 0u32, 0u64),
         params_out,
         locs_out
     );
-    let outcome: CallPlanSummary = match st.error != PLAN_OK {
-        true -> fail_summary(st.error, policy),
+    let outcome: CallPlanSummary = match split_state.error != PLAN_OK {
+        true -> fail_summary(split_state.error, policy),
         false -> {
-            let cerr: u8 = reserve_indirect_copies(params_out, sig_params.length, locs_out, st.stack_off, false, 16u16);
-            match cerr != PLAN_OK {
-                true -> fail_summary(cerr, policy),
-                false -> {
-                    match st.loc_len > locs_out.length {
-                        true -> fail_summary(PLAN_ERR_BUFFER_OVERFLOW, policy),
-                        false -> finish_split(policy, has_sig_result, sig_result, sig_params.length, locs_out, st.loc_len, clobbers_out)
-                    }
-                }
+            let copy_error: u8 = finalize_indirect_copies_and_check(
+                params_out,
+                sig_params.length,
+                locs_out,
+                split_state.loc_len,
+                split_state.stack_off,
+                false,
+                16u16
+            );
+            match copy_error != PLAN_OK {
+                true -> fail_summary(copy_error, policy),
+                false -> finish_split(policy, has_sig_result, sig_result, sig_params.length, locs_out, split_state.loc_len, clobbers_out)
             }
         }
     };
@@ -2859,23 +2786,23 @@ machine eval_split_bank(
                     },
                     false -> {
                         let start_location: u64 = split_state.loc_len;
-                        let nst: SplitState = place_one_param(policy, large_arguments, extended_aarch64_inputs, shape, split_state, locations_output);
-                        match nst.error != PLAN_OK {
-                            true -> nst,
+                        let next_state: SplitState = place_one_param(policy, large_arguments, extended_aarch64_inputs, shape, split_state, locations_output);
+                        match next_state.error != PLAN_OK {
+                            true -> next_state,
                             false -> {
-                                match nst.loc_len > locations_output.length {
+                                match next_state.loc_len > locations_output.length {
                                     true ->
-                                        SplitState {
-                                            error: PLAN_ERR_BUFFER_OVERFLOW,
-                                            int_idx: nst.int_idx,
-                                            flt_idx: nst.flt_idx,
-                                            stack_off: nst.stack_off,
-                                            loc_len: locations_output.length
-                                        },
+                                        split_state_make(
+                                            PLAN_ERR_BUFFER_OVERFLOW,
+                                            next_state.int_idx,
+                                            next_state.flt_idx,
+                                            next_state.stack_off,
+                                            locations_output.length
+                                        ),
                                     false -> {
                                         parameters_output[parameter_index] = |plan_identity|::PlacementRef {
                                             shape: shape,
-                                            locations: |plan_identity|::SliceRange { start: start_location, end: nst.loc_len }
+                                            locations: |plan_identity|::SliceRange { start: start_location, end: next_state.loc_len }
                                         };
                                         walk(
                                             policy,
@@ -2883,7 +2810,7 @@ machine eval_split_bank(
                                             extended_aarch64_inputs,
                                             sig_parameters,
                                             parameter_index + 1u64,
-                                            nst,
+                                            next_state,
                                             parameters_output,
                                             locations_output
                                         )
@@ -2932,27 +2859,14 @@ machine eval_split_bank(
     {
         let pr: IndirPtrResult = alloc_indirect_pointer(policy, extended_aarch64_inputs, split_state.int_idx, split_state.stack_off);
         let outcome: SplitState = match pr.error != PLAN_OK {
-            true ->
-                SplitState {
-                    error: pr.error,
-                    int_idx: split_state.int_idx,
-                    flt_idx: split_state.flt_idx,
-                    stack_off: split_state.stack_off,
-                    loc_len: split_state.loc_len
-                },
+            true -> split_state_error(pr.error, split_state),
             false -> {
                 let location: |vocabulary|::ValueLocation = match pr.ptr_kind == |vocabulary|::INDIR_PTR_REGISTER {
                     true -> |vocabulary|::loc_indirect_register(pr.reg, false, 0u32, shape.byte_size, shape.alignment),
                     false -> |vocabulary|::loc_indirect_stack(pr.stack_off, 8u16, false, 0u32, shape.byte_size, shape.alignment)
                 };
-                let location_append: LocAppendResult = append_loc(locations_output, split_state.loc_len, location);
-                SplitState {
-                    error: location_append.error,
-                    int_idx: pr.next_int_idx,
-                    flt_idx: split_state.flt_idx,
-                    stack_off: pr.next_stack_off,
-                    loc_len: location_append.next_loc_len
-                }
+                let location_append: LocAppendResult = append_location(locations_output, split_state.loc_len, location);
+                split_state_make(location_append.error, pr.next_int_idx, split_state.flt_idx, pr.next_stack_off, location_append.next_loc_len)
             }
         };
         outcome
@@ -2989,24 +2903,10 @@ machine eval_split_bank(
                 && need_flt <= 8u8 - split_state.flt_idx {
             true -> {
                 match locations_output.length < 2u64 || split_state.loc_len > locations_output.length - 2u64 {
-                    true ->
-                        SplitState {
-                            error: PLAN_ERR_BUFFER_OVERFLOW,
-                            int_idx: split_state.int_idx,
-                            flt_idx: split_state.flt_idx,
-                            stack_off: split_state.stack_off,
-                            loc_len: split_state.loc_len
-                        },
+                    true -> split_state_error(PLAN_ERR_BUFFER_OVERFLOW, split_state),
                     false -> {
                         match shape.byte_size <= 8u32 {
-                            true ->
-                                SplitState {
-                                    error: PLAN_ERR_BAD_SYSV_AGGREGATE,
-                                    int_idx: split_state.int_idx,
-                                    flt_idx: split_state.flt_idx,
-                                    stack_off: split_state.stack_off,
-                                    loc_len: split_state.loc_len
-                                },
+                            true -> split_state_error(PLAN_ERR_BAD_SYSV_AGGREGATE, split_state),
                             false -> {
                                 let first_register: |native_architecture|::MachineRegister = match shape.aux_a == |vocabulary|::SYSV_EIGHTBYTE_INTEGER {
                                     true -> bank_int_reg(policy, split_state.int_idx),
@@ -3022,27 +2922,21 @@ machine eval_split_bank(
                                     8u32,
                                     u32_min(shape.byte_size - 8u32, 8u32)
                                 );
-                                SplitState {
-                                    error: PLAN_OK,
-                                    int_idx: split_state.int_idx + need_integer,
-                                    flt_idx: split_state.flt_idx + need_flt,
-                                    stack_off: split_state.stack_off,
-                                    loc_len: split_state.loc_len + 2u64
-                                }
+                                split_state_make(
+                                    PLAN_OK,
+                                    split_state.int_idx + need_integer,
+                                    split_state.flt_idx + need_flt,
+                                    split_state.stack_off,
+                                    split_state.loc_len + 2u64
+                                )
                             }
                         }
                     }
                 }
             },
             false -> {
-                let sp: LocAppendResult = spill_integer_fragments(shape, split_state.stack_off, locations_output, split_state.loc_len);
-                SplitState {
-                    error: sp.error,
-                    int_idx: split_state.int_idx,
-                    flt_idx: split_state.flt_idx,
-                    stack_off: sp.next_stack_off,
-                    loc_len: sp.next_loc_len
-                }
+                let spill_result: LocAppendResult = spill_integer_fragments(shape, split_state.stack_off, locations_output, split_state.loc_len);
+                split_state_make(spill_result.error, split_state.int_idx, split_state.flt_idx, spill_result.next_stack_off, spill_result.next_loc_len)
             }
         };
         outcome
@@ -3095,22 +2989,15 @@ machine eval_split_bank(
                             locations_output,
                             split_state.loc_len
                         );
-                        SplitState {
-                            error: location_append.error,
-                            int_idx: split_state.int_idx,
-                            flt_idx: split_state.flt_idx + flt_need,
-                            stack_off: split_state.stack_off,
-                            loc_len: location_append.next_loc_len
-                        }
+                        split_state_make(
+                            location_append.error,
+                            split_state.int_idx,
+                            split_state.flt_idx + flt_need,
+                            split_state.stack_off,
+                            location_append.next_loc_len
+                        )
                     },
-                    false ->
-                        SplitState {
-                            error: PLAN_ERR_BAD_HFA,
-                            int_idx: split_state.int_idx,
-                            flt_idx: split_state.flt_idx,
-                            stack_off: split_state.stack_off,
-                            loc_len: split_state.loc_len
-                        }
+                    false -> split_state_error(PLAN_ERR_BAD_HFA, split_state)
                 }
             },
             false -> place_non_flt_reg(policy, large_arguments, extended_aarch64_inputs, shape, is_flt, split_state, locations_output)
@@ -3134,14 +3021,8 @@ machine eval_split_bank(
                 match large_arguments == LARGE_ARGUMENTS_INDIRECT_COPY {
                     true -> place_indirect(policy, extended_aarch64_inputs, shape, split_state, locations_output),
                     false -> {
-                        let sp: LocAppendResult = spill_integer_fragments(shape, split_state.stack_off, locations_output, split_state.loc_len);
-                        SplitState {
-                            error: sp.error,
-                            int_idx: split_state.int_idx,
-                            flt_idx: split_state.flt_idx,
-                            stack_off: sp.next_stack_off,
-                            loc_len: sp.next_loc_len
-                        }
+                        let spill_result: LocAppendResult = spill_integer_fragments(shape, split_state.stack_off, locations_output, split_state.loc_len);
+                        split_state_make(spill_result.error, split_state.int_idx, split_state.flt_idx, spill_result.next_stack_off, spill_result.next_loc_len)
                     }
                 }
             },
@@ -3186,27 +3067,15 @@ machine eval_split_bank(
                     locations_output,
                     split_state.loc_len
                 );
-                SplitState {
-                    error: location_append.error,
-                    int_idx: eff_index + register_count,
-                    flt_idx: split_state.flt_idx,
-                    stack_off: split_state.stack_off,
-                    loc_len: location_append.next_loc_len
-                }
+                split_state_make(location_append.error, eff_index + register_count, split_state.flt_idx, split_state.stack_off, location_append.next_loc_len)
             },
             false -> {
                 let next_integer: u64 = match |vocabulary|::policy_is_aapcs64(policy) {
                     true -> capacity,
                     false -> eff_index
                 };
-                let sp: LocAppendResult = spill_integer_fragments(shape, split_state.stack_off, locations_output, split_state.loc_len);
-                SplitState {
-                    error: sp.error,
-                    int_idx: next_integer,
-                    flt_idx: split_state.flt_idx,
-                    stack_off: sp.next_stack_off,
-                    loc_len: sp.next_loc_len
-                }
+                let spill_result: LocAppendResult = spill_integer_fragments(shape, split_state.stack_off, locations_output, split_state.loc_len);
+                split_state_make(spill_result.error, next_integer, split_state.flt_idx, spill_result.next_stack_off, spill_result.next_loc_len)
             }
         };
         outcome
@@ -3225,30 +3094,24 @@ machine eval_split_bank(
         let capacity: u64 = bank_int_count_for_bank(policy, extended_aarch64_inputs);
         let outcome: SplitState = match is_flt && policy == |vocabulary|::POLICY_SYSTEM_V_AMD64 {
             true -> {
-                let sp: LocAppendResult = spill_integer_fragments(shape, split_state.stack_off, locations_output, split_state.loc_len);
-                SplitState {
-                    error: sp.error,
-                    int_idx: split_state.int_idx,
-                    flt_idx: split_state.flt_idx,
-                    stack_off: sp.next_stack_off,
-                    loc_len: sp.next_loc_len
-                }
+                let spill_result: LocAppendResult = spill_integer_fragments(shape, split_state.stack_off, locations_output, split_state.loc_len);
+                split_state_make(spill_result.error, split_state.int_idx, split_state.flt_idx, spill_result.next_stack_off, spill_result.next_loc_len)
             },
             false -> {
                 match !is_flt && split_state.int_idx < capacity {
                     true -> {
-                        let location_append: LocAppendResult = append_loc(
+                        let location_append: LocAppendResult = append_location(
                             locations_output,
                             split_state.loc_len,
                             |vocabulary|::loc_register(bank_int_reg_for_bank(policy, extended_aarch64_inputs, split_state.int_idx), 0u32, shape.byte_size)
                         );
-                        SplitState {
-                            error: location_append.error,
-                            int_idx: split_state.int_idx + 1u64,
-                            flt_idx: split_state.flt_idx,
-                            stack_off: split_state.stack_off,
-                            loc_len: location_append.next_loc_len
-                        }
+                        split_state_make(
+                            location_append.error,
+                            split_state.int_idx + 1u64,
+                            split_state.flt_idx,
+                            split_state.stack_off,
+                            location_append.next_loc_len
+                        )
                     },
                     false -> {
                         let next_flt: u8 = match is_flt {
@@ -3263,54 +3126,47 @@ machine eval_split_bank(
                                 shape.alignment as u32
                             }
                         };
-                        let al_chk: U32Checked = u32_align_up(split_state.stack_off, align_u32);
-                        match !al_chk.ok {
-                            true ->
-                                SplitState {
-                                    error: PLAN_ERR_STACK_EXTENT_OVERFLOW,
-                                    int_idx: split_state.int_idx,
-                                    flt_idx: next_flt,
-                                    stack_off: split_state.stack_off,
-                                    loc_len: split_state.loc_len
-                                },
+                        let aligned_checked: U32Checked = u32_align_up(split_state.stack_off, align_u32);
+                        match !aligned_checked.ok {
+                            true -> split_state_make(PLAN_ERR_STACK_EXTENT_OVERFLOW, split_state.int_idx, next_flt, split_state.stack_off, split_state.loc_len),
                             false -> {
-                                let step_chk: U32Checked = match darwin_pack {
+                                let step_checked: U32Checked = match darwin_pack {
                                     true -> U32Checked { ok: true, value: shape.byte_size },
                                     false -> u32_align_up(shape.byte_size, 8u32)
                                 };
-                                match !step_chk.ok {
+                                match !step_checked.ok {
                                     true ->
-                                        SplitState {
-                                            error: PLAN_ERR_STACK_EXTENT_OVERFLOW,
-                                            int_idx: split_state.int_idx,
-                                            flt_idx: next_flt,
-                                            stack_off: split_state.stack_off,
-                                            loc_len: split_state.loc_len
-                                        },
+                                        split_state_make(
+                                            PLAN_ERR_STACK_EXTENT_OVERFLOW,
+                                            split_state.int_idx,
+                                            next_flt,
+                                            split_state.stack_off,
+                                            split_state.loc_len
+                                        ),
                                     false -> {
-                                        let end_chk: U32Checked = u32_checked_add(al_chk.value, step_chk.value);
-                                        match !end_chk.ok {
+                                        let end_checked: U32Checked = u32_checked_add(aligned_checked.value, step_checked.value);
+                                        match !end_checked.ok {
                                             true ->
-                                                SplitState {
-                                                    error: PLAN_ERR_STACK_EXTENT_OVERFLOW,
-                                                    int_idx: split_state.int_idx,
-                                                    flt_idx: next_flt,
-                                                    stack_off: split_state.stack_off,
-                                                    loc_len: split_state.loc_len
-                                                },
+                                                split_state_make(
+                                                    PLAN_ERR_STACK_EXTENT_OVERFLOW,
+                                                    split_state.int_idx,
+                                                    next_flt,
+                                                    split_state.stack_off,
+                                                    split_state.loc_len
+                                                ),
                                             false -> {
-                                                let location_append: LocAppendResult = append_loc(
+                                                let location_append: LocAppendResult = append_location(
                                                     locations_output,
                                                     split_state.loc_len,
-                                                    |vocabulary|::loc_stack(al_chk.value, 0u32, shape.byte_size, u16_min(shape.alignment, 16u16))
+                                                    |vocabulary|::loc_stack(aligned_checked.value, 0u32, shape.byte_size, u16_min(shape.alignment, 16u16))
                                                 );
-                                                SplitState {
-                                                    error: location_append.error,
-                                                    int_idx: split_state.int_idx,
-                                                    flt_idx: next_flt,
-                                                    stack_off: end_chk.value,
-                                                    loc_len: location_append.next_loc_len
-                                                }
+                                                split_state_make(
+                                                    location_append.error,
+                                                    split_state.int_idx,
+                                                    next_flt,
+                                                    end_checked.value,
+                                                    location_append.next_loc_len
+                                                )
                                             }
                                         }
                                     }
@@ -3335,48 +3191,46 @@ machine eval_split_bank(
     ) -> CallPlanSummary
         requires location_length <= locations_output.length && clobbers_output.length >= 42u64
     {
-        let clob_n: u64 = |vocabulary|::hosted_policy_ordinary_clobbers(policy, clobbers_output);
-        let ctrl: |vocabulary|::EntryControl = |vocabulary|::EntryControl {
+        let clobber_count: u64 = |vocabulary|::hosted_policy_ordinary_clobbers(policy, clobbers_output);
+        let control: |vocabulary|::EntryControl = |vocabulary|::EntryControl {
             kind: |vocabulary|::ENTRY_CTRL_CALL_RETURN,
             number_register: |native_architecture|::reg_x86_gpr(0u8),
             immediate: 0u16
         };
         let outcome: CallPlanSummary = match has_sig_result {
             true -> {
-                let rres: LocAppendResult = emit_result_placement(policy, sig_result, locations_output, location_length);
-                match rres.error != PLAN_OK {
-                    true -> fail_summary(rres.error, policy),
+                let result_append: LocAppendResult = emit_result_placement(policy, sig_result, locations_output, location_length);
+                match result_append.error != PLAN_OK {
+                    true -> fail_summary(result_append.error, policy),
                     false ->
-                        CallPlanSummary {
-                            error: PLAN_OK,
-                            policy: policy,
-                            param_count: parameter_count,
-                            loc_count: rres.next_loc_len,
-                            has_result: true,
-                            result: |plan_identity|::PlacementRef {
+                        ok_summary(
+                            policy,
+                            parameter_count,
+                            result_append.next_loc_len,
+                            true,
+                            |plan_identity|::PlacementRef {
                                 shape: sig_result,
-                                locations: |plan_identity|::SliceRange { start: location_length, end: rres.next_loc_len }
+                                locations: |plan_identity|::SliceRange { start: location_length, end: result_append.next_loc_len }
                             },
-                            clobber_count: clob_n,
-                            stack_alignment: 16u16,
-                            shadow_bytes: 0u16,
-                            entry_control: ctrl
-                        }
+                            clobber_count,
+                            16u16,
+                            0u16,
+                            control
+                        )
                 }
             },
             false ->
-                CallPlanSummary {
-                    error: PLAN_OK,
-                    policy: policy,
-                    param_count: parameter_count,
-                    loc_count: location_length,
-                    has_result: false,
-                    result: empty_placement(|vocabulary|::shape_integer(0u32, 1u16), location_length),
-                    clobber_count: clob_n,
-                    stack_alignment: 16u16,
-                    shadow_bytes: 0u16,
-                    entry_control: ctrl
-                }
+                ok_summary(
+                    policy,
+                    parameter_count,
+                    location_length,
+                    false,
+                    empty_placement(|vocabulary|::shape_integer(0u32, 1u16), location_length),
+                    clobber_count,
+                    16u16,
+                    0u16,
+                    control
+                )
         };
         outcome
     }
@@ -3427,25 +3281,11 @@ machine eval_syscall(
                     },
                     false -> {
                         match shape.class_kind != |vocabulary|::VAL_CLASS_INTEGER {
-                            true ->
-                                SplitState {
-                                    error: PLAN_ERR_SYSCALL_NON_INTEGER_PARAM,
-                                    int_idx: used_words,
-                                    flt_idx: 0u8,
-                                    stack_off: 0u32,
-                                    loc_len: location_length
-                                },
+                            true -> split_state_make(PLAN_ERR_SYSCALL_NON_INTEGER_PARAM, used_words, 0u8, 0u32, location_length),
                             false -> {
-                                let wc: u64 = u32_div_ceil(shape.byte_size, 8u32) as u64;
-                                match used_words > 6u64 || wc > 6u64 - used_words {
-                                    true ->
-                                        SplitState {
-                                            error: PLAN_ERR_SYSCALL_CAPACITY,
-                                            int_idx: used_words,
-                                            flt_idx: 0u8,
-                                            stack_off: 0u32,
-                                            loc_len: location_length
-                                        },
+                                let word_count: u64 = u32_div_ceil(shape.byte_size, 8u32) as u64;
+                                match used_words > 6u64 || word_count > 6u64 - used_words {
+                                    true -> split_state_make(PLAN_ERR_SYSCALL_CAPACITY, used_words, 0u8, 0u32, location_length),
                                     false -> {
                                         let location_append: LocAppendResult = append_reg_fragments(
                                             policy,
@@ -3458,24 +3298,10 @@ machine eval_syscall(
                                             location_length
                                         );
                                         match location_append.error != PLAN_OK {
-                                            true ->
-                                                SplitState {
-                                                    error: location_append.error,
-                                                    int_idx: used_words,
-                                                    flt_idx: 0u8,
-                                                    stack_off: 0u32,
-                                                    loc_len: location_append.next_loc_len
-                                                },
+                                            true -> split_state_make(location_append.error, used_words, 0u8, 0u32, location_append.next_loc_len),
                                             false -> {
                                                 match location_append.next_loc_len > locations_output.length {
-                                                    true ->
-                                                        SplitState {
-                                                            error: PLAN_ERR_BUFFER_OVERFLOW,
-                                                            int_idx: used_words,
-                                                            flt_idx: 0u8,
-                                                            stack_off: 0u32,
-                                                            loc_len: locations_output.length
-                                                        },
+                                                    true -> split_state_make(PLAN_ERR_BUFFER_OVERFLOW, used_words, 0u8, 0u32, locations_output.length),
                                                     false -> {
                                                         parameters_output[parameter_index] = |plan_identity|::PlacementRef {
                                                             shape: shape,
@@ -3485,7 +3311,7 @@ machine eval_syscall(
                                                             policy,
                                                             sig_parameters,
                                                             parameter_index + 1u64,
-                                                            used_words + wc,
+                                                            used_words + word_count,
                                                             parameters_output,
                                                             locations_output,
                                                             location_append.next_loc_len
@@ -3501,13 +3327,7 @@ machine eval_syscall(
                     }
                 }
             },
-            false -> SplitState {
-                    error: PLAN_OK,
-                    int_idx: used_words,
-                    flt_idx: 0u8,
-                    stack_off: 0u32,
-                    loc_len: location_length
-                }
+            false -> split_state_make(PLAN_OK, used_words, 0u8, 0u32, location_length)
         };
         outcome
     }
@@ -3523,7 +3343,7 @@ machine eval_syscall(
     ) -> CallPlanSummary
         requires location_length <= locations_output.length && clobbers_output.length >= 42u64
     {
-        let clob_n: u64 = |vocabulary|::hosted_policy_ordinary_clobbers(policy, clobbers_output);
+        let clobber_count: u64 = |vocabulary|::hosted_policy_ordinary_clobbers(policy, clobbers_output);
         let num_register: |native_architecture|::MachineRegister = match policy {
             4u8 -> |native_architecture|::reg_aarch64_x(8u8), // POLICY_LINUX_SYSCALL_AARCH64
             11u8 -> |native_architecture|::reg_riscv_x(17u8), // POLICY_LINUX_SYSCALL_RISCV64
@@ -3534,7 +3354,7 @@ machine eval_syscall(
             11u8 -> |native_architecture|::reg_riscv_x(10u8), // POLICY_LINUX_SYSCALL_RISCV64
             _ -> |native_architecture|::reg_x86_gpr(0u8)
         };
-        let ctrl: |vocabulary|::EntryControl = |vocabulary|::EntryControl {
+        let control: |vocabulary|::EntryControl = |vocabulary|::EntryControl {
             kind: |vocabulary|::ENTRY_CTRL_SUPERVISOR_CALL,
             number_register: num_register,
             immediate: 0u16
@@ -3543,23 +3363,22 @@ machine eval_syscall(
             true -> {
                 match sig_result.byte_size == 0u32 {
                     true ->
-                        CallPlanSummary {
-                            error: PLAN_OK,
-                            policy: policy,
-                            param_count: parameter_count,
-                            loc_count: location_length,
-                            has_result: true,
-                            result: empty_placement(sig_result, location_length),
-                            clobber_count: clob_n,
-                            stack_alignment: 16u16,
-                            shadow_bytes: 0u16,
-                            entry_control: ctrl
-                        },
+                        ok_summary(
+                            policy,
+                            parameter_count,
+                            location_length,
+                            true,
+                            empty_placement(sig_result, location_length),
+                            clobber_count,
+                            16u16,
+                            0u16,
+                            control
+                        ),
                     false -> {
                         match sig_result.class_kind != |vocabulary|::VAL_CLASS_INTEGER || sig_result.byte_size > 8u32 {
                             true -> fail_summary(PLAN_ERR_SYSCALL_BAD_RESULT, policy),
                             false -> {
-                                let location_append: LocAppendResult = append_loc(
+                                let location_append: LocAppendResult = append_location(
                                     locations_output,
                                     location_length,
                                     |vocabulary|::loc_register(result_register, 0u32, sig_result.byte_size)
@@ -3567,21 +3386,20 @@ machine eval_syscall(
                                 match location_append.error != PLAN_OK {
                                     true -> fail_summary(location_append.error, policy),
                                     false ->
-                                        CallPlanSummary {
-                                            error: PLAN_OK,
-                                            policy: policy,
-                                            param_count: parameter_count,
-                                            loc_count: location_append.next_loc_len,
-                                            has_result: true,
-                                            result: |plan_identity|::PlacementRef {
+                                        ok_summary(
+                                            policy,
+                                            parameter_count,
+                                            location_append.next_loc_len,
+                                            true,
+                                            |plan_identity|::PlacementRef {
                                                 shape: sig_result,
                                                 locations: |plan_identity|::SliceRange { start: location_length, end: location_append.next_loc_len }
                                             },
-                                            clobber_count: clob_n,
-                                            stack_alignment: 16u16,
-                                            shadow_bytes: 0u16,
-                                            entry_control: ctrl
-                                        }
+                                            clobber_count,
+                                            16u16,
+                                            0u16,
+                                            control
+                                        )
                                 }
                             }
                         }
@@ -3589,18 +3407,17 @@ machine eval_syscall(
                 }
             },
             false ->
-                CallPlanSummary {
-                    error: PLAN_OK,
-                    policy: policy,
-                    param_count: parameter_count,
-                    loc_count: location_length,
-                    has_result: false,
-                    result: empty_placement(|vocabulary|::shape_integer(0u32, 1u16), location_length),
-                    clobber_count: clob_n,
-                    stack_alignment: 16u16,
-                    shadow_bytes: 0u16,
-                    entry_control: ctrl
-                }
+                ok_summary(
+                    policy,
+                    parameter_count,
+                    location_length,
+                    false,
+                    empty_placement(|vocabulary|::shape_integer(0u32, 1u16), location_length),
+                    clobber_count,
+                    16u16,
+                    0u16,
+                    control
+                )
         };
         outcome
     }
@@ -3671,56 +3488,36 @@ machine eval_wasm(
                                 shape.alignment as u32
                             }
                         };
-                        let al_chk: U32Checked = u32_align_up(stack_offset, align_req);
-                        match !al_chk.ok {
-                            true ->
-                                SplitState {
-                                    error: PLAN_ERR_STACK_EXTENT_OVERFLOW,
-                                    int_idx: 0u64,
-                                    flt_idx: 0u8,
-                                    stack_off: stack_offset,
-                                    loc_len: location_length
-                                },
+                        let aligned_checked: U32Checked = u32_align_up(stack_offset, align_req);
+                        match !aligned_checked.ok {
+                            true -> split_state_make(PLAN_ERR_STACK_EXTENT_OVERFLOW, 0u64, 0u8, stack_offset, location_length),
                             false -> {
                                 let step: u32 = match borrowed_class(shape.class_kind) {
                                     true -> pointer_bytes,
                                     false -> shape.byte_size
                                 };
-                                let end_chk: U32Checked = u32_checked_add(al_chk.value, step);
-                                match !end_chk.ok {
-                                    true ->
-                                        SplitState {
-                                            error: PLAN_ERR_STACK_EXTENT_OVERFLOW,
-                                            int_idx: 0u64,
-                                            flt_idx: 0u8,
-                                            stack_off: stack_offset,
-                                            loc_len: location_length
-                                        },
+                                let end_checked: U32Checked = u32_checked_add(aligned_checked.value, step);
+                                match !end_checked.ok {
+                                    true -> split_state_make(PLAN_ERR_STACK_EXTENT_OVERFLOW, 0u64, 0u8, stack_offset, location_length),
                                     false -> {
                                         let location: |vocabulary|::ValueLocation = match borrowed_class(shape.class_kind) {
-                                            true -> |vocabulary|::loc_indirect_stack(al_chk.value, pointer_align, false, 0u32, shape.byte_size, shape.alignment),
-                                            false -> |vocabulary|::loc_stack(al_chk.value, 0u32, shape.byte_size, u16_min(shape.alignment, 16u16))
-                                        };
-                                        let location_append: LocAppendResult = append_loc(locations_output, location_length, location);
-                                        match location_append.error != PLAN_OK {
                                             true ->
-                                                SplitState {
-                                                    error: location_append.error,
-                                                    int_idx: 0u64,
-                                                    flt_idx: 0u8,
-                                                    stack_off: end_chk.value,
-                                                    loc_len: location_length
-                                                },
+                                                |vocabulary|::loc_indirect_stack(
+                                                    aligned_checked.value,
+                                                    pointer_align,
+                                                    false,
+                                                    0u32,
+                                                    shape.byte_size,
+                                                    shape.alignment
+                                                ),
+                                            false -> |vocabulary|::loc_stack(aligned_checked.value, 0u32, shape.byte_size, u16_min(shape.alignment, 16u16))
+                                        };
+                                        let location_append: LocAppendResult = append_location(locations_output, location_length, location);
+                                        match location_append.error != PLAN_OK {
+                                            true -> split_state_make(location_append.error, 0u64, 0u8, end_checked.value, location_length),
                                             false -> {
                                                 match location_append.next_loc_len > locations_output.length {
-                                                    true ->
-                                                        SplitState {
-                                                            error: PLAN_ERR_BUFFER_OVERFLOW,
-                                                            int_idx: 0u64,
-                                                            flt_idx: 0u8,
-                                                            stack_off: end_chk.value,
-                                                            loc_len: locations_output.length
-                                                        },
+                                                    true -> split_state_make(PLAN_ERR_BUFFER_OVERFLOW, 0u64, 0u8, end_checked.value, locations_output.length),
                                                     false -> {
                                                         parameters_output[parameter_index] = |plan_identity|::PlacementRef {
                                                             shape: shape,
@@ -3731,7 +3528,7 @@ machine eval_wasm(
                                                             pointer_align,
                                                             sig_parameters,
                                                             parameter_index + 1u64,
-                                                            end_chk.value,
+                                                            end_checked.value,
                                                             parameters_output,
                                                             locations_output,
                                                             location_append.next_loc_len
@@ -3747,13 +3544,7 @@ machine eval_wasm(
                     }
                 }
             },
-            false -> SplitState {
-                    error: PLAN_OK,
-                    int_idx: 0u64,
-                    flt_idx: 0u8,
-                    stack_off: stack_offset,
-                    loc_len: location_length
-                }
+            false -> split_state_make(PLAN_OK, 0u64, 0u8, stack_offset, location_length)
         };
         outcome
     }
@@ -3768,7 +3559,7 @@ machine eval_wasm(
     ) -> CallPlanSummary
         requires location_length <= locations_output.length
     {
-        let ctrl: |vocabulary|::EntryControl = |vocabulary|::EntryControl {
+        let control: |vocabulary|::EntryControl = |vocabulary|::EntryControl {
             kind: |vocabulary|::ENTRY_CTRL_CALL_RETURN,
             number_register: |native_architecture|::reg_x86_gpr(0u8),
             immediate: 0u16
@@ -3776,21 +3567,9 @@ machine eval_wasm(
         let outcome: CallPlanSummary = match has_sig_result {
             true -> {
                 match sig_result.byte_size == 0u32 {
-                    true ->
-                        CallPlanSummary {
-                            error: PLAN_OK,
-                            policy: policy,
-                            param_count: parameter_count,
-                            loc_count: location_length,
-                            has_result: true,
-                            result: empty_placement(sig_result, location_length),
-                            clobber_count: 0u64,
-                            stack_alignment: 16u16,
-                            shadow_bytes: 0u16,
-                            entry_control: ctrl
-                        },
+                    true -> ok_summary(policy, parameter_count, location_length, true, empty_placement(sig_result, location_length), 0u64, 16u16, 0u16, control),
                     false -> {
-                        let location_append: LocAppendResult = append_loc(
+                        let location_append: LocAppendResult = append_location(
                             locations_output,
                             location_length,
                             |vocabulary|::loc_stack(0u32, 0u32, sig_result.byte_size, u16_min(sig_result.alignment, 16u16))
@@ -3798,38 +3577,36 @@ machine eval_wasm(
                         match location_append.error != PLAN_OK {
                             true -> fail_summary(location_append.error, policy),
                             false ->
-                                CallPlanSummary {
-                                    error: PLAN_OK,
-                                    policy: policy,
-                                    param_count: parameter_count,
-                                    loc_count: location_append.next_loc_len,
-                                    has_result: true,
-                                    result: |plan_identity|::PlacementRef {
+                                ok_summary(
+                                    policy,
+                                    parameter_count,
+                                    location_append.next_loc_len,
+                                    true,
+                                    |plan_identity|::PlacementRef {
                                         shape: sig_result,
                                         locations: |plan_identity|::SliceRange { start: location_length, end: location_append.next_loc_len }
                                     },
-                                    clobber_count: 0u64,
-                                    stack_alignment: 16u16,
-                                    shadow_bytes: 0u16,
-                                    entry_control: ctrl
-                                }
+                                    0u64,
+                                    16u16,
+                                    0u16,
+                                    control
+                                )
                         }
                     }
                 }
             },
             false ->
-                CallPlanSummary {
-                    error: PLAN_OK,
-                    policy: policy,
-                    param_count: parameter_count,
-                    loc_count: location_length,
-                    has_result: false,
-                    result: empty_placement(|vocabulary|::shape_integer(0u32, 1u16), location_length),
-                    clobber_count: 0u64,
-                    stack_alignment: 16u16,
-                    shadow_bytes: 0u16,
-                    entry_control: ctrl
-                }
+                ok_summary(
+                    policy,
+                    parameter_count,
+                    location_length,
+                    false,
+                    empty_placement(|vocabulary|::shape_integer(0u32, 1u16), location_length),
+                    0u64,
+                    16u16,
+                    0u16,
+                    control
+                )
         };
         outcome
     }
@@ -3855,26 +3632,23 @@ machine eval_riscv_scalar_call(
         true -> 1u64,
         false -> 0u64
     };
-    let init_st: SplitState = SplitState {
-        error: PLAN_OK,
-        int_idx: init_integer,
-        flt_idx: 0u8,
-        stack_off: 0u32,
-        loc_len: 0u64
-    };
-    let st: SplitState = walk(sig_params, 0u64, params_out, locs_out, init_st);
-    let outcome: CallPlanSummary = match st.error != PLAN_OK {
-        true -> fail_summary(st.error, policy),
+    let initial_state: SplitState = split_state_make(PLAN_OK, init_integer, 0u8, 0u32, 0u64);
+    let split_state: SplitState = walk(sig_params, 0u64, params_out, locs_out, initial_state);
+    let outcome: CallPlanSummary = match split_state.error != PLAN_OK {
+        true -> fail_summary(split_state.error, policy),
         false -> {
-            let cerr: u8 = reserve_indirect_copies(params_out, sig_params.length, locs_out, st.stack_off, false, 16u16);
-            match cerr != PLAN_OK {
-                true -> fail_summary(cerr, policy),
-                false -> {
-                    match st.loc_len > locs_out.length {
-                        true -> fail_summary(PLAN_ERR_BUFFER_OVERFLOW, policy),
-                        false -> finish_riscv(has_sig_result, sig_result, sig_params.length, locs_out, st.loc_len, clobbers_out)
-                    }
-                }
+            let copy_error: u8 = finalize_indirect_copies_and_check(
+                params_out,
+                sig_params.length,
+                locs_out,
+                split_state.loc_len,
+                split_state.stack_off,
+                false,
+                16u16
+            );
+            match copy_error != PLAN_OK {
+                true -> fail_summary(copy_error, policy),
+                false -> finish_riscv(has_sig_result, sig_result, sig_params.length, locs_out, split_state.loc_len, clobbers_out)
             }
         }
     };
@@ -3900,13 +3674,13 @@ machine eval_riscv_scalar_call(
                     false -> {
                         match next_state.loc_len > locations_output.length {
                             true ->
-                                SplitState {
-                                    error: PLAN_ERR_BUFFER_OVERFLOW,
-                                    int_idx: next_state.int_idx,
-                                    flt_idx: next_state.flt_idx,
-                                    stack_off: next_state.stack_off,
-                                    loc_len: locations_output.length
-                                },
+                                split_state_make(
+                                    PLAN_ERR_BUFFER_OVERFLOW,
+                                    next_state.int_idx,
+                                    next_state.flt_idx,
+                                    next_state.stack_off,
+                                    locations_output.length
+                                ),
                             false -> {
                                 parameters_output[parameter_index] = |plan_identity|::PlacementRef {
                                     shape: shape,
@@ -3971,26 +3745,13 @@ machine eval_riscv_scalar_call(
                     shape.byte_size,
                     shape.alignment
                 );
-                let location_append: LocAppendResult = append_loc(locations_output, split_state.loc_len, location);
-                SplitState {
-                    error: location_append.error,
-                    int_idx: split_state.int_idx + 1u64,
-                    flt_idx: split_state.flt_idx,
-                    stack_off: split_state.stack_off,
-                    loc_len: location_append.next_loc_len
-                }
+                let location_append: LocAppendResult = append_location(locations_output, split_state.loc_len, location);
+                split_state_make(location_append.error, split_state.int_idx + 1u64, split_state.flt_idx, split_state.stack_off, location_append.next_loc_len)
             },
             false -> {
-                let end_chk: U32Checked = u32_checked_add(split_state.stack_off, 8u32);
-                match !end_chk.ok {
-                    true ->
-                        SplitState {
-                            error: PLAN_ERR_STACK_EXTENT_OVERFLOW,
-                            int_idx: split_state.int_idx,
-                            flt_idx: split_state.flt_idx,
-                            stack_off: split_state.stack_off,
-                            loc_len: split_state.loc_len
-                        },
+                let end_checked: U32Checked = u32_checked_add(split_state.stack_off, 8u32);
+                match !end_checked.ok {
+                    true -> split_state_error(PLAN_ERR_STACK_EXTENT_OVERFLOW, split_state),
                     false -> {
                         let location: |vocabulary|::ValueLocation = |vocabulary|::loc_indirect_stack(
                             split_state.stack_off,
@@ -4000,14 +3761,8 @@ machine eval_riscv_scalar_call(
                             shape.byte_size,
                             shape.alignment
                         );
-                        let location_append: LocAppendResult = append_loc(locations_output, split_state.loc_len, location);
-                        SplitState {
-                            error: location_append.error,
-                            int_idx: split_state.int_idx,
-                            flt_idx: split_state.flt_idx,
-                            stack_off: end_chk.value,
-                            loc_len: location_append.next_loc_len
-                        }
+                        let location_append: LocAppendResult = append_location(locations_output, split_state.loc_len, location);
+                        split_state_make(location_append.error, split_state.int_idx, split_state.flt_idx, end_checked.value, location_append.next_loc_len)
                     }
                 }
             }
@@ -4024,59 +3779,46 @@ machine eval_riscv_scalar_call(
     {
         let outcome: SplitState = match split_state.flt_idx < 8u8 {
             true -> {
-                let location_append: LocAppendResult = append_loc(
+                let location_append: LocAppendResult = append_location(
                     locations_output,
                     split_state.loc_len,
                     |vocabulary|::loc_register(|native_architecture|::reg_riscv_f(10u8 + split_state.flt_idx), 0u32, shape.byte_size)
                 );
-                SplitState {
-                    error: location_append.error,
-                    int_idx: split_state.int_idx,
-                    flt_idx: split_state.flt_idx + 1u8,
-                    stack_off: split_state.stack_off,
-                    loc_len: location_append.next_loc_len
-                }
+                split_state_make(location_append.error, split_state.int_idx, split_state.flt_idx + 1u8, split_state.stack_off, location_append.next_loc_len)
             },
             false -> {
                 match split_state.int_idx < 8u64 {
                     true -> {
-                        let location_append: LocAppendResult = append_loc(
+                        let location_append: LocAppendResult = append_location(
                             locations_output,
                             split_state.loc_len,
                             |vocabulary|::loc_register(|native_architecture|::reg_riscv_x((10u64 + split_state.int_idx) as u8), 0u32, shape.byte_size)
                         );
-                        SplitState {
-                            error: location_append.error,
-                            int_idx: split_state.int_idx + 1u64,
-                            flt_idx: split_state.flt_idx,
-                            stack_off: split_state.stack_off,
-                            loc_len: location_append.next_loc_len
-                        }
+                        split_state_make(
+                            location_append.error,
+                            split_state.int_idx + 1u64,
+                            split_state.flt_idx,
+                            split_state.stack_off,
+                            location_append.next_loc_len
+                        )
                     },
                     false -> {
-                        let end_chk: U32Checked = u32_checked_add(split_state.stack_off, 8u32);
-                        match !end_chk.ok {
-                            true ->
-                                SplitState {
-                                    error: PLAN_ERR_STACK_EXTENT_OVERFLOW,
-                                    int_idx: split_state.int_idx,
-                                    flt_idx: split_state.flt_idx,
-                                    stack_off: split_state.stack_off,
-                                    loc_len: split_state.loc_len
-                                },
+                        let end_checked: U32Checked = u32_checked_add(split_state.stack_off, 8u32);
+                        match !end_checked.ok {
+                            true -> split_state_error(PLAN_ERR_STACK_EXTENT_OVERFLOW, split_state),
                             false -> {
-                                let location_append: LocAppendResult = append_loc(
+                                let location_append: LocAppendResult = append_location(
                                     locations_output,
                                     split_state.loc_len,
                                     |vocabulary|::loc_stack(split_state.stack_off, 0u32, shape.byte_size, 8u16)
                                 );
-                                SplitState {
-                                    error: location_append.error,
-                                    int_idx: split_state.int_idx,
-                                    flt_idx: split_state.flt_idx,
-                                    stack_off: end_chk.value,
-                                    loc_len: location_append.next_loc_len
-                                }
+                                split_state_make(
+                                    location_append.error,
+                                    split_state.int_idx,
+                                    split_state.flt_idx,
+                                    end_checked.value,
+                                    location_append.next_loc_len
+                                )
                             }
                         }
                     }
@@ -4111,50 +3853,31 @@ machine eval_riscv_scalar_call(
                     locations_output,
                     split_state.loc_len
                 );
-                SplitState {
-                    error: location_append.error,
-                    int_idx: split_state.int_idx,
-                    flt_idx: split_state.flt_idx + members,
-                    stack_off: split_state.stack_off,
-                    loc_len: location_append.next_loc_len
-                }
+                split_state_make(location_append.error, split_state.int_idx, split_state.flt_idx + members, split_state.stack_off, location_append.next_loc_len)
             },
-            false ->
-                SplitState {
-                    error: PLAN_ERR_BAD_RISCV_HFA,
-                    int_idx: split_state.int_idx,
-                    flt_idx: split_state.flt_idx,
-                    stack_off: split_state.stack_off,
-                    loc_len: split_state.loc_len
-                }
+            false -> split_state_error(PLAN_ERR_BAD_RISCV_HFA, split_state)
         };
         outcome
     }
 
     machine place_integer_or_aggregate(
         shape: |vocabulary|::ValueShape,
-        locs_out: @mutable [|vocabulary|::ValueLocation],
+        locations_output: @mutable [|vocabulary|::ValueLocation],
         split_state: SplitState
     ) -> SplitState
-        requires shape.byte_size > 0u32 && split_state.loc_len <= locs_out.length
+        requires shape.byte_size > 0u32 && split_state.loc_len <= locations_output.length
     {
         let start_integer: u64 = match shape.alignment >= 16u16 && shape.byte_size > 8u32 && split_state.int_idx < 8u64 && (split_state.int_idx & 1u64) == 1u64 {
             true -> split_state.int_idx + 1u64,
             false -> split_state.int_idx
         };
-        let frags: u32 = u32_div_ceil(shape.byte_size, 8u32);
+        let fragments: u32 = u32_div_ceil(shape.byte_size, 8u32);
         walk_frags(
             shape,
-            frags,
+            fragments,
             0u32,
-            locs_out,
-            SplitState {
-                error: PLAN_OK,
-                int_idx: start_integer,
-                flt_idx: split_state.flt_idx,
-                stack_off: split_state.stack_off,
-                loc_len: split_state.loc_len
-            }
+            locations_output,
+            split_state_make(PLAN_OK, start_integer, split_state.flt_idx, split_state.stack_off, split_state.loc_len)
         )
 
         machine walk_frags(
@@ -4171,109 +3894,80 @@ machine eval_riscv_scalar_call(
                 true -> {
                     let offset_u64: u64 = (fragment_index as u64) * 8u64;
                     match offset_u64 >= (shape.byte_size as u64) {
-                        true ->
-                            SplitState {
-                                error: PLAN_ERR_EXCEEDS_SHAPE,
-                                int_idx: current.int_idx,
-                                flt_idx: current.flt_idx,
-                                stack_off: current.stack_off,
-                                loc_len: current.loc_len
-                            },
+                        true -> split_state_error(PLAN_ERR_EXCEEDS_SHAPE, current),
                         false -> {
                             let offset: u32 = offset_u64 as u32;
-                            let rem_u64: u64 = (shape.byte_size as u64) - offset_u64;
-                            let size: u32 = u32_min(rem_u64 as u32, 8u32);
+                            let remaining_u64: u64 = (shape.byte_size as u64) - offset_u64;
+                            let size: u32 = u32_min(remaining_u64 as u32, 8u32);
                             match current.int_idx < 8u64 {
                                 true -> {
-                                    let location_append: LocAppendResult = append_loc(
+                                    let location_append: LocAppendResult = append_location(
                                         locations_output,
                                         current.loc_len,
                                         |vocabulary|::loc_register(|native_architecture|::reg_riscv_x((10u64 + current.int_idx) as u8), offset, size)
                                     );
                                     match location_append.error != PLAN_OK || location_append.next_loc_len > locations_output.length {
-                                        true ->
-                                            SplitState {
-                                                error: match location_append.error != PLAN_OK {
-                                                    true -> location_append.error,
-                                                    false -> PLAN_ERR_BUFFER_OVERFLOW
-                                                },
-                                                int_idx: current.int_idx + 1u64,
-                                                flt_idx: current.flt_idx,
-                                                stack_off: current.stack_off,
-                                                loc_len: current.loc_len
-                                            },
+                                        true -> {
+                                            let append_error: u8 = match location_append.error != PLAN_OK {
+                                                true -> location_append.error,
+                                                false -> PLAN_ERR_BUFFER_OVERFLOW
+                                            };
+                                            split_state_make(append_error, current.int_idx + 1u64, current.flt_idx, current.stack_off, current.loc_len)
+                                        },
                                         false ->
                                             walk_frags(
                                                 shape,
                                                 fragments,
                                                 fragment_index + 1u32,
                                                 locations_output,
-                                                SplitState {
-                                                    error: PLAN_OK,
-                                                    int_idx: current.int_idx + 1u64,
-                                                    flt_idx: current.flt_idx,
-                                                    stack_off: current.stack_off,
-                                                    loc_len: location_append.next_loc_len
-                                                }
+                                                split_state_make(
+                                                    PLAN_OK,
+                                                    current.int_idx + 1u64,
+                                                    current.flt_idx,
+                                                    current.stack_off,
+                                                    location_append.next_loc_len
+                                                )
                                             )
                                     }
                                 },
                                 false -> {
-                                    let al_chk: U32Checked = match fragment_index == 0u32 && shape.alignment >= 16u16 {
+                                    let aligned_checked: U32Checked = match fragment_index == 0u32 && shape.alignment >= 16u16 {
                                         true -> u32_align_up(current.stack_off, 16u32),
                                         false -> U32Checked { ok: true, value: current.stack_off }
                                     };
-                                    match !al_chk.ok {
-                                        true ->
-                                            SplitState {
-                                                error: PLAN_ERR_STACK_EXTENT_OVERFLOW,
-                                                int_idx: current.int_idx,
-                                                flt_idx: current.flt_idx,
-                                                stack_off: current.stack_off,
-                                                loc_len: current.loc_len
-                                            },
+                                    match !aligned_checked.ok {
+                                        true -> split_state_error(PLAN_ERR_STACK_EXTENT_OVERFLOW, current),
                                         false -> {
-                                            let end_chk: U32Checked = u32_checked_add(al_chk.value, 8u32);
-                                            match !end_chk.ok {
-                                                true ->
-                                                    SplitState {
-                                                        error: PLAN_ERR_STACK_EXTENT_OVERFLOW,
-                                                        int_idx: current.int_idx,
-                                                        flt_idx: current.flt_idx,
-                                                        stack_off: current.stack_off,
-                                                        loc_len: current.loc_len
-                                                    },
+                                            let end_checked: U32Checked = u32_checked_add(aligned_checked.value, 8u32);
+                                            match !end_checked.ok {
+                                                true -> split_state_error(PLAN_ERR_STACK_EXTENT_OVERFLOW, current),
                                                 false -> {
-                                                    let location_append: LocAppendResult = append_loc(
+                                                    let location_append: LocAppendResult = append_location(
                                                         locations_output,
                                                         current.loc_len,
-                                                        |vocabulary|::loc_stack(al_chk.value, offset, size, 8u16)
+                                                        |vocabulary|::loc_stack(aligned_checked.value, offset, size, 8u16)
                                                     );
                                                     match location_append.error != PLAN_OK || location_append.next_loc_len > locations_output.length {
-                                                        true ->
-                                                            SplitState {
-                                                                error: match location_append.error != PLAN_OK {
-                                                                    true -> location_append.error,
-                                                                    false -> PLAN_ERR_BUFFER_OVERFLOW
-                                                                },
-                                                                int_idx: current.int_idx,
-                                                                flt_idx: current.flt_idx,
-                                                                stack_off: end_chk.value,
-                                                                loc_len: current.loc_len
-                                                            },
+                                                        true -> {
+                                                            let append_error: u8 = match location_append.error != PLAN_OK {
+                                                                true -> location_append.error,
+                                                                false -> PLAN_ERR_BUFFER_OVERFLOW
+                                                            };
+                                                            split_state_make(append_error, current.int_idx, current.flt_idx, end_checked.value, current.loc_len)
+                                                        },
                                                         false ->
                                                             walk_frags(
                                                                 shape,
                                                                 fragments,
                                                                 fragment_index + 1u32,
                                                                 locations_output,
-                                                                SplitState {
-                                                                    error: PLAN_OK,
-                                                                    int_idx: current.int_idx,
-                                                                    flt_idx: current.flt_idx,
-                                                                    stack_off: end_chk.value,
-                                                                    loc_len: location_append.next_loc_len
-                                                                }
+                                                                split_state_make(
+                                                                    PLAN_OK,
+                                                                    current.int_idx,
+                                                                    current.flt_idx,
+                                                                    end_checked.value,
+                                                                    location_append.next_loc_len
+                                                                )
                                                             )
                                                     }
                                                 }
@@ -4302,8 +3996,8 @@ machine eval_riscv_scalar_call(
         requires location_length <= locations_output.length && clobbers_output.length >= 42u64
     {
         let policy: u8 = |vocabulary|::POLICY_RISCV_LP64D;
-        let clob_n: u64 = |vocabulary|::hosted_policy_ordinary_clobbers(policy, clobbers_output);
-        let ctrl: |vocabulary|::EntryControl = |vocabulary|::EntryControl {
+        let clobber_count: u64 = |vocabulary|::hosted_policy_ordinary_clobbers(policy, clobbers_output);
+        let control: |vocabulary|::EntryControl = |vocabulary|::EntryControl {
             kind: |vocabulary|::ENTRY_CTRL_CALL_RETURN,
             number_register: |native_architecture|::reg_riscv_x(0u8),
             immediate: 0u16
@@ -4314,36 +4008,34 @@ machine eval_riscv_scalar_call(
                 match location_append.error != PLAN_OK {
                     true -> fail_summary(location_append.error, policy),
                     false ->
-                        CallPlanSummary {
-                            error: PLAN_OK,
-                            policy: policy,
-                            param_count: parameter_count,
-                            loc_count: location_append.next_loc_len,
-                            has_result: true,
-                            result: |plan_identity|::PlacementRef {
+                        ok_summary(
+                            policy,
+                            parameter_count,
+                            location_append.next_loc_len,
+                            true,
+                            |plan_identity|::PlacementRef {
                                 shape: sig_result,
                                 locations: |plan_identity|::SliceRange { start: location_length, end: location_append.next_loc_len }
                             },
-                            clobber_count: clob_n,
-                            stack_alignment: 16u16,
-                            shadow_bytes: 0u16,
-                            entry_control: ctrl
-                        }
+                            clobber_count,
+                            16u16,
+                            0u16,
+                            control
+                        )
                 }
             },
             false ->
-                CallPlanSummary {
-                    error: PLAN_OK,
-                    policy: policy,
-                    param_count: parameter_count,
-                    loc_count: location_length,
-                    has_result: false,
-                    result: empty_placement(|vocabulary|::shape_integer(0u32, 1u16), location_length),
-                    clobber_count: clob_n,
-                    stack_alignment: 16u16,
-                    shadow_bytes: 0u16,
-                    entry_control: ctrl
-                }
+                ok_summary(
+                    policy,
+                    parameter_count,
+                    location_length,
+                    false,
+                    empty_placement(|vocabulary|::shape_integer(0u32, 1u16), location_length),
+                    clobber_count,
+                    16u16,
+                    0u16,
+                    control
+                )
         };
         outcome
     }
@@ -4357,7 +4049,7 @@ machine eval_riscv_scalar_call(
     {
         let outcome: LocAppendResult = match sig_result.byte_size > 16u32 {
             true ->
-                append_loc(
+                append_location(
                     locations_output,
                     location_length,
                     |vocabulary|::loc_indirect_register(|native_architecture|::reg_riscv_x(10u8), false, 0u32, sig_result.byte_size, sig_result.alignment)
@@ -4365,7 +4057,7 @@ machine eval_riscv_scalar_call(
             false -> {
                 match sig_result.class_kind == |vocabulary|::VAL_CLASS_FLOAT {
                     true ->
-                        append_loc(
+                        append_location(
                             locations_output,
                             location_length,
                             |vocabulary|::loc_register(|native_architecture|::reg_riscv_f(10u8), 0u32, sig_result.byte_size)
@@ -4387,11 +4079,7 @@ machine eval_riscv_scalar_call(
                                             locations_output,
                                             location_length
                                         ),
-                                    false -> LocAppendResult {
-                                            error: PLAN_ERR_BAD_RISCV_HFA,
-                                            next_loc_len: location_length,
-                                            next_stack_off: 0u32
-                                        }
+                                    false -> loc_append_result(PLAN_ERR_BAD_RISCV_HFA, location_length, 0u32)
                                 }
                             },
                             false ->
@@ -4430,9 +4118,17 @@ machine eval_alpha(
         (has_result && !is_value(result_shape)) || !put_arguments(parameters, placements, locations, 0) -> fail_summary(PLAN_ERR_ALPHA_WORD, policy),
         _ -> {
             let initial_stack: u32 = (stack_slots * 8u64) as u32;
-            let cerr: u8 = reserve_indirect_copies(placements, total_count, locations, initial_stack, false, |alpha|::STACK_ALIGNMENT);
-            match cerr != PLAN_OK {
-                true -> fail_summary(cerr, policy),
+            let copy_error: u8 = finalize_indirect_copies_and_check(
+                placements,
+                total_count,
+                locations,
+                total_count,
+                initial_stack,
+                false,
+                |alpha|::STACK_ALIGNMENT
+            );
+            match copy_error != PLAN_OK {
+                true -> fail_summary(copy_error, policy),
                 false -> {
                     let count: u64 = |vocabulary|::policy_ordinary_clobbers(policy, clobbers);
                     mutable result_reference: |plan_identity|::PlacementRef = empty_placement(|vocabulary|::shape_integer(0, 1), total_count);

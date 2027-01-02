@@ -1,41 +1,11 @@
 /*
 packed_width_changes.omg:
-1:1 Omega port of x86-64 packed-integer width-change, rounding-shift, pack/narrow,
-saturating `f32x4 -> i32x4` conversion, and unary register SIMD encoders from
-`selected_form_encoding/packed_integer/width_changes.rs`.
-
-Emits exact VEX machine-code bytes using `packed_simd.omg::append_vex_spec`.
-Zero `terminates?`.
+x86-64 packed-integer width-change, rounding-shift, pack/narrow, saturating
+`f32x4 -> i32x4` conversion, and unary register SIMD encoders.
 */
 
 use packed/packed_simd.omg;
 use encoding/selected_form_encoding.omg;
-
-machine append_vex_sequence(
-    output: @mutable [u8],
-    position: u64,
-    specs: @[|packed_simd|::VexSpec],
-    spec_index: u64,
-    spec_count: u64
-) -> |selected_form_encoding|::AppendResult
-    requires position <= output.length
-    requires spec_index <= spec_count
-    requires spec_count <= specs.length
-    ensures result.next_len <= output.length
-    terminates by spec_count - spec_index
-{
-    let outcome: |selected_form_encoding|::AppendResult = match spec_index < spec_count {
-        false -> |selected_form_encoding|::AppendResult { ok: true, next_len: position },
-        true -> {
-            let step: |selected_form_encoding|::AppendResult = |packed_simd|::append_vex_spec(output, position, specs[spec_index]);
-            match step.ok {
-                false -> step,
-                true -> append_vex_sequence(output, step.next_len, specs, spec_index + 1u64, spec_count)
-            }
-        }
-    };
-    outcome
-}
 
 // Mirrors `width_changes::saturating_f32x4_to_i32x4_insns(dst_xmm)` (6 VEX instructions, #19154).
 public machine encode_saturating_f32x4_to_i32x4(
@@ -61,7 +31,7 @@ public machine encode_saturating_f32x4_to_i32x4(
                 // 5: vpxor dst, xmm1, xmm2 (flip INT_MIN -> INT_MAX on positive overflow only)
                 |packed_simd|::vex_reg_bin(false, |packed_simd|::VEX_MAP_0F, |packed_simd|::VEX_PP_66, false, 239u8, destination_xmm, 1u8, 2u8)
             ];
-            append_vex_sequence(output, 0u64, @specs[..], 0u64, 6u64)
+            |packed_simd|::append_vex_sequence(output, 0u64, @specs[..], 0u64, 6u64)
         }
     };
     outcome
@@ -126,7 +96,7 @@ public machine encode_width_change_unary_reg(
                             destination_xmm
                         )
                     ];
-                    append_vex_sequence(output, 0u64, @specs[..], 0u64, 2u64)
+                    |packed_simd|::append_vex_sequence(output, 0u64, @specs[..], 0u64, 2u64)
                 },
                 WidthChangeUnaryKind::DuplicateBytes -> {
                     let specs: [|packed_simd|::VexSpec; 2] = [
@@ -142,7 +112,7 @@ public machine encode_width_change_unary_reg(
                             destination_xmm
                         )
                     ];
-                    append_vex_sequence(output, 0u64, @specs[..], 0u64, 2u64)
+                    |packed_simd|::append_vex_sequence(output, 0u64, @specs[..], 0u64, 2u64)
                 },
                 WidthChangeUnaryKind::NarrowZeroExtendReg ->
                     match source_xmm == destination_xmm {
@@ -170,7 +140,7 @@ public machine encode_width_change_unary_reg(
                                     destination_xmm
                                 )
                             ];
-                            append_vex_sequence(output, 0u64, @specs[..], 0u64, 2u64)
+                            |packed_simd|::append_vex_sequence(output, 0u64, @specs[..], 0u64, 2u64)
                         }
                     },
                 WidthChangeUnaryKind::RoundingShiftRightI32x4 -> {
@@ -244,11 +214,11 @@ public machine encode_width_change_unary_reg(
                                     match destination_xmm == source_xmm {
                                         true -> {
                                             let specs: [|packed_simd|::VexSpec; 4] = [extract, bit, quotient, sum];
-                                            append_vex_sequence(output, 0u64, @specs[..], 0u64, 4u64)
+                                            |packed_simd|::append_vex_sequence(output, 0u64, @specs[..], 0u64, 4u64)
                                         },
                                         false -> {
                                             let specs: [|packed_simd|::VexSpec; 4] = [quotient, extract, bit, sum];
-                                            append_vex_sequence(output, 0u64, @specs[..], 0u64, 4u64)
+                                            |packed_simd|::append_vex_sequence(output, 0u64, @specs[..], 0u64, 4u64)
                                         }
                                     }
                                 }
@@ -339,7 +309,7 @@ public machine encode_round_and_pack_i32x4_pair_to_i16x8(
                         tail_psubw,
                         tail_psraw
                     ];
-                    append_vex_sequence(output, 0u64, @specs[..], 0u64, 5u64)
+                    |packed_simd|::append_vex_sequence(output, 0u64, @specs[..], 0u64, 5u64)
                 },
                 false -> {
                     let first_source: u8 = match scratch_xmm == left_xmm {
@@ -395,7 +365,7 @@ public machine encode_round_and_pack_i32x4_pair_to_i16x8(
                         tail_psubw,
                         tail_psraw
                     ];
-                    append_vex_sequence(output, 0u64, @specs[..], 0u64, 6u64)
+                    |packed_simd|::append_vex_sequence(output, 0u64, @specs[..], 0u64, 6u64)
                 }
             }
         }
@@ -701,7 +671,7 @@ public machine encode_packed_widen_i16x4_to_i32x4_mem(
                 |packed_simd|::vex_reg_bin(false, |packed_simd|::VEX_MAP_0F38, |packed_simd|::VEX_PP_66, false, 0x23u8, 0u8, 0u8, 0u8),
                 |packed_simd|::vex_mem(false, |packed_simd|::VEX_MAP_0F, |packed_simd|::VEX_PP_F3, 0x7fu8, 0u8, destination_pointer, 0i32)
             ];
-            append_vex_sequence(output, 0u64, @specs[..], 0u64, 3u64)
+            |packed_simd|::append_vex_sequence(output, 0u64, @specs[..], 0u64, 3u64)
         }
     };
     outcome
@@ -723,7 +693,7 @@ public machine encode_packed_widen_low_i16x8_to_i32x4_mem(
                 |packed_simd|::vex_reg_bin(false, |packed_simd|::VEX_MAP_0F38, |packed_simd|::VEX_PP_66, false, 0x23u8, 0u8, 0u8, 0u8),
                 |packed_simd|::vex_mem(false, |packed_simd|::VEX_MAP_0F, |packed_simd|::VEX_PP_F3, 0x7fu8, 0u8, destination_pointer, 0i32)
             ];
-            append_vex_sequence(output, 0u64, @specs[..], 0u64, 3u64)
+            |packed_simd|::append_vex_sequence(output, 0u64, @specs[..], 0u64, 3u64)
         }
     };
     outcome
@@ -747,7 +717,7 @@ public machine encode_packed_widen_high_i16x8_to_i32x4_mem(
                 |packed_simd|::vex_reg_bin(false, |packed_simd|::VEX_MAP_0F38, |packed_simd|::VEX_PP_66, false, 0x23u8, 0u8, 0u8, 0u8),
                 |packed_simd|::vex_mem(false, |packed_simd|::VEX_MAP_0F, |packed_simd|::VEX_PP_F3, 0x7fu8, 0u8, destination_pointer, 0i32)
             ];
-            append_vex_sequence(output, 0u64, @specs[..], 0u64, 4u64)
+            |packed_simd|::append_vex_sequence(output, 0u64, @specs[..], 0u64, 4u64)
         }
     };
     outcome
@@ -771,7 +741,7 @@ public machine encode_packed_widen_dup_u8x4_to_i16x8_mem(
                 |packed_simd|::vex_reg_bin(false, |packed_simd|::VEX_MAP_0F, |packed_simd|::VEX_PP_66, false, 0x61u8, 0u8, 0u8, 0u8),
                 |packed_simd|::vex_mem(false, |packed_simd|::VEX_MAP_0F, |packed_simd|::VEX_PP_F3, 0x7fu8, 0u8, destination_pointer, 0i32)
             ];
-            append_vex_sequence(output, 0u64, @specs[..], 0u64, 4u64)
+            |packed_simd|::append_vex_sequence(output, 0u64, @specs[..], 0u64, 4u64)
         }
     };
     outcome
@@ -794,7 +764,7 @@ public machine encode_packed_narrow_i32x4_to_i16x4_sat_mem(
                 |packed_simd|::vex_reg_bin(false, |packed_simd|::VEX_MAP_0F, |packed_simd|::VEX_PP_66, false, 0x6bu8, 0u8, 0u8, 0u8),
                 |packed_simd|::vex_mem(false, |packed_simd|::VEX_MAP_0F, |packed_simd|::VEX_PP_66, 0xd6u8, 0u8, destination_pointer, 0i32)
             ];
-            append_vex_sequence(output, 0u64, @specs[..], 0u64, 3u64)
+            |packed_simd|::append_vex_sequence(output, 0u64, @specs[..], 0u64, 3u64)
         }
     };
     outcome
@@ -819,7 +789,7 @@ public machine encode_packed_pack_i32x4_pair_to_i16x8_sat_mem(
                 |packed_simd|::vex_reg_bin(false, |packed_simd|::VEX_MAP_0F, |packed_simd|::VEX_PP_66, false, 0x6bu8, 0u8, 0u8, 1u8),
                 |packed_simd|::vex_mem(false, |packed_simd|::VEX_MAP_0F, |packed_simd|::VEX_PP_F3, 0x7fu8, 0u8, destination_pointer, 0i32)
             ];
-            append_vex_sequence(output, 0u64, @specs[..], 0u64, 4u64)
+            |packed_simd|::append_vex_sequence(output, 0u64, @specs[..], 0u64, 4u64)
         }
     };
     outcome
@@ -844,7 +814,7 @@ public machine encode_packed_narrow_pair_i16x8_to_u8x16_sat_mem(
                 |packed_simd|::vex_reg_bin(false, |packed_simd|::VEX_MAP_0F, |packed_simd|::VEX_PP_66, false, 0x67u8, 0u8, 0u8, 1u8),
                 |packed_simd|::vex_mem(false, |packed_simd|::VEX_MAP_0F, |packed_simd|::VEX_PP_F3, 0x7fu8, 0u8, destination_pointer, 0i32)
             ];
-            append_vex_sequence(output, 0u64, @specs[..], 0u64, 4u64)
+            |packed_simd|::append_vex_sequence(output, 0u64, @specs[..], 0u64, 4u64)
         }
     };
     outcome
@@ -869,7 +839,7 @@ public machine encode_packed_rounding_shr_arith_i32x4_mem(
                         |packed_simd|::vex_reg_bin(false, |packed_simd|::VEX_MAP_0F, |packed_simd|::VEX_PP_NONE, false, 0x28u8, 0u8, 0u8, 0u8),
                         |packed_simd|::vex_mem(false, |packed_simd|::VEX_MAP_0F, |packed_simd|::VEX_PP_F3, 0x7fu8, 0u8, destination_pointer, 0i32)
                     ];
-                    append_vex_sequence(output, 0u64, @specs[..], 0u64, 3u64)
+                    |packed_simd|::append_vex_sequence(output, 0u64, @specs[..], 0u64, 3u64)
                 },
                 false -> {
                     let specs: [|packed_simd|::VexSpec; 6] = [
@@ -890,7 +860,7 @@ public machine encode_packed_rounding_shr_arith_i32x4_mem(
                         |packed_simd|::vex_reg_bin(false, |packed_simd|::VEX_MAP_0F, |packed_simd|::VEX_PP_66, false, 0xfeu8, 0u8, 0u8, 1u8),
                         |packed_simd|::vex_mem(false, |packed_simd|::VEX_MAP_0F, |packed_simd|::VEX_PP_F3, 0x7fu8, 0u8, destination_pointer, 0i32)
                     ];
-                    append_vex_sequence(output, 0u64, @specs[..], 0u64, 6u64)
+                    |packed_simd|::append_vex_sequence(output, 0u64, @specs[..], 0u64, 6u64)
                 }
             }
     };

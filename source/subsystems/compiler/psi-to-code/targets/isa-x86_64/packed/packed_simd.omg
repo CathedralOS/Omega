@@ -1,6 +1,5 @@
-// Selected-form x86-64 VEX/AVX2 packed SIMD instruction encoder, indexed 32/128-bit
-// vector memory encoders, and composite 128-bit/256-bit SIMD sequences.
-// Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/{x86_64-encoding/src/packed_integer/vex_encode.rs,isa-x86_64/src/selected_form_encoding/packed_integer/{packed_integer.rs,float_minmax.rs,avx2_vector256.rs,register_ops.rs}}`.
+// Selected-form x86-64 VEX/AVX2 packed SIMD encoder, indexed vector memory forms,
+// and composite 128/256-bit SIMD instruction sequences.
 
 use {wire}/codec_bytes.omg;
 use encoding/selected_form_encoding.omg;
@@ -301,28 +300,43 @@ public machine append_legacy_sse_reg(
     copy_bytes_loop(out, position, @buffer[..], 0u64, total_length)
 }
 
-machine append_vex_list_loop(
+public machine append_vex_sequence(
     output_bytes: @mutable [u8],
     position: u64,
     specs: @[VexSpec],
-    index: u64,
-    count: u64
+    spec_index: u64,
+    spec_count: u64
 ) -> |selected_form_encoding|::AppendResult
-    requires position <= output_bytes.length && index <= count && count <= specs.length
+    requires position <= output_bytes.length && spec_index <= spec_count && spec_count <= specs.length
     ensures result.next_len <= output_bytes.length
-    terminates by count - index
+    terminates by spec_count - spec_index
 {
-    let outcome: |selected_form_encoding|::AppendResult = match index == count {
+    let outcome: |selected_form_encoding|::AppendResult = match spec_index == spec_count {
         true -> |selected_form_encoding|::AppendResult { ok: true, next_len: position },
         false -> {
-            let range_value: |selected_form_encoding|::AppendResult = append_vex_spec(output_bytes, position, specs[index]);
-            match !range_value.ok {
-                true -> range_value,
-                false -> append_vex_list_loop(output_bytes, range_value.next_len, specs, index + 1u64, count)
+            let step: |selected_form_encoding|::AppendResult = append_vex_spec(output_bytes, position, specs[spec_index]);
+            match !step.ok {
+                true -> step,
+                false -> append_vex_sequence(output_bytes, step.next_len, specs, spec_index + 1u64, spec_count)
             }
         }
     };
     outcome
+}
+
+public machine pick_first_free_below_four(
+    first_register: u8,
+    second_register: u8,
+    third_register: u8
+) -> u8
+    ensures result < 4u8
+{
+    transition {
+        first_register != 0u8 && second_register != 0u8 && third_register != 0u8 -> 0u8,
+        first_register != 1u8 && second_register != 1u8 && third_register != 1u8 -> 1u8,
+        first_register != 2u8 && second_register != 2u8 && third_register != 2u8 -> 2u8,
+        _ -> 3u8
+    }
 }
 
 // ---- VexSpec constructors ----
@@ -863,7 +877,7 @@ public machine encode_carryless_fold(
         vex_reg_bin_imm(false, VEX_MAP_0F3A, VEX_PP_66, false, 68u8, destination, left, right, 17u8),
         vex_reg_bin(false, VEX_MAP_0F, VEX_PP_66, false, 239u8, destination, scratch, destination)
     ];
-    append_vex_list_loop(out, 0u64, @seq[..], 0u64, 3u64)
+    append_vex_sequence(out, 0u64, @seq[..], 0u64, 3u64)
 }
 
 public machine encode_signed_word_distance(
@@ -882,7 +896,7 @@ public machine encode_signed_word_distance(
         vex_reg_bin(false, VEX_MAP_0F, VEX_PP_66, false, 253u8, scratch, scratch, scratch),
         vex_reg_bin(false, VEX_MAP_0F, VEX_PP_66, false, 249u8, destination, destination, scratch)
     ];
-    append_vex_list_loop(out, 0u64, @seq[..], 0u64, 4u64)
+    append_vex_sequence(out, 0u64, @seq[..], 0u64, 4u64)
 }
 
 public machine encode_unsigned_dot(
@@ -908,7 +922,7 @@ public machine encode_unsigned_dot(
         vex_reg_bin(false, VEX_MAP_0F, VEX_PP_66, false, 245u8, hi, hi, temporary),
         vex_reg_bin(false, VEX_MAP_0F38, VEX_PP_66, false, 2u8, destination, lo, hi)
     ];
-    append_vex_list_loop(out, 0u64, @seq[..], 0u64, 9u64)
+    append_vex_sequence(out, 0u64, @seq[..], 0u64, 9u64)
 }
 
 // 8-instruction IEEE-754 packed float minNum/maxNum sequence shared across
@@ -950,7 +964,7 @@ public machine append_float_minmax_num_at(
         vex_reg_bin(is_ymm, VEX_MAP_0F, VEX_PP_66, false, neutralize_opcode, 2u8, 1u8, 2u8),
         vex_reg_bin(is_ymm, VEX_MAP_0F, VEX_PP_66, false, merge_opcode, destination, 2u8, 3u8)
     ];
-    append_vex_list_loop(output, position, @seq[..], 0u64, 8u64)
+    append_vex_sequence(output, position, @seq[..], 0u64, 8u64)
 }
 
 public machine encode_float_minmax_num(
@@ -984,7 +998,7 @@ public machine encode_fma_f32x8_reg(
                 vex_reg_bin(true, VEX_MAP_0F, VEX_PP_NONE, false, 40u8, destination, 0u8, accumulator),
                 vex_reg_bin(true, VEX_MAP_0F38, VEX_PP_66, false, 184u8, destination, first_byte, byte)
             ];
-            append_vex_list_loop(out, 0u64, @seq[..], 0u64, 2u64)
+            append_vex_sequence(out, 0u64, @seq[..], 0u64, 2u64)
         }
     };
     outcome
@@ -1013,5 +1027,5 @@ public machine encode_hsum_f32x8_to_f32(
         vex_reg_bin(false, VEX_MAP_0F, VEX_PP_F2, false, 124u8, dst_xmm, dst_xmm, dst_xmm),
         vex_reg_bin(false, VEX_MAP_0F, VEX_PP_F2, false, 124u8, dst_xmm, dst_xmm, dst_xmm)
     ];
-    append_vex_list_loop(out, 0u64, @seq[..], 0u64, 4u64)
+    append_vex_sequence(out, 0u64, @seq[..], 0u64, 4u64)
 }

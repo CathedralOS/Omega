@@ -34,6 +34,74 @@ public data LayoutQueryInfo [copy] {
     type_id: u32;
 }
 
+data EmbedParseContext [copy] {
+    is_boundary: bool8;
+    owner_is_machine: bool8;
+    machine_index: u64;
+    is_postcondition: bool8;
+    record_sym: u32;
+    record_subject: u32;
+    parameters: |relocation|::PageHandleSpan;
+    member: u32;
+    clause_id: u32;
+    branch_id: u32;
+    generation: u32;
+    embed_symbol: u32;
+}
+
+machine make_owner_context(
+    owner_is_machine: bool8,
+    machine_index: u64,
+    is_postcondition: bool8,
+    record_sym: u32,
+    record_subject: u32,
+    generation: u32,
+    embed_symbol: u32
+) -> EmbedParseContext {
+    EmbedParseContext {
+        is_boundary: false,
+        owner_is_machine: owner_is_machine,
+        machine_index: machine_index,
+        is_postcondition: is_postcondition,
+        record_sym: record_sym,
+        record_subject: record_subject,
+        generation: generation,
+        embed_symbol: embed_symbol,
+        ..
+    }
+}
+
+machine make_boundary_context(
+    parameters: |relocation|::PageHandleSpan,
+    member: u32,
+    clause_id: u32,
+    branch_id: u32,
+    generation: u32,
+    embed_symbol: u32
+) -> EmbedParseContext {
+    EmbedParseContext {
+        is_boundary: true,
+        parameters: parameters,
+        member: member,
+        clause_id: clause_id,
+        branch_id: branch_id,
+        generation: generation,
+        embed_symbol: embed_symbol,
+        ..
+    }
+}
+
+machine lookup_embed_symbol(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable
+) -> u32 {
+    |resolved_syntax_side_table|::find_direct_child_in_namespace(
+        resolved,
+        |resolved_syntax_side_table|::ROOT_SYMBOL,
+        |resolved_syntax_side_table|::lookup_name_id(@resolved.names, "embed"),
+        |resolved_syntax_side_table|::NS_BUILTIN_FUNCTION
+    )
+}
+
 machine is_unsigned_or_address(
     pool: @|typed_syntax_side_table|::TypePool,
     carrier: u32
@@ -522,12 +590,7 @@ machine parse_embed_arg_atom(
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
-    owner_is_machine: bool8,
-    machine_index: u64,
-    is_postcondition: bool8,
-    record_sym: u32,
-    record_subject: u32,
-    generation: u32,
+    context: EmbedParseContext,
     arg_slot: u64,
     program: @|lowered_program|::LoweredProgram
 ) -> |lowered_program|::EmbedAtom {
@@ -536,7 +599,16 @@ machine parse_embed_arg_atom(
             || !is_unsigned_or_address(@typed.pool, |typed_syntax_side_table|::expr_types_get(typed, arg_slot)) {
         true -> empty,
         false -> {
-            let layout: LayoutQueryInfo = detect_layout_query(tables, resolved, typed, prepared, owner_is_machine, machine_index, arg_slot, program);
+            let layout: LayoutQueryInfo = detect_layout_query(
+                tables,
+                resolved,
+                typed,
+                prepared,
+                context.owner_is_machine,
+                context.machine_index,
+                arg_slot,
+                program
+            );
             match layout.found {
                 true ->
                     |lowered_program|::EmbedAtom {
@@ -548,9 +620,20 @@ machine parse_embed_arg_atom(
                         ..
                     },
                 false ->
-                    match owner_is_machine {
-                        true -> parse_machine_arg_atom(tables, resolved, typed, prepared, machine_index, is_postcondition, generation, arg_slot, program),
-                        false -> parse_record_arg_atom(tables, resolved, typed, prepared, record_sym, record_subject, arg_slot)
+                    match context.owner_is_machine {
+                        true ->
+                            parse_machine_arg_atom(
+                                tables,
+                                resolved,
+                                typed,
+                                prepared,
+                                context.machine_index,
+                                context.is_postcondition,
+                                context.generation,
+                                arg_slot,
+                                program
+                            ),
+                        false -> parse_record_arg_atom(tables, resolved, typed, prepared, context.record_sym, context.record_subject, arg_slot)
                     }
             }
         }
@@ -723,48 +806,40 @@ machine parse_embed_arg_atom(
                         };
                         match length_atom.kind != |lowered_program|::EMBED_ATOM_NONE {
                             true -> length_atom,
-                            false -> {
-                                mutable path: |lowered_program|::ParameterFieldBound = |lowered_program|::ParameterFieldBound { .. };
-                                let proj_ok: bool8 = |data_bounds|::param_projection(tables, resolved, typed, prepared, arg_slot, row, program, @mutable path)
-                                    && !path.has_index && is_immutable_param(typed, program, path.param_local);
-                                let packed_field: u32 = match proj_ok {
-                                    true -> encode_leaf_to_root_offsets(@path.offsets, path.depth),
-                                    false -> 0u32
-                                };
-                                match packed_field != 0u32 {
-                                    true ->
-                                        |lowered_program|::EmbedAtom {
-                                            kind: |lowered_program|::EMBED_ATOM_PARAM,
-                                            local: path.param_local,
-                                            field: packed_field,
-                                            ..
-                                        },
-                                    false -> empty
-                                }
-                            }
+                            false -> parse_param_projection_atom(tables, resolved, typed, prepared, row, arg_slot, program)
                         }
                     },
-                    _ -> {
-                        mutable path: |lowered_program|::ParameterFieldBound = |lowered_program|::ParameterFieldBound { .. };
-                        let proj_ok: bool8 = |data_bounds|::param_projection(tables, resolved, typed, prepared, arg_slot, row, program, @mutable path)
-                            && !path.has_index && is_immutable_param(typed, program, path.param_local);
-                        let packed_field: u32 = match proj_ok {
-                            true -> encode_leaf_to_root_offsets(@path.offsets, path.depth),
-                            false -> 0u32
-                        };
-                        match packed_field != 0u32 {
-                            true -> |lowered_program|::EmbedAtom {
-                                    kind: |lowered_program|::EMBED_ATOM_PARAM,
-                                    local: path.param_local,
-                                    field: packed_field,
-                                    ..
-                                },
-                            false -> empty
-                        }
-                    }
+                    _ -> parse_param_projection_atom(tables, resolved, typed, prepared, row, arg_slot, program)
                 }
         };
         outcome
+
+        machine parse_param_projection_atom(
+            tables: @|trees|::SyntaxTreeTables,
+            resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+            typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+            prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+            row: |lowered_program|::LoweredMachine,
+            arg_slot: u64,
+            program: @|lowered_program|::LoweredProgram
+        ) -> |lowered_program|::EmbedAtom {
+            mutable path: |lowered_program|::ParameterFieldBound = |lowered_program|::ParameterFieldBound { .. };
+            let projection_ok: bool8 = |data_bounds|::param_projection(tables, resolved, typed, prepared, arg_slot, row, program, @mutable path)
+                && !path.has_index && is_immutable_param(typed, program, path.param_local);
+            let packed_field: u32 = match projection_ok {
+                true -> encode_leaf_to_root_offsets(@path.offsets, path.depth),
+                false -> 0u32
+            };
+            transition packed_field != 0u32 {
+                true -> |lowered_program|::EmbedAtom {
+                        kind: |lowered_program|::EMBED_ATOM_PARAM,
+                        local: path.param_local,
+                        field: packed_field,
+                        ..
+                    },
+                false -> |lowered_program|::EmbedAtom { .. }
+            }
+        }
 
         machine is_immutable_param(
             typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
@@ -816,59 +891,54 @@ machine result_member_field_one_based(
     outcome
 }
 
-machine parse_embed_call_atom(
+machine parse_context_atom(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
-    owner_is_machine: bool8,
-    machine_index: u64,
-    is_postcondition: bool8,
-    record_sym: u32,
-    record_subject: u32,
-    generation: u32,
-    embed_symbol: u32,
+    context: EmbedParseContext,
+    arg_slot: u64,
+    program: @|lowered_program|::LoweredProgram
+) -> |lowered_program|::EmbedAtom {
+    transition context.is_boundary {
+        true -> parse_boundary_arg_atom(tables, resolved, typed, prepared, context.parameters, context.member, arg_slot, program),
+        false -> parse_embed_arg_atom(tables, resolved, typed, prepared, context, arg_slot, program)
+    }
+}
+
+machine parse_context_embed_call_atom(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+    context: EmbedParseContext,
     slot: u64,
     program: @|lowered_program|::LoweredProgram
 ) -> |lowered_program|::EmbedAtom {
     let empty: |lowered_program|::EmbedAtom = |lowered_program|::EmbedAtom { .. };
     let outcome: |lowered_program|::EmbedAtom = match {
-        embed_symbol == 0u32 || slot >= tables.expressions.nodes.length || slot >= resolved.expr_syms.length || slot >= typed.call_targets.length || slot >= typed.expr_types.length ->
+        context.embed_symbol == 0u32 || slot >= tables.expressions.nodes.length || slot >= resolved.expr_syms.length || slot >= typed.call_targets.length || slot >= typed.expr_types.length ->
             empty,
-        |resolved_syntax_side_table|::expr_syms_get(resolved, slot) != embed_symbol || (|typed_syntax_side_table|::call_targets_get(typed, slot) != 0u32 && |typed_syntax_side_table|::call_targets_get(typed, slot) != embed_symbol) ->
+        |resolved_syntax_side_table|::expr_syms_get(resolved, slot) != context.embed_symbol || (|typed_syntax_side_table|::call_targets_get(typed, slot) != 0u32 && |typed_syntax_side_table|::call_targets_get(typed, slot) != context.embed_symbol) ->
             empty,
         |typed_syntax_side_table|::type_kind(@typed.pool, |typed_syntax_side_table|::expr_types_get(typed, slot)) != |typed_syntax_side_table|::TY_KIND_MATHEMATICAL_INTEGER ->
             empty,
         _ ->
             match |exprs|::expr_nodes_get(@tables.expressions, slot) {
                 |exprs|::ExpressionNode::Call { slot as call_slot } if (call_slot as u64) < tables.expressions.call_expressions.length -> {
-                    let value: |exprs|::TableCallExpression = |exprs|::expr_call_expressions_get(@tables.expressions, call_slot as u64);
-                    let first: u64 = value.arguments.start.arena_index as u64;
-                    match value.receiver.arena_index == 0 && value.machine_arguments.count == 0 && value.lifetime_arguments.count == 0 && value.evidence_arguments.count == 0
-                            && !|semantics|::ack_has_waiting_acknowledgement(value.operational_acknowledgement) && value.arguments.count == 1
-                            && value.arguments.start.generation == generation && first > 0u64 && first <= (tables.expressions.handle_count as u64)
-                            && first <= tables.expressions.expression_handles.length {
+                    let call_expr: |exprs|::TableCallExpression = |exprs|::expr_call_expressions_get(@tables.expressions, call_slot as u64);
+                    let first_handle: u64 = call_expr.arguments.start.arena_index as u64;
+                    match call_expr.receiver.arena_index == 0 && call_expr.machine_arguments.count == 0 && call_expr.lifetime_arguments.count == 0
+                            && call_expr.evidence_arguments.count == 0 && !|semantics|::ack_has_waiting_acknowledgement(call_expr.operational_acknowledgement)
+                            && call_expr.arguments.count == 1 && call_expr.arguments.start.generation == context.generation && first_handle > 0u64
+                            && first_handle <= (tables.expressions.handle_count as u64) && first_handle <= tables.expressions.expression_handles.length {
                         false -> empty,
                         true -> {
-                            let argument_handle: |relocation|::PageHandle = |exprs|::expr_expression_handles_get(@tables.expressions, first - 1u64);
+                            let argument_handle: |relocation|::PageHandle = |exprs|::expr_expression_handles_get(@tables.expressions, first_handle - 1u64);
                             let argument_index: u64 = argument_handle.arena_index as u64;
-                            match argument_handle.generation == generation && argument_index > 0u64 && argument_index <= slot {
+                            match argument_handle.generation == context.generation && argument_index > 0u64 && argument_index <= slot {
                                 false -> empty,
-                                true ->
-                                    parse_embed_arg_atom(
-                                        tables,
-                                        resolved,
-                                        typed,
-                                        prepared,
-                                        owner_is_machine,
-                                        machine_index,
-                                        is_postcondition,
-                                        record_sym,
-                                        record_subject,
-                                        generation,
-                                        argument_index - 1u64,
-                                        program
-                                    )
+                                true -> parse_context_atom(tables, resolved, typed, prepared, context, argument_index - 1u64, program)
                             }
                         }
                     }
@@ -879,48 +949,31 @@ machine parse_embed_call_atom(
     outcome
 }
 
-machine parse_embed_arg_poly_leaf(
+machine parse_context_arg_poly_leaf(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
-    owner_is_machine: bool8,
-    machine_index: u64,
-    is_postcondition: bool8,
-    record_sym: u32,
-    record_subject: u32,
-    generation: u32,
+    context: EmbedParseContext,
     arg_slot: u64,
     program: @mutable |lowered_program|::LoweredProgram
 ) -> ParsedPoly {
     let invalid: ParsedPoly = ParsedPoly { valid: false, .. };
     let natural: i128 = natural_const(prepared, arg_slot);
+    let empty_atom: |lowered_program|::EmbedAtom = |lowered_program|::EmbedAtom { .. };
     let outcome: ParsedPoly = match {
         natural >= 0i128 && natural <= 4611686018427387904i128 -> {
-            let empty_atom: |lowered_program|::EmbedAtom = |lowered_program|::EmbedAtom { .. };
-            let mono: |lowered_program|::EmbedMonomial = |lowered_program|::EmbedMonomial { coeff: natural as i64, first: empty_atom, second: empty_atom };
-            poly_add_term(@mutable program.pending_embed_terms, ParsedPoly { valid: true,.. }, mono)
+            let monomial: |lowered_program|::EmbedMonomial = |lowered_program|::EmbedMonomial { coeff: natural as i64, first: empty_atom, second: empty_atom };
+            poly_add_term(@mutable program.pending_embed_terms, ParsedPoly { valid: true,.. }, monomial)
+        },
+        context.is_boundary && natural > 4611686018427387904i128 && natural <= 18446744073709551616i128 -> {
+            let big_atom: |lowered_program|::EmbedAtom = |lowered_program|::embed_atom_big_const(natural);
+            poly_add_term(@mutable program.pending_embed_terms, ParsedPoly { valid: true,.. }, canonical_monomial(1i64, empty_atom, big_atom))
         },
         _ -> {
-            let atom: |lowered_program|::EmbedAtom = parse_embed_arg_atom(
-                tables,
-                resolved,
-                typed,
-                prepared,
-                owner_is_machine,
-                machine_index,
-                is_postcondition,
-                record_sym,
-                record_subject,
-                generation,
-                arg_slot,
-                program
-            );
+            let atom: |lowered_program|::EmbedAtom = parse_context_atom(tables, resolved, typed, prepared, context, arg_slot, program);
             match atom.kind != |lowered_program|::EMBED_ATOM_NONE {
-                true -> {
-                    let empty_atom: |lowered_program|::EmbedAtom = |lowered_program|::EmbedAtom { .. };
-                    poly_add_term(@mutable program.pending_embed_terms, ParsedPoly { valid: true,.. }, canonical_monomial(1i64, empty_atom, atom))
-                },
+                true -> poly_add_term(@mutable program.pending_embed_terms, ParsedPoly { valid: true,.. }, canonical_monomial(1i64, empty_atom, atom)),
                 false -> invalid
             }
         }
@@ -932,43 +985,40 @@ machine parse_embed_arg_poly_leaf(
 // inside `embed(a - b)`, `embed(a + b)`, or `embed(a * b)`. Because checked integer
 // arithmetic traps/refuses overflow and underflow rather than wrapping, the embedded
 // value equals the exact mathematical polynomial `embed(a) op embed(b)`.
-machine parse_embed_call_poly(
+machine parse_context_embed_call_poly(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
-    owner_is_machine: bool8,
-    machine_index: u64,
-    is_postcondition: bool8,
-    record_sym: u32,
-    record_subject: u32,
-    generation: u32,
-    embed_symbol: u32,
+    context: EmbedParseContext,
     slot: u64,
     program: @mutable |lowered_program|::LoweredProgram
 ) -> ParsedPoly {
     let invalid: ParsedPoly = ParsedPoly { valid: false, .. };
+    let non_boundary_call_ok: bool8 = context.is_boundary || (slot < typed.call_targets.length && slot < typed.expr_types.length && (|typed_syntax_side_table|::call_targets_get(
+        typed,
+        slot
+    ) == 0u32 || |typed_syntax_side_table|::call_targets_get(typed, slot) == context.embed_symbol) && |typed_syntax_side_table|::type_kind(
+        @typed.pool,
+        |typed_syntax_side_table|::expr_types_get(typed, slot)
+    ) == |typed_syntax_side_table|::TY_KIND_MATHEMATICAL_INTEGER);
     let outcome: ParsedPoly = match {
-        embed_symbol == 0u32 || slot >= tables.expressions.nodes.length || slot >= resolved.expr_syms.length || slot >= typed.call_targets.length || slot >= typed.expr_types.length ->
-            invalid,
-        |resolved_syntax_side_table|::expr_syms_get(resolved, slot) != embed_symbol || (|typed_syntax_side_table|::call_targets_get(typed, slot) != 0u32 && |typed_syntax_side_table|::call_targets_get(typed, slot) != embed_symbol) ->
-            invalid,
-        |typed_syntax_side_table|::type_kind(@typed.pool, |typed_syntax_side_table|::expr_types_get(typed, slot)) != |typed_syntax_side_table|::TY_KIND_MATHEMATICAL_INTEGER ->
-            invalid,
+        context.embed_symbol == 0u32 || slot >= tables.expressions.nodes.length || slot >= resolved.expr_syms.length -> invalid,
+        |resolved_syntax_side_table|::expr_syms_get(resolved, slot) != context.embed_symbol || !non_boundary_call_ok -> invalid,
         _ ->
             match |exprs|::expr_nodes_get(@tables.expressions, slot) {
                 |exprs|::ExpressionNode::Call { slot as call_slot } if (call_slot as u64) < tables.expressions.call_expressions.length -> {
-                    let value: |exprs|::TableCallExpression = |exprs|::expr_call_expressions_get(@tables.expressions, call_slot as u64);
-                    let first: u64 = value.arguments.start.arena_index as u64;
-                    match value.receiver.arena_index == 0 && value.machine_arguments.count == 0 && value.lifetime_arguments.count == 0 && value.evidence_arguments.count == 0
-                            && !|semantics|::ack_has_waiting_acknowledgement(value.operational_acknowledgement) && value.arguments.count == 1
-                            && value.arguments.start.generation == generation && first > 0u64 && first <= (tables.expressions.handle_count as u64)
-                            && first <= tables.expressions.expression_handles.length {
+                    let call_expr: |exprs|::TableCallExpression = |exprs|::expr_call_expressions_get(@tables.expressions, call_slot as u64);
+                    let first_handle: u64 = call_expr.arguments.start.arena_index as u64;
+                    let ack_ok: bool8 = context.is_boundary || !|semantics|::ack_has_waiting_acknowledgement(call_expr.operational_acknowledgement);
+                    match call_expr.receiver.arena_index == 0 && call_expr.machine_arguments.count == 0 && call_expr.lifetime_arguments.count == 0
+                            && call_expr.evidence_arguments.count == 0 && ack_ok && call_expr.arguments.count == 1 && call_expr.arguments.start.generation == context.generation
+                            && first_handle > 0u64 && first_handle <= (tables.expressions.handle_count as u64) && first_handle <= tables.expressions.expression_handles.length {
                         false -> invalid,
                         true -> {
-                            let argument_handle: |relocation|::PageHandle = |exprs|::expr_expression_handles_get(@tables.expressions, first - 1u64);
+                            let argument_handle: |relocation|::PageHandle = |exprs|::expr_expression_handles_get(@tables.expressions, first_handle - 1u64);
                             let argument_index: u64 = argument_handle.arena_index as u64;
-                            match argument_handle.generation == generation && argument_index > 0u64 && argument_index <= slot {
+                            match argument_handle.generation == context.generation && argument_index > 0u64 && argument_index <= slot {
                                 false -> invalid,
                                 true -> {
                                     let arg_slot: u64 = argument_index - 1u64;
@@ -985,49 +1035,39 @@ machine parse_embed_call_poly(
                                                     let exact_policy: bool8 = |binary|::written_suffix(expression.policy) == 0u64;
                                                     let supported_op: bool8 = expression.operator in |exprs|::BinaryOperator::Add || expression.operator in |exprs|::BinaryOperator::Subtract
                                                         || expression.operator in |exprs|::BinaryOperator::Multiply;
-                                                    match !expression.negation && exact_policy && supported_op && expression.left.generation == generation
-                                                            && expression.right.generation == generation && left_index > 0u64 && left_index <= arg_slot
+                                                    match !expression.negation && exact_policy && supported_op && expression.left.generation == context.generation
+                                                            && expression.right.generation == context.generation && left_index > 0u64 && left_index <= arg_slot
                                                             && right_index > 0u64 && right_index <= arg_slot {
                                                         false -> invalid,
                                                         true -> {
                                                             let left_slot: u64 = left_index - 1u64;
                                                             let right_slot: u64 = right_index - 1u64;
-                                                            let types_ok: bool8 = left_slot < typed.expr_types.length && right_slot < typed.expr_types.length
-                                                                && is_unsigned_or_address(
+                                                            let types_ok: bool8 = context.is_boundary || (left_slot < typed.expr_types.length
+                                                                && right_slot < typed.expr_types.length && is_unsigned_or_address(
                                                                 @typed.pool,
                                                                 |typed_syntax_side_table|::expr_types_get(typed, left_slot)
                                                             ) && is_unsigned_or_address(
                                                                 @typed.pool,
                                                                 |typed_syntax_side_table|::expr_types_get(typed, right_slot)
-                                                            );
+                                                            ));
                                                             match types_ok {
                                                                 false -> invalid,
                                                                 true -> {
-                                                                    let left_poly: ParsedPoly = parse_embed_arg_poly_leaf(
+                                                                    let left_poly: ParsedPoly = parse_context_arg_poly_leaf(
                                                                         tables,
                                                                         resolved,
                                                                         typed,
                                                                         prepared,
-                                                                        owner_is_machine,
-                                                                        machine_index,
-                                                                        is_postcondition,
-                                                                        record_sym,
-                                                                        record_subject,
-                                                                        generation,
+                                                                        context,
                                                                         left_slot,
                                                                         program
                                                                     );
-                                                                    let right_poly: ParsedPoly = parse_embed_arg_poly_leaf(
+                                                                    let right_poly: ParsedPoly = parse_context_arg_poly_leaf(
                                                                         tables,
                                                                         resolved,
                                                                         typed,
                                                                         prepared,
-                                                                        owner_is_machine,
-                                                                        machine_index,
-                                                                        is_postcondition,
-                                                                        record_sym,
-                                                                        record_subject,
-                                                                        generation,
+                                                                        context,
                                                                         right_slot,
                                                                         program
                                                                     );
@@ -1076,7 +1116,7 @@ data PolyFrame [copy] {
     stage: u8;
     op: |exprs|::BinaryOperator;
     right_slot: u64;
-    lhs: ParsedPoly;
+    left_poly: ParsedPoly;
 }
 
 data PolyEvalOutcome [copy] {
@@ -1086,18 +1126,12 @@ data PolyEvalOutcome [copy] {
 
 const INLINE_POLY_STACK: u64 = 64u64;
 
-machine parse_embed_poly(
+machine parse_embed_poly_with_context(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
-    owner_is_machine: bool8,
-    machine_index: u64,
-    is_postcondition: bool8,
-    record_sym: u32,
-    record_subject: u32,
-    generation: u32,
-    embed_symbol: u32,
+    context: EmbedParseContext,
     root_slot: u64,
     fuel: u64,
     program: @mutable |lowered_program|::LoweredProgram
@@ -1108,18 +1142,12 @@ machine parse_embed_poly(
     let saved_pending: u64 = program.pending_embed_terms.length;
     mutable inline_stack: [PolyFrame; INLINE_POLY_STACK];
     inline_stack[0] = PolyFrame { slot: root_slot, stage: 0u8, .. };
-    let inline_res: PolyEvalOutcome = eval_loop(
+    let inline_outcome: PolyEvalOutcome = eval_loop(
         tables,
         resolved,
         typed,
         prepared,
-        owner_is_machine,
-        machine_index,
-        is_postcondition,
-        record_sym,
-        record_subject,
-        generation,
-        embed_symbol,
+        context,
         @mutable inline_stack[..],
         1u64,
         ParsedPoly { valid: false, .. },
@@ -1127,8 +1155,8 @@ machine parse_embed_poly(
         fuel,
         program
     );
-    let outcome: ParsedPoly = match inline_res.overflow {
-        false -> inline_res.poly,
+    let outcome: ParsedPoly = match inline_outcome.overflow {
+        false -> inline_outcome.poly,
         true -> {
             |dynamic_buffer|::truncate::<|lowered_program|::EmbedMonomial>(@mutable program.pending_embed_terms, saved_pending);
             match |dynamic_buffer|::allocate_zeroed::<PolyFrame>(need_stack) {
@@ -1140,25 +1168,7 @@ machine parse_embed_poly(
                         false -> ParsedPoly { valid: false, .. },
                         true -> {
                             stack_slice[0] = PolyFrame { slot: root_slot, stage: 0u8, .. };
-                            eval_loop(
-                                tables,
-                                resolved,
-                                typed,
-                                prepared,
-                                owner_is_machine,
-                                machine_index,
-                                is_postcondition,
-                                record_sym,
-                                record_subject,
-                                generation,
-                                embed_symbol,
-                                stack_slice,
-                                1u64,
-                                ParsedPoly { valid: false, .. },
-                                false,
-                                fuel,
-                                program
-                            ).poly
+                            eval_loop(tables, resolved, typed, prepared, context, stack_slice, 1u64, ParsedPoly { valid: false,.. }, false, fuel, program).poly
                         }
                     };
                     |dynamic_buffer|::release::<PolyFrame>(move stack_buf);
@@ -1174,13 +1184,7 @@ machine parse_embed_poly(
         resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
         typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
         prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
-        owner_is_machine: bool8,
-        machine_index: u64,
-        is_postcondition: bool8,
-        record_sym: u32,
-        record_subject: u32,
-        generation: u32,
-        embed_symbol: u32,
+        context: EmbedParseContext,
         slot: u64,
         program: @mutable |lowered_program|::LoweredProgram
     ) -> ParsedPoly {
@@ -1188,55 +1192,25 @@ machine parse_embed_poly(
             true -> 18446744073709551616i128,
             false -> natural_const(prepared, slot)
         };
+        let empty_atom: |lowered_program|::EmbedAtom = |lowered_program|::EmbedAtom { .. };
         let outcome: ParsedPoly = match {
             natural >= 0i128 && natural <= 4611686018427387904i128 -> {
-                let empty_atom: |lowered_program|::EmbedAtom = |lowered_program|::EmbedAtom { .. };
-                let mono: |lowered_program|::EmbedMonomial = |lowered_program|::EmbedMonomial { coeff: natural as i64, first: empty_atom, second: empty_atom };
-                poly_add_term(@mutable program.pending_embed_terms, ParsedPoly { valid: true,.. }, mono)
+                let monomial: |lowered_program|::EmbedMonomial = |lowered_program|::EmbedMonomial {
+                    coeff: natural as i64,
+                    first: empty_atom,
+                    second: empty_atom
+                };
+                poly_add_term(@mutable program.pending_embed_terms, ParsedPoly { valid: true,.. }, monomial)
             },
             natural > 4611686018427387904i128 && natural <= 18446744073709551616i128 -> {
-                let empty_atom: |lowered_program|::EmbedAtom = |lowered_program|::EmbedAtom { .. };
                 let big_atom: |lowered_program|::EmbedAtom = |lowered_program|::embed_atom_big_const(natural);
-                let mono: |lowered_program|::EmbedMonomial = canonical_monomial(1i64, empty_atom, big_atom);
-                poly_add_term(@mutable program.pending_embed_terms, ParsedPoly { valid: true,.. }, mono)
+                poly_add_term(@mutable program.pending_embed_terms, ParsedPoly { valid: true,.. }, canonical_monomial(1i64, empty_atom, big_atom))
             },
             _ -> {
-                let atom: |lowered_program|::EmbedAtom = parse_embed_call_atom(
-                    tables,
-                    resolved,
-                    typed,
-                    prepared,
-                    owner_is_machine,
-                    machine_index,
-                    is_postcondition,
-                    record_sym,
-                    record_subject,
-                    generation,
-                    embed_symbol,
-                    slot,
-                    program
-                );
+                let atom: |lowered_program|::EmbedAtom = parse_context_embed_call_atom(tables, resolved, typed, prepared, context, slot, program);
                 match atom.kind != |lowered_program|::EMBED_ATOM_NONE {
-                    true -> {
-                        let empty_atom: |lowered_program|::EmbedAtom = |lowered_program|::EmbedAtom { .. };
-                        poly_add_term(@mutable program.pending_embed_terms, ParsedPoly { valid: true,.. }, canonical_monomial(1i64, empty_atom, atom))
-                    },
-                    false ->
-                        parse_embed_call_poly(
-                            tables,
-                            resolved,
-                            typed,
-                            prepared,
-                            owner_is_machine,
-                            machine_index,
-                            is_postcondition,
-                            record_sym,
-                            record_subject,
-                            generation,
-                            embed_symbol,
-                            slot,
-                            program
-                        )
+                    true -> poly_add_term(@mutable program.pending_embed_terms, ParsedPoly { valid: true,.. }, canonical_monomial(1i64, empty_atom, atom)),
+                    false -> parse_context_embed_call_poly(tables, resolved, typed, prepared, context, slot, program)
                 }
             }
         };
@@ -1245,32 +1219,38 @@ machine parse_embed_poly(
 
     machine try_push_binary(
         tables: @|trees|::SyntaxTreeTables,
-        generation: u32,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        context: EmbedParseContext,
         slot: u64,
         stack: @mutable [PolyFrame],
         top: u64
     ) -> bool8
-        requires top > 0u64 && top <= stack.length && slot < tables.expressions.nodes.length
+        requires top > 0u64 && top <= stack.length && slot < tables.expressions.nodes.length && slot < typed.expr_types.length
     {
-        let outcome: bool8 = match |exprs|::expr_nodes_get(@tables.expressions, slot) {
-            |exprs|::ExpressionNode::Binary { expression } -> {
-                let left_index: u64 = expression.left.arena_index as u64;
-                let right_index: u64 = expression.right.arena_index as u64;
-                let supported: bool8 = expression.operator in |exprs|::BinaryOperator::Add || expression.operator in |exprs|::BinaryOperator::Subtract
-                    || expression.operator in |exprs|::BinaryOperator::Multiply;
-                match expression.negation || !supported || expression.left.generation != generation || expression.right.generation != generation
-                        || left_index == 0u64 || right_index == 0u64 || left_index > slot || right_index > slot || top >= stack.length {
-                    true -> false,
-                    false -> {
-                        stack[top - 1u64].stage = 1u8;
-                        stack[top - 1u64].op = expression.operator;
-                        stack[top - 1u64].right_slot = right_index - 1u64;
-                        stack[top] = PolyFrame { slot: left_index - 1u64, stage: 0u8, .. };
-                        true
-                    }
+        let type_ok: bool8 = !context.is_boundary || |typed_syntax_side_table|::type_kind(@typed.pool, |typed_syntax_side_table|::expr_types_get(typed, slot)) == |typed_syntax_side_table|::TY_KIND_MATHEMATICAL_INTEGER;
+        let outcome: bool8 = match !type_ok {
+            true -> false,
+            false ->
+                match |exprs|::expr_nodes_get(@tables.expressions, slot) {
+                    |exprs|::ExpressionNode::Binary { expression } -> {
+                        let left_index: u64 = expression.left.arena_index as u64;
+                        let right_index: u64 = expression.right.arena_index as u64;
+                        let supported: bool8 = expression.operator in |exprs|::BinaryOperator::Add || expression.operator in |exprs|::BinaryOperator::Subtract
+                            || expression.operator in |exprs|::BinaryOperator::Multiply;
+                        match expression.negation || !supported || expression.left.generation != context.generation || expression.right.generation != context.generation
+                                || left_index == 0u64 || right_index == 0u64 || left_index > slot || right_index > slot || top >= stack.length {
+                            true -> false,
+                            false -> {
+                                stack[top - 1u64].stage = 1u8;
+                                stack[top - 1u64].op = expression.operator;
+                                stack[top - 1u64].right_slot = right_index - 1u64;
+                                stack[top] = PolyFrame { slot: left_index - 1u64, stage: 0u8, .. };
+                                true
+                            }
+                        }
+                    },
+                    _ -> false
                 }
-            },
-            _ -> false
         };
         outcome
     }
@@ -1280,13 +1260,7 @@ machine parse_embed_poly(
         resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
         typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
         prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
-        owner_is_machine: bool8,
-        machine_index: u64,
-        is_postcondition: bool8,
-        record_sym: u32,
-        record_subject: u32,
-        generation: u32,
-        embed_symbol: u32,
+        context: EmbedParseContext,
         stack: @mutable [PolyFrame],
         top: u64,
         returned: ParsedPoly,
@@ -1311,61 +1285,27 @@ machine parse_embed_poly(
                         match frame.stage == 1u8 {
                             true -> {
                                 stack[top - 1u64].stage = 2u8;
-                                stack[top - 1u64].lhs = returned;
+                                stack[top - 1u64].left_poly = returned;
                                 match top >= stack.length {
                                     true -> overflow,
                                     false -> {
                                         stack[top] = PolyFrame { slot: frame.right_slot, stage: 0u8, .. };
-                                        eval_loop(
-                                            tables,
-                                            resolved,
-                                            typed,
-                                            prepared,
-                                            owner_is_machine,
-                                            machine_index,
-                                            is_postcondition,
-                                            record_sym,
-                                            record_subject,
-                                            generation,
-                                            embed_symbol,
-                                            stack,
-                                            top + 1u64,
-                                            invalid,
-                                            false,
-                                            fuel - 1u64,
-                                            program
-                                        )
+                                        eval_loop(tables, resolved, typed, prepared, context, stack, top + 1u64, invalid, false, fuel - 1u64, program)
                                     }
                                 }
                             },
                             false -> {
                                 let raw_result: ParsedPoly = match {
-                                    frame.op in |exprs|::BinaryOperator::Add -> poly_combine(@mutable program.pending_embed_terms, frame.lhs, returned, 1i64),
+                                    frame.op in |exprs|::BinaryOperator::Add ->
+                                        poly_combine(@mutable program.pending_embed_terms, frame.left_poly, returned, 1i64),
                                     frame.op in |exprs|::BinaryOperator::Subtract ->
-                                        poly_combine(@mutable program.pending_embed_terms, frame.lhs, returned, -1i64),
-                                    frame.op in |exprs|::BinaryOperator::Multiply -> poly_multiply(@mutable program.pending_embed_terms, frame.lhs, returned),
+                                        poly_combine(@mutable program.pending_embed_terms, frame.left_poly, returned, -1i64),
+                                    frame.op in |exprs|::BinaryOperator::Multiply ->
+                                        poly_multiply(@mutable program.pending_embed_terms, frame.left_poly, returned),
                                     _ -> ParsedPoly { valid: false, .. }
                                 };
-                                let combined: ParsedPoly = compact_poly(@mutable program.pending_embed_terms, frame.lhs.start, raw_result);
-                                eval_loop(
-                                    tables,
-                                    resolved,
-                                    typed,
-                                    prepared,
-                                    owner_is_machine,
-                                    machine_index,
-                                    is_postcondition,
-                                    record_sym,
-                                    record_subject,
-                                    generation,
-                                    embed_symbol,
-                                    stack,
-                                    top - 1u64,
-                                    combined,
-                                    true,
-                                    fuel - 1u64,
-                                    program
-                                )
+                                let combined: ParsedPoly = compact_poly(@mutable program.pending_embed_terms, frame.left_poly.start, raw_result);
+                                eval_loop(tables, resolved, typed, prepared, context, stack, top - 1u64, combined, true, fuel - 1u64, program)
                             }
                         }
                 }
@@ -1376,67 +1316,16 @@ machine parse_embed_poly(
                 match slot >= tables.expressions.nodes.length || slot >= typed.expr_types.length {
                     true -> fail,
                     false -> {
-                        let leaf: ParsedPoly = eval_leaf(
-                            tables,
-                            resolved,
-                            typed,
-                            prepared,
-                            owner_is_machine,
-                            machine_index,
-                            is_postcondition,
-                            record_sym,
-                            record_subject,
-                            generation,
-                            embed_symbol,
-                            slot,
-                            program
-                        );
+                        let leaf: ParsedPoly = eval_leaf(tables, resolved, typed, prepared, context, slot, program);
                         match leaf.valid {
-                            true ->
-                                eval_loop(
-                                    tables,
-                                    resolved,
-                                    typed,
-                                    prepared,
-                                    owner_is_machine,
-                                    machine_index,
-                                    is_postcondition,
-                                    record_sym,
-                                    record_subject,
-                                    generation,
-                                    embed_symbol,
-                                    stack,
-                                    top - 1u64,
-                                    leaf,
-                                    true,
-                                    fuel - 1u64,
-                                    program
-                                ),
+                            true -> eval_loop(tables, resolved, typed, prepared, context, stack, top - 1u64, leaf, true, fuel - 1u64, program),
                             false ->
                                 match top >= stack.length {
                                     true -> overflow,
                                     false ->
-                                        match try_push_binary(tables, generation, slot, stack, top) {
+                                        match try_push_binary(tables, typed, context, slot, stack, top) {
                                             true ->
-                                                eval_loop(
-                                                    tables,
-                                                    resolved,
-                                                    typed,
-                                                    prepared,
-                                                    owner_is_machine,
-                                                    machine_index,
-                                                    is_postcondition,
-                                                    record_sym,
-                                                    record_subject,
-                                                    generation,
-                                                    embed_symbol,
-                                                    stack,
-                                                    top + 1u64,
-                                                    invalid,
-                                                    false,
-                                                    fuel - 1u64,
-                                                    program
-                                                ),
+                                                eval_loop(tables, resolved, typed, prepared, context, stack, top + 1u64, invalid, false, fuel - 1u64, program),
                                             false -> fail
                                         }
                                 }
@@ -1532,18 +1421,83 @@ machine emit_equation_guarded(
     }
 }
 
-machine try_mod_zero(
+machine emit_context_equation(
+    context: EmbedParseContext,
+    relation: u8,
+    guard_kind: u8,
+    guard_field: u32,
+    guard_atom: |lowered_program|::EmbedAtom,
+    poly: ParsedPoly,
+    program: @mutable |lowered_program|::LoweredProgram
+) -> bool8 {
+    transition context.is_boundary {
+        true -> emit_boundary_equation(context.member, context.clause_id, context.branch_id, relation, poly, program),
+        false ->
+            emit_equation_guarded(
+                context.owner_is_machine,
+                context.machine_index,
+                context.is_postcondition,
+                context.record_sym,
+                relation,
+                guard_kind,
+                guard_field,
+                guard_atom,
+                poly,
+                program
+            )
+    }
+}
+
+machine emit_normalized_poly_comparison(
+    context: EmbedParseContext,
+    operator: |exprs|::BinaryOperator,
+    allow_neq: bool8,
+    left_poly: ParsedPoly,
+    right_poly: ParsedPoly,
+    guard_kind: u8,
+    guard_field: u32,
+    guard_atom: |lowered_program|::EmbedAtom,
+    program: @mutable |lowered_program|::LoweredProgram
+) -> bool8 {
+    let is_eq: bool8 = operator in |exprs|::BinaryOperator::Equal;
+    let is_ne: bool8 = operator in |exprs|::BinaryOperator::NotEqual;
+    let is_ge: bool8 = operator in |exprs|::BinaryOperator::GreaterOrEqual;
+    let is_lt: bool8 = operator in |exprs|::BinaryOperator::Less;
+    let is_gt: bool8 = operator in |exprs|::BinaryOperator::Greater;
+    let outcome: bool8 = match !left_poly.valid || !right_poly.valid {
+        true -> false,
+        false ->
+            match is_ne && allow_neq {
+                true -> {
+                    let diff: ParsedPoly = poly_combine(@mutable program.pending_embed_terms, left_poly, right_poly, -1i64);
+                    emit_context_equation(context, |lowered_program|::EMBED_REL_NEQ, guard_kind, guard_field, guard_atom, diff, program)
+                },
+                false -> {
+                    let base_diff: ParsedPoly = match is_ge || is_gt {
+                        true -> poly_combine(@mutable program.pending_embed_terms, right_poly, left_poly, -1i64),
+                        false -> poly_combine(@mutable program.pending_embed_terms, left_poly, right_poly, -1i64)
+                    };
+                    let diff: ParsedPoly = match is_lt || is_gt {
+                        true -> poly_add_term(@mutable program.pending_embed_terms, base_diff, |lowered_program|::EmbedMonomial { coeff: 1i64,.. }),
+                        false -> base_diff
+                    };
+                    let relation: u8 = match is_eq {
+                        true -> |lowered_program|::EMBED_REL_EQ,
+                        false -> |lowered_program|::EMBED_REL_LE
+                    };
+                    emit_context_equation(context, relation, guard_kind, guard_field, guard_atom, diff, program)
+                }
+            }
+    };
+    outcome
+}
+
+machine try_context_mod_zero(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
-    owner_is_machine: bool8,
-    machine_index: u64,
-    is_postcondition: bool8,
-    record_sym: u32,
-    record_subject: u32,
-    generation: u32,
-    embed_symbol: u32,
+    context: EmbedParseContext,
     mod_slot: u64,
     zero_slot: u64,
     program: @mutable |lowered_program|::LoweredProgram
@@ -1555,61 +1509,78 @@ machine try_mod_zero(
                 |exprs|::ExpressionNode::Binary { expression } -> {
                     let left_index: u64 = expression.left.arena_index as u64;
                     let right_index: u64 = expression.right.arena_index as u64;
-                    match expression.negation || !(expression.operator in |exprs|::BinaryOperator::Modulo) || expression.left.generation != generation
-                            || expression.right.generation != generation || left_index == 0u64 || right_index == 0u64 || left_index > mod_slot
+                    match expression.negation || !(expression.operator in |exprs|::BinaryOperator::Modulo) || expression.left.generation != context.generation
+                            || expression.right.generation != context.generation || left_index == 0u64 || right_index == 0u64 || left_index > mod_slot
                             || right_index > mod_slot {
                         true -> false,
                         false -> {
-                            let value_atom: |lowered_program|::EmbedAtom = parse_embed_call_atom(
+                            let embed_value: |lowered_program|::EmbedAtom = parse_context_embed_call_atom(
                                 tables,
                                 resolved,
                                 typed,
                                 prepared,
-                                owner_is_machine,
-                                machine_index,
-                                is_postcondition,
-                                record_sym,
-                                record_subject,
-                                generation,
-                                embed_symbol,
+                                context,
                                 left_index - 1u64,
                                 program
                             );
-                            let align_atom: |lowered_program|::EmbedAtom = parse_embed_call_atom(
+                            let value_atom: |lowered_program|::EmbedAtom = match embed_value.kind != |lowered_program|::EMBED_ATOM_NONE || !context.is_boundary {
+                                true -> embed_value,
+                                false ->
+                                    parse_boundary_arg_atom(tables, resolved, typed, prepared, context.parameters, context.member, left_index - 1u64, program)
+                            };
+                            let embed_align: |lowered_program|::EmbedAtom = parse_context_embed_call_atom(
                                 tables,
                                 resolved,
                                 typed,
                                 prepared,
-                                owner_is_machine,
-                                machine_index,
-                                is_postcondition,
-                                record_sym,
-                                record_subject,
-                                generation,
-                                embed_symbol,
+                                context,
                                 right_index - 1u64,
                                 program
                             );
-                            match value_atom.kind == |lowered_program|::EMBED_ATOM_NONE || align_atom.kind != |lowered_program|::EMBED_ATOM_ALIGN_OF {
-                                true -> false,
-                                false -> {
-                                    let empty_atom: |lowered_program|::EmbedAtom = |lowered_program|::EmbedAtom { .. };
+                            let align_atom: |lowered_program|::EmbedAtom = match embed_align.kind != |lowered_program|::EMBED_ATOM_NONE || !context.is_boundary {
+                                true -> embed_align,
+                                false ->
+                                    parse_boundary_arg_atom(tables, resolved, typed, prepared, context.parameters, context.member, right_index - 1u64, program)
+                            };
+                            let const_divisor: i128 = natural_const(prepared, right_index - 1u64);
+                            let empty_atom: |lowered_program|::EmbedAtom = |lowered_program|::EmbedAtom { .. };
+                            match {
+                                value_atom.kind == |lowered_program|::EMBED_ATOM_NONE -> false,
+                                align_atom.kind == |lowered_program|::EMBED_ATOM_ALIGN_OF -> {
                                     mutable operands: [|lowered_program|::EmbedMonomial; 2];
                                     operands[0] = |lowered_program|::EmbedMonomial { coeff: 1i64, first: empty_atom, second: value_atom };
                                     operands[1] = |lowered_program|::EmbedMonomial { coeff: 1i64, first: empty_atom, second: align_atom };
                                     let poly: ParsedPoly = ordered_operands(@mutable program.pending_embed_terms, @operands[..]);
-                                    emit_equation(
-                                        owner_is_machine,
-                                        machine_index,
-                                        is_postcondition,
-                                        record_sym,
+                                    emit_context_equation(
+                                        context,
                                         |lowered_program|::EMBED_REL_MOD_ZERO,
                                         |lowered_program|::EMBED_GUARD_NONE,
                                         0u32,
+                                        empty_atom,
                                         poly,
                                         program
                                     )
-                                }
+                                },
+                                context.is_boundary && const_divisor > 0i128 && const_divisor <= 4611686018427387904i128 -> {
+                                    mutable operands: [|lowered_program|::EmbedMonomial; 2];
+                                    operands[0] = |lowered_program|::EmbedMonomial { coeff: 1i64, first: empty_atom, second: value_atom };
+                                    operands[1] = |lowered_program|::EmbedMonomial {
+                                        coeff: const_divisor as i64,
+                                        first: empty_atom,
+                                        second: empty_atom
+                                    };
+                                    let poly: ParsedPoly = ordered_operands(@mutable program.pending_embed_terms, @operands[..]);
+                                    emit_context_equation(
+                                        context,
+                                        |lowered_program|::EMBED_REL_MOD_ZERO,
+                                        |lowered_program|::EMBED_GUARD_NONE,
+                                        0u32,
+                                        empty_atom,
+                                        poly,
+                                        program
+                                    )
+                                },
+                                _ -> false
                             }
                         }
                     }
@@ -1625,31 +1596,13 @@ machine parse_plain_unsigned_term(
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
-    owner_is_machine: bool8,
-    machine_index: u64,
-    is_postcondition: bool8,
-    record_sym: u32,
-    record_subject: u32,
-    generation: u32,
+    context: EmbedParseContext,
     carrier_type: u32,
     allow_unsigned_sub: bool8,
     slot: u64,
     program: @mutable |lowered_program|::LoweredProgram
 ) -> ParsedPoly {
-    let direct_atom: |lowered_program|::EmbedAtom = parse_embed_arg_atom(
-        tables,
-        resolved,
-        typed,
-        prepared,
-        owner_is_machine,
-        machine_index,
-        is_postcondition,
-        record_sym,
-        record_subject,
-        generation,
-        slot,
-        program
-    );
+    let direct_atom: |lowered_program|::EmbedAtom = parse_embed_arg_atom(tables, resolved, typed, prepared, context, slot, program);
     let outcome: ParsedPoly = match direct_atom.kind != |lowered_program|::EMBED_ATOM_NONE {
         true ->
             poly_add_term(
@@ -1668,14 +1621,14 @@ machine parse_plain_unsigned_term(
                 false ->
                     match |exprs|::expr_nodes_get(@tables.expressions, slot) {
                         |exprs|::ExpressionNode::Binary { expression } -> {
-                            let left_idx: u64 = expression.left.arena_index as u64;
-                            let right_idx: u64 = expression.right.arena_index as u64;
-                            match expression.negation || !(expression.operator in |exprs|::BinaryOperator::Subtract) || expression.left.generation != generation
-                                    || expression.right.generation != generation || left_idx == 0u64 || right_idx == 0u64 || left_idx > slot || right_idx > slot
-                                    || left_idx > typed.expr_types.length || right_idx > typed.expr_types.length || |typed_syntax_side_table|::expr_types_get(
+                            let left_index: u64 = expression.left.arena_index as u64;
+                            let right_index: u64 = expression.right.arena_index as u64;
+                            match expression.negation || !(expression.operator in |exprs|::BinaryOperator::Subtract) || expression.left.generation != context.generation
+                                    || expression.right.generation != context.generation || left_index == 0u64 || right_index == 0u64 || left_index > slot
+                                    || right_index > slot || left_index > typed.expr_types.length || right_index > typed.expr_types.length || |typed_syntax_side_table|::expr_types_get(
                                     typed,
-                                    left_idx - 1u64
-                                ) != carrier_type || |typed_syntax_side_table|::expr_types_get(typed, right_idx - 1u64) != carrier_type {
+                                    left_index - 1u64
+                                ) != carrier_type || |typed_syntax_side_table|::expr_types_get(typed, right_index - 1u64) != carrier_type {
                                 true -> ParsedPoly { valid: false, .. },
                                 false -> {
                                     let minuend: |lowered_program|::EmbedAtom = parse_embed_arg_atom(
@@ -1683,13 +1636,8 @@ machine parse_plain_unsigned_term(
                                         resolved,
                                         typed,
                                         prepared,
-                                        owner_is_machine,
-                                        machine_index,
-                                        is_postcondition,
-                                        record_sym,
-                                        record_subject,
-                                        generation,
-                                        left_idx - 1u64,
+                                        context,
+                                        left_index - 1u64,
                                         program
                                     );
                                     let subtrahend: |lowered_program|::EmbedAtom = parse_embed_arg_atom(
@@ -1697,13 +1645,8 @@ machine parse_plain_unsigned_term(
                                         resolved,
                                         typed,
                                         prepared,
-                                        owner_is_machine,
-                                        machine_index,
-                                        is_postcondition,
-                                        record_sym,
-                                        record_subject,
-                                        generation,
-                                        right_idx - 1u64,
+                                        context,
+                                        right_index - 1u64,
                                         program
                                     );
                                     match minuend.kind == |lowered_program|::EMBED_ATOM_NONE || subtrahend.kind == |lowered_program|::EMBED_ATOM_NONE {
@@ -1758,29 +1701,25 @@ machine retain_plain_field_comparison_guarded(
     |dynamic_buffer|::clear::<|lowered_program|::EmbedMonomial>(@mutable program.pending_embed_terms);
     let precondition: bool8 = owner_is_machine && !is_postcondition;
     let is_eq: bool8 = operator in |exprs|::BinaryOperator::Equal;
-    let is_le: bool8 = operator in |exprs|::BinaryOperator::LessOrEqual;
-    let is_ge: bool8 = operator in |exprs|::BinaryOperator::GreaterOrEqual;
-    let is_lt: bool8 = operator in |exprs|::BinaryOperator::Less;
-    let is_gt: bool8 = operator in |exprs|::BinaryOperator::Greater;
-    let outcome: bool8 = match (!is_eq && !is_le && !is_ge && !is_lt && !is_gt) || left_slot >= typed.expr_types.length || right_slot >= typed.expr_types.length
-            || |typed_syntax_side_table|::expr_types_get(typed, left_slot) != |typed_syntax_side_table|::expr_types_get(typed, right_slot) || !is_unsigned_or_address(
+    let is_cmp: bool8 = is_eq || operator in |exprs|::BinaryOperator::LessOrEqual || operator in |exprs|::BinaryOperator::GreaterOrEqual || operator in |exprs|::BinaryOperator::Less
+        || operator in |exprs|::BinaryOperator::Greater;
+    let outcome: bool8 = match !is_cmp || left_slot >= typed.expr_types.length || right_slot >= typed.expr_types.length || |typed_syntax_side_table|::expr_types_get(
+            typed,
+            left_slot
+        ) != |typed_syntax_side_table|::expr_types_get(typed, right_slot) || !is_unsigned_or_address(
             @typed.pool,
             |typed_syntax_side_table|::expr_types_get(typed, left_slot)
         ) {
         true -> false,
         false -> {
             let carrier_type: u32 = |typed_syntax_side_table|::expr_types_get(typed, left_slot);
+            let context: EmbedParseContext = make_owner_context(owner_is_machine, machine_index, is_postcondition, record_sym, record_subject, generation, 0u32);
             let left_poly: ParsedPoly = parse_plain_unsigned_term(
                 tables,
                 resolved,
                 typed,
                 prepared,
-                owner_is_machine,
-                machine_index,
-                is_postcondition,
-                record_sym,
-                record_subject,
-                generation,
+                context,
                 carrier_type,
                 is_eq && !precondition,
                 left_slot,
@@ -1791,51 +1730,13 @@ machine retain_plain_field_comparison_guarded(
                 resolved,
                 typed,
                 prepared,
-                owner_is_machine,
-                machine_index,
-                is_postcondition,
-                record_sym,
-                record_subject,
-                generation,
+                context,
                 carrier_type,
                 is_eq && !precondition,
                 right_slot,
                 program
             );
-            match !left_poly.valid || !right_poly.valid {
-                true -> false,
-                false -> {
-                    let base_diff: ParsedPoly = match is_ge || is_gt {
-                        true -> poly_combine(@mutable program.pending_embed_terms, right_poly, left_poly, -1i64),
-                        false -> poly_combine(@mutable program.pending_embed_terms, left_poly, right_poly, -1i64)
-                    };
-                    let diff: ParsedPoly = match is_lt || is_gt {
-                        true ->
-                            poly_add_term(
-                                @mutable program.pending_embed_terms,
-                                base_diff,
-                                canonical_monomial(1i64, |lowered_program|::EmbedAtom { .. }, |lowered_program|::EmbedAtom { .. })
-                            ),
-                        false -> base_diff
-                    };
-                    let relation: u8 = match is_eq {
-                        true -> |lowered_program|::EMBED_REL_EQ,
-                        false -> |lowered_program|::EMBED_REL_LE
-                    };
-                    emit_equation_guarded(
-                        owner_is_machine,
-                        machine_index,
-                        is_postcondition,
-                        record_sym,
-                        relation,
-                        guard_kind,
-                        guard_field,
-                        guard_atom,
-                        diff,
-                        program
-                    )
-                }
-            }
+            emit_normalized_poly_comparison(context, operator, false, left_poly, right_poly, guard_kind, guard_field, guard_atom, program)
         }
     };
     outcome
@@ -2010,17 +1911,13 @@ public machine retain_plain_ensures_sub_bound(
                                         match a_ty != sub_ty || b_ty != sub_ty {
                                             true -> false,
                                             false -> {
+                                                let context: EmbedParseContext = make_owner_context(true, machine_index, true, 0u32, 0u32, generation, 0u32);
                                                 let a_atom: |lowered_program|::EmbedAtom = parse_embed_arg_atom(
                                                     tables,
                                                     resolved,
                                                     typed,
                                                     prepared,
-                                                    true,
-                                                    machine_index,
-                                                    true,
-                                                    0u32,
-                                                    0u32,
-                                                    generation,
+                                                    context,
                                                     a_slot,
                                                     program
                                                 );
@@ -2029,12 +1926,7 @@ public machine retain_plain_ensures_sub_bound(
                                                     resolved,
                                                     typed,
                                                     prepared,
-                                                    true,
-                                                    machine_index,
-                                                    true,
-                                                    0u32,
-                                                    0u32,
-                                                    generation,
+                                                    context,
                                                     b_slot,
                                                     program
                                                 );
@@ -2064,12 +1956,7 @@ public machine retain_plain_ensures_sub_bound(
                                                                     resolved,
                                                                     typed,
                                                                     prepared,
-                                                                    true,
-                                                                    machine_index,
-                                                                    true,
-                                                                    0u32,
-                                                                    0u32,
-                                                                    generation,
+                                                                    context,
                                                                     bound_slot,
                                                                     program
                                                                 );
@@ -2242,108 +2129,29 @@ machine retain_embed_comparison_guarded(
 ) -> bool8 {
     |dynamic_buffer|::clear::<|lowered_program|::EmbedMonomial>(@mutable program.pending_embed_terms);
     let is_eq: bool8 = operator in |exprs|::BinaryOperator::Equal;
-    let is_le: bool8 = operator in |exprs|::BinaryOperator::LessOrEqual;
-    let is_ge: bool8 = operator in |exprs|::BinaryOperator::GreaterOrEqual;
-    let is_lt: bool8 = operator in |exprs|::BinaryOperator::Less;
-    let is_gt: bool8 = operator in |exprs|::BinaryOperator::Greater;
-    let embed_symbol: u32 = |resolved_syntax_side_table|::find_direct_child_in_namespace(
-        resolved,
-        |resolved_syntax_side_table|::ROOT_SYMBOL,
-        |resolved_syntax_side_table|::lookup_name_id(@resolved.names, "embed"),
-        |resolved_syntax_side_table|::NS_BUILTIN_FUNCTION
-    );
-    let outcome: bool8 = match !is_eq && !is_le && !is_ge && !is_lt && !is_gt {
+    let is_cmp: bool8 = is_eq || operator in |exprs|::BinaryOperator::LessOrEqual || operator in |exprs|::BinaryOperator::GreaterOrEqual || operator in |exprs|::BinaryOperator::Less
+        || operator in |exprs|::BinaryOperator::Greater;
+    let embed_symbol: u32 = lookup_embed_symbol(resolved);
+    let context: EmbedParseContext = make_owner_context(owner_is_machine, machine_index, is_postcondition, record_sym, record_subject, generation, embed_symbol);
+    let outcome: bool8 = match !is_cmp {
         true -> false,
         false ->
-            match is_eq && guard_kind == |lowered_program|::EMBED_GUARD_NONE && (try_mod_zero(
+            match is_eq && guard_kind == |lowered_program|::EMBED_GUARD_NONE && (try_context_mod_zero(
                     tables,
                     resolved,
                     typed,
                     prepared,
-                    owner_is_machine,
-                    machine_index,
-                    is_postcondition,
-                    record_sym,
-                    record_subject,
-                    generation,
-                    embed_symbol,
+                    context,
                     left_slot,
                     right_slot,
                     program
-                ) || try_mod_zero(
-                    tables,
-                    resolved,
-                    typed,
-                    prepared,
-                    owner_is_machine,
-                    machine_index,
-                    is_postcondition,
-                    record_sym,
-                    record_subject,
-                    generation,
-                    embed_symbol,
-                    right_slot,
-                    left_slot,
-                    program
-                )) {
+                ) || try_context_mod_zero(tables, resolved, typed, prepared, context, right_slot, left_slot, program)) {
                 true -> true,
                 false -> {
-                    let lhs: ParsedPoly = parse_embed_poly(
-                        tables,
-                        resolved,
-                        typed,
-                        prepared,
-                        owner_is_machine,
-                        machine_index,
-                        is_postcondition,
-                        record_sym,
-                        record_subject,
-                        generation,
-                        embed_symbol,
-                        left_slot,
-                        (tables.expressions.count +| 1u64) *| 3u64,
-                        program
-                    );
-                    let rhs: ParsedPoly = parse_embed_poly(
-                        tables,
-                        resolved,
-                        typed,
-                        prepared,
-                        owner_is_machine,
-                        machine_index,
-                        is_postcondition,
-                        record_sym,
-                        record_subject,
-                        generation,
-                        embed_symbol,
-                        right_slot,
-                        (tables.expressions.count +| 1u64) *| 3u64,
-                        program
-                    );
-                    let base_diff: ParsedPoly = match is_ge || is_gt {
-                        true -> poly_combine(@mutable program.pending_embed_terms, rhs, lhs, -1i64),
-                        false -> poly_combine(@mutable program.pending_embed_terms, lhs, rhs, -1i64)
-                    };
-                    let diff: ParsedPoly = match is_lt || is_gt {
-                        true -> poly_add_term(@mutable program.pending_embed_terms, base_diff, |lowered_program|::EmbedMonomial { coeff: 1i64,.. }),
-                        false -> base_diff
-                    };
-                    let relation: u8 = match is_eq {
-                        true -> |lowered_program|::EMBED_REL_EQ,
-                        false -> |lowered_program|::EMBED_REL_LE
-                    };
-                    emit_equation_guarded(
-                        owner_is_machine,
-                        machine_index,
-                        is_postcondition,
-                        record_sym,
-                        relation,
-                        guard_kind,
-                        guard_field,
-                        guard_atom,
-                        diff,
-                        program
-                    )
+                    let fuel: u64 = (tables.expressions.count +| 1u64) *| 3u64;
+                    let left_poly: ParsedPoly = parse_embed_poly_with_context(tables, resolved, typed, prepared, context, left_slot, fuel, program);
+                    let right_poly: ParsedPoly = parse_embed_poly_with_context(tables, resolved, typed, prepared, context, right_slot, fuel, program);
+                    emit_normalized_poly_comparison(context, operator, false, left_poly, right_poly, guard_kind, guard_field, guard_atom, program)
                 }
             }
     };
@@ -2426,17 +2234,21 @@ machine parse_atom_zero_guard(
                             match target_slot_one == 0u64 {
                                 true -> absent,
                                 false -> {
-                                    let guard_atom: |lowered_program|::EmbedAtom = parse_embed_arg_atom(
-                                        tables,
-                                        resolved,
-                                        typed,
-                                        prepared,
+                                    let context: EmbedParseContext = make_owner_context(
                                         owner_is_machine,
                                         machine_index,
                                         is_postcondition,
                                         record_sym,
                                         record_subject,
                                         generation,
+                                        0u32
+                                    );
+                                    let guard_atom: |lowered_program|::EmbedAtom = parse_embed_arg_atom(
+                                        tables,
+                                        resolved,
+                                        typed,
+                                        prepared,
+                                        context,
                                         target_slot_one - 1u64,
                                         program
                                     );
@@ -2640,20 +2452,8 @@ machine parse_direct_param(
     slot: u64,
     program: @|lowered_program|::LoweredProgram
 ) -> |lowered_program|::EmbedAtom {
-    let atom: |lowered_program|::EmbedAtom = parse_embed_arg_atom(
-        tables,
-        resolved,
-        typed,
-        prepared,
-        true,
-        machine_index,
-        false,
-        0u32,
-        0u32,
-        generation,
-        slot,
-        program
-    );
+    let context: EmbedParseContext = make_owner_context(true, machine_index, false, 0u32, 0u32, generation, 0u32);
+    let atom: |lowered_program|::EmbedAtom = parse_embed_arg_atom(tables, resolved, typed, prepared, context, slot, program);
     transition atom.kind == |lowered_program|::EMBED_ATOM_PARAM && atom.field == 0u32 {
         true -> atom,
         false -> |lowered_program|::EmbedAtom { .. }
@@ -2840,61 +2640,36 @@ machine match_embed_eq_sum(
         program: @|lowered_program|::LoweredProgram
     ) -> SumEqMatch {
         let none: SumEqMatch = SumEqMatch { .. };
-        let target: |lowered_program|::EmbedAtom = parse_embed_call_atom(
-            tables,
-            resolved,
-            typed,
-            prepared,
-            true,
-            machine_index,
-            false,
-            0u32,
-            0u32,
-            generation,
-            embed_symbol,
-            single_slot,
-            program
-        );
+        let context: EmbedParseContext = make_owner_context(true, machine_index, false, 0u32, 0u32, generation, embed_symbol);
+        let target: |lowered_program|::EmbedAtom = parse_context_embed_call_atom(tables, resolved, typed, prepared, context, single_slot, program);
         let outcome: SumEqMatch = match target.kind != |lowered_program|::EMBED_ATOM_PARAM || target.field != 0u32 || sum_slot >= tables.expressions.nodes.length {
             true -> none,
             false ->
                 match |exprs|::expr_nodes_get(@tables.expressions, sum_slot) {
                     |exprs|::ExpressionNode::Binary { expression } -> {
-                        let a_idx: u64 = expression.left.arena_index as u64;
-                        let second_right_index: u64 = expression.right.arena_index as u64;
+                        let left_index: u64 = expression.left.arena_index as u64;
+                        let right_index: u64 = expression.right.arena_index as u64;
                         match expression.negation || !(expression.operator in |exprs|::BinaryOperator::Add) || expression.left.generation != generation
-                                || expression.right.generation != generation || a_idx == 0u64 || second_right_index == 0u64 || a_idx > sum_slot
-                                || second_right_index > sum_slot {
+                                || expression.right.generation != generation || left_index == 0u64 || right_index == 0u64 || left_index > sum_slot
+                                || right_index > sum_slot {
                             true -> none,
                             false -> {
-                                let first: |lowered_program|::EmbedAtom = parse_embed_call_atom(
+                                let first: |lowered_program|::EmbedAtom = parse_context_embed_call_atom(
                                     tables,
                                     resolved,
                                     typed,
                                     prepared,
-                                    true,
-                                    machine_index,
-                                    false,
-                                    0u32,
-                                    0u32,
-                                    generation,
-                                    embed_symbol,
-                                    a_idx - 1u64,
+                                    context,
+                                    left_index - 1u64,
                                     program
                                 );
-                                let second: |lowered_program|::EmbedAtom = parse_embed_call_atom(
+                                let second: |lowered_program|::EmbedAtom = parse_context_embed_call_atom(
                                     tables,
                                     resolved,
                                     typed,
                                     prepared,
-                                    true,
-                                    machine_index,
-                                    false,
-                                    0u32,
-                                    0u32,
-                                    generation,
-                                    embed_symbol,
-                                    second_right_index - 1u64,
+                                    context,
+                                    right_index - 1u64,
                                     program
                                 );
                                 match first.kind == |lowered_program|::EMBED_ATOM_PARAM && first.field == 0u32 && second.kind == |lowered_program|::EMBED_ATOM_PARAM
@@ -3215,12 +2990,7 @@ machine try_split_or_merge_adj(
     right_slot: u64,
     program: @mutable |lowered_program|::LoweredProgram
 ) -> bool8 {
-    let embed_symbol: u32 = |resolved_syntax_side_table|::find_direct_child_in_namespace(
-        resolved,
-        |resolved_syntax_side_table|::ROOT_SYMBOL,
-        |resolved_syntax_side_table|::lookup_name_id(@resolved.names, "embed"),
-        |resolved_syntax_side_table|::NS_BUILTIN_FUNCTION
-    );
+    let embed_symbol: u32 = lookup_embed_symbol(resolved);
     let outcome: bool8 = match embed_symbol == 0u32 {
         true -> false,
         false -> {
@@ -3532,464 +3302,6 @@ machine parse_boundary_arg_atom(
     outcome
 }
 
-machine parse_boundary_embed_call_atom(
-    tables: @|trees|::SyntaxTreeTables,
-    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
-    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
-    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
-    parameters: |relocation|::PageHandleSpan,
-    member: u32,
-    generation: u32,
-    embed_symbol: u32,
-    slot: u64,
-    program: @|lowered_program|::LoweredProgram
-) -> |lowered_program|::EmbedAtom {
-    let empty: |lowered_program|::EmbedAtom = |lowered_program|::EmbedAtom { .. };
-    let outcome: |lowered_program|::EmbedAtom = match {
-        embed_symbol == 0u32 || slot >= tables.expressions.nodes.length || slot >= resolved.expr_syms.length || slot >= typed.call_targets.length || slot >= typed.expr_types.length ->
-            empty,
-        |resolved_syntax_side_table|::expr_syms_get(resolved, slot) != embed_symbol || (|typed_syntax_side_table|::call_targets_get(typed, slot) != 0u32 && |typed_syntax_side_table|::call_targets_get(typed, slot) != embed_symbol) ->
-            empty,
-        |typed_syntax_side_table|::type_kind(@typed.pool, |typed_syntax_side_table|::expr_types_get(typed, slot)) != |typed_syntax_side_table|::TY_KIND_MATHEMATICAL_INTEGER ->
-            empty,
-        _ ->
-            match |exprs|::expr_nodes_get(@tables.expressions, slot) {
-                |exprs|::ExpressionNode::Call { slot as call_slot } if (call_slot as u64) < tables.expressions.call_expressions.length -> {
-                    let value: |exprs|::TableCallExpression = |exprs|::expr_call_expressions_get(@tables.expressions, call_slot as u64);
-                    let first: u64 = value.arguments.start.arena_index as u64;
-                    match value.receiver.arena_index == 0 && value.machine_arguments.count == 0 && value.lifetime_arguments.count == 0 && value.evidence_arguments.count == 0
-                            && !|semantics|::ack_has_waiting_acknowledgement(value.operational_acknowledgement) && value.arguments.count == 1
-                            && value.arguments.start.generation == generation && first > 0u64 && first <= (tables.expressions.handle_count as u64)
-                            && first <= tables.expressions.expression_handles.length {
-                        false -> empty,
-                        true -> {
-                            let argument_handle: |relocation|::PageHandle = |exprs|::expr_expression_handles_get(@tables.expressions, first - 1u64);
-                            let argument_index: u64 = argument_handle.arena_index as u64;
-                            match argument_handle.generation == generation && argument_index > 0u64 && argument_index <= slot {
-                                false -> empty,
-                                true -> parse_boundary_arg_atom(tables, resolved, typed, prepared, parameters, member, argument_index - 1u64, program)
-                            }
-                        }
-                    }
-                },
-                _ -> empty
-            }
-    };
-    outcome
-}
-
-machine parse_boundary_plain_poly(
-    tables: @|trees|::SyntaxTreeTables,
-    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
-    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
-    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
-    parameters: |relocation|::PageHandleSpan,
-    member: u32,
-    slot: u64,
-    program: @mutable |lowered_program|::LoweredProgram
-) -> ParsedPoly {
-    let invalid: ParsedPoly = ParsedPoly { valid: false, .. };
-    let natural: i128 = natural_const(prepared, slot);
-    let outcome: ParsedPoly = match {
-        natural >= 0i128 && natural <= 4611686018427387904i128 -> {
-            let empty_atom: |lowered_program|::EmbedAtom = |lowered_program|::EmbedAtom { .. };
-            let mono: |lowered_program|::EmbedMonomial = |lowered_program|::EmbedMonomial { coeff: natural as i64, first: empty_atom, second: empty_atom };
-            poly_add_term(@mutable program.pending_embed_terms, ParsedPoly { valid: true,.. }, mono)
-        },
-        natural > 4611686018427387904i128 && natural <= 18446744073709551616i128 -> {
-            let empty_atom: |lowered_program|::EmbedAtom = |lowered_program|::EmbedAtom { .. };
-            let big_atom: |lowered_program|::EmbedAtom = |lowered_program|::embed_atom_big_const(natural);
-            poly_add_term(@mutable program.pending_embed_terms, ParsedPoly { valid: true,.. }, canonical_monomial(1i64, empty_atom, big_atom))
-        },
-        _ -> {
-            let atom: |lowered_program|::EmbedAtom = parse_boundary_arg_atom(tables, resolved, typed, prepared, parameters, member, slot, program);
-            match atom.kind != |lowered_program|::EMBED_ATOM_NONE {
-                true -> {
-                    let empty_atom: |lowered_program|::EmbedAtom = |lowered_program|::EmbedAtom { .. };
-                    poly_add_term(@mutable program.pending_embed_terms, ParsedPoly { valid: true,.. }, canonical_monomial(1i64, empty_atom, atom))
-                },
-                false -> invalid
-            }
-        }
-    };
-    outcome
-}
-
-machine parse_boundary_embed_poly(
-    tables: @|trees|::SyntaxTreeTables,
-    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
-    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
-    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
-    parameters: |relocation|::PageHandleSpan,
-    member: u32,
-    generation: u32,
-    embed_symbol: u32,
-    root_slot: u64,
-    fuel: u64,
-    program: @mutable |lowered_program|::LoweredProgram
-) -> ParsedPoly
-    reaches |virtual_memory|::OsPageMemory
-{
-    let need_stack: u64 = tables.expressions.count +| 1u64;
-    let saved_pending: u64 = program.pending_embed_terms.length;
-    mutable inline_stack: [PolyFrame; INLINE_POLY_STACK];
-    inline_stack[0] = PolyFrame { slot: root_slot, stage: 0u8, .. };
-    let inline_res: PolyEvalOutcome = eval_loop(
-        tables,
-        resolved,
-        typed,
-        prepared,
-        parameters,
-        member,
-        generation,
-        embed_symbol,
-        @mutable inline_stack[..],
-        1u64,
-        ParsedPoly { valid: false, .. },
-        false,
-        fuel,
-        program
-    );
-    let outcome: ParsedPoly = match inline_res.overflow {
-        false -> inline_res.poly,
-        true -> {
-            |dynamic_buffer|::truncate::<|lowered_program|::EmbedMonomial>(@mutable program.pending_embed_terms, saved_pending);
-            match |dynamic_buffer|::allocate_zeroed::<PolyFrame>(need_stack) {
-                |dynamic_buffer|::CreateOutcome::Failed -> ParsedPoly { valid: false, .. },
-                |dynamic_buffer|::CreateOutcome::Ok { buffer as stack_raw } -> {
-                    mutable stack_buf: |dynamic_buffer|::DynamicBuffer<PolyFrame> = move stack_raw;
-                    let stack_slice: @mutable [PolyFrame] = |dynamic_buffer|::as_mut_slice::<PolyFrame>(@mutable stack_buf);
-                    let parsed: ParsedPoly = match stack_slice.length > 0u64 {
-                        false -> ParsedPoly { valid: false, .. },
-                        true -> {
-                            stack_slice[0] = PolyFrame { slot: root_slot, stage: 0u8, .. };
-                            eval_loop(
-                                tables,
-                                resolved,
-                                typed,
-                                prepared,
-                                parameters,
-                                member,
-                                generation,
-                                embed_symbol,
-                                stack_slice,
-                                1u64,
-                                ParsedPoly { valid: false, .. },
-                                false,
-                                fuel,
-                                program
-                            ).poly
-                        }
-                    };
-                    |dynamic_buffer|::release::<PolyFrame>(move stack_buf);
-                    parsed
-                }
-            }
-        }
-    };
-    outcome
-
-    machine eval_leaf(
-        tables: @|trees|::SyntaxTreeTables,
-        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
-        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
-        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
-        parameters: |relocation|::PageHandleSpan,
-        member: u32,
-        generation: u32,
-        embed_symbol: u32,
-        slot: u64,
-        program: @mutable |lowered_program|::LoweredProgram
-    ) -> ParsedPoly {
-        let invalid: ParsedPoly = ParsedPoly { valid: false, .. };
-        let natural: i128 = match is_address_bound_expr(tables, resolved, slot) {
-            true -> 18446744073709551616i128,
-            false -> natural_const(prepared, slot)
-        };
-        let outcome: ParsedPoly = match {
-            natural >= 0i128 && natural <= 4611686018427387904i128 -> {
-                let empty_atom: |lowered_program|::EmbedAtom = |lowered_program|::EmbedAtom { .. };
-                let mono: |lowered_program|::EmbedMonomial = |lowered_program|::EmbedMonomial { coeff: natural as i64, first: empty_atom, second: empty_atom };
-                poly_add_term(@mutable program.pending_embed_terms, ParsedPoly { valid: true,.. }, mono)
-            },
-            natural > 4611686018427387904i128 && natural <= 18446744073709551616i128 -> {
-                let empty_atom: |lowered_program|::EmbedAtom = |lowered_program|::EmbedAtom { .. };
-                let big_atom: |lowered_program|::EmbedAtom = |lowered_program|::embed_atom_big_const(natural);
-                poly_add_term(@mutable program.pending_embed_terms, ParsedPoly { valid: true,.. }, canonical_monomial(1i64, empty_atom, big_atom))
-            },
-            _ -> {
-                let atom: |lowered_program|::EmbedAtom = parse_boundary_embed_call_atom(
-                    tables,
-                    resolved,
-                    typed,
-                    prepared,
-                    parameters,
-                    member,
-                    generation,
-                    embed_symbol,
-                    slot,
-                    program
-                );
-                match atom.kind != |lowered_program|::EMBED_ATOM_NONE {
-                    true -> {
-                        let empty_atom: |lowered_program|::EmbedAtom = |lowered_program|::EmbedAtom { .. };
-                        poly_add_term(@mutable program.pending_embed_terms, ParsedPoly { valid: true,.. }, canonical_monomial(1i64, empty_atom, atom))
-                    },
-                    false ->
-                        match |exprs|::expr_nodes_get(@tables.expressions, slot) {
-                            |exprs|::ExpressionNode::Call { slot as call_slot } if embed_symbol != 0u32 && slot < resolved.expr_syms.length && |resolved_syntax_side_table|::expr_syms_get(resolved, slot) == embed_symbol && (call_slot as u64) < tables.expressions.call_expressions.length -> {
-                                // Unwrap exact checked binary arithmetic inside `embed(a op b)`.
-                                let value: |exprs|::TableCallExpression = |exprs|::expr_call_expressions_get(@tables.expressions, call_slot as u64);
-                                let first: u64 = value.arguments.start.arena_index as u64;
-                                match value.receiver.arena_index == 0 && value.machine_arguments.count == 0 && value.lifetime_arguments.count == 0
-                                        && value.evidence_arguments.count == 0 && value.arguments.count == 1 && value.arguments.start.generation == generation
-                                        && first > 0u64 && first <= (tables.expressions.handle_count as u64) && first <= tables.expressions.expression_handles.length {
-                                    false -> invalid,
-                                    true -> {
-                                        let argument_handle: |relocation|::PageHandle = |exprs|::expr_expression_handles_get(@tables.expressions, first - 1u64);
-                                        let argument_index: u64 = argument_handle.arena_index as u64;
-                                        let arg_slot: u64 = argument_index -| 1u64;
-                                        match argument_handle.generation == generation && argument_index > 0u64 && argument_index <= slot && arg_slot < typed.expr_types.length
-                                                && is_unsigned_or_address(@typed.pool, |typed_syntax_side_table|::expr_types_get(typed, arg_slot)) {
-                                            false -> invalid,
-                                            true ->
-                                                match |exprs|::expr_nodes_get(@tables.expressions, arg_slot) {
-                                                    |exprs|::ExpressionNode::Binary { expression } if !expression.negation && |binary|::written_suffix(expression.policy) == 0u64 -> {
-                                                        let l_idx: u64 = expression.left.arena_index as u64;
-                                                        let r_idx: u64 = expression.right.arena_index as u64;
-                                                        let ok_op: bool8 = expression.operator in |exprs|::BinaryOperator::Add || expression.operator in |exprs|::BinaryOperator::Subtract
-                                                            || expression.operator in |exprs|::BinaryOperator::Multiply;
-                                                        match ok_op && expression.left.generation == generation && expression.right.generation == generation
-                                                                && l_idx > 0u64 && r_idx > 0u64 && l_idx <= arg_slot && r_idx <= arg_slot {
-                                                            false -> invalid,
-                                                            true -> {
-                                                                let lp: ParsedPoly = parse_boundary_plain_poly(
-                                                                    tables,
-                                                                    resolved,
-                                                                    typed,
-                                                                    prepared,
-                                                                    parameters,
-                                                                    member,
-                                                                    l_idx - 1u64,
-                                                                    program
-                                                                );
-                                                                let rp: ParsedPoly = parse_boundary_plain_poly(
-                                                                    tables,
-                                                                    resolved,
-                                                                    typed,
-                                                                    prepared,
-                                                                    parameters,
-                                                                    member,
-                                                                    r_idx - 1u64,
-                                                                    program
-                                                                );
-                                                                match {
-                                                                    expression.operator in |exprs|::BinaryOperator::Add ->
-                                                                        poly_combine(@mutable program.pending_embed_terms, lp, rp, 1i64),
-                                                                    expression.operator in |exprs|::BinaryOperator::Subtract ->
-                                                                        poly_combine(@mutable program.pending_embed_terms, lp, rp, -1i64),
-                                                                    _ -> poly_multiply(@mutable program.pending_embed_terms, lp, rp)
-                                                                }
-                                                            }
-                                                        }
-                                                    },
-                                                    _ -> invalid
-                                                }
-                                        }
-                                    }
-                                }
-                            },
-                            _ -> invalid
-                        }
-                }
-            }
-        };
-        outcome
-    }
-
-    machine try_push_binary(
-        tables: @|trees|::SyntaxTreeTables,
-        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
-        generation: u32,
-        slot: u64,
-        stack: @mutable [PolyFrame],
-        top: u64
-    ) -> bool8
-        requires top > 0u64 && top <= stack.length && slot < tables.expressions.nodes.length && slot < typed.expr_types.length
-    {
-        let is_math_int: bool8 = |typed_syntax_side_table|::type_kind(@typed.pool, |typed_syntax_side_table|::expr_types_get(typed, slot)) == |typed_syntax_side_table|::TY_KIND_MATHEMATICAL_INTEGER;
-        let outcome: bool8 = match !is_math_int {
-            true -> false,
-            false ->
-                match |exprs|::expr_nodes_get(@tables.expressions, slot) {
-                    |exprs|::ExpressionNode::Binary { expression } -> {
-                        let left_index: u64 = expression.left.arena_index as u64;
-                        let right_index: u64 = expression.right.arena_index as u64;
-                        let supported: bool8 = expression.operator in |exprs|::BinaryOperator::Add || expression.operator in |exprs|::BinaryOperator::Subtract
-                            || expression.operator in |exprs|::BinaryOperator::Multiply;
-                        match expression.negation || !supported || expression.left.generation != generation || expression.right.generation != generation
-                                || left_index == 0u64 || right_index == 0u64 || left_index > slot || right_index > slot || top >= stack.length {
-                            true -> false,
-                            false -> {
-                                stack[top - 1u64].stage = 1u8;
-                                stack[top - 1u64].op = expression.operator;
-                                stack[top - 1u64].right_slot = right_index - 1u64;
-                                stack[top] = PolyFrame { slot: left_index - 1u64, stage: 0u8, .. };
-                                true
-                            }
-                        }
-                    },
-                    _ -> false
-                }
-        };
-        outcome
-    }
-
-    machine eval_loop(
-        tables: @|trees|::SyntaxTreeTables,
-        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
-        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
-        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
-        parameters: |relocation|::PageHandleSpan,
-        member: u32,
-        generation: u32,
-        embed_symbol: u32,
-        stack: @mutable [PolyFrame],
-        top: u64,
-        returned: ParsedPoly,
-        has_return: bool8,
-        fuel: u64,
-        program: @mutable |lowered_program|::LoweredProgram
-    ) -> PolyEvalOutcome
-        requires top <= stack.length
-        terminates by fuel
-    {
-        let invalid: ParsedPoly = ParsedPoly { valid: false, .. };
-        let fail: PolyEvalOutcome = PolyEvalOutcome { poly: invalid, overflow: false };
-        let overflow: PolyEvalOutcome = PolyEvalOutcome { poly: invalid, overflow: true };
-        let outcome: PolyEvalOutcome = match {
-            fuel == 0u64 -> fail,
-            has_return && top == 0u64 -> PolyEvalOutcome { poly: returned, overflow: false },
-            has_return -> {
-                let frame: PolyFrame = stack[top - 1u64];
-                match !returned.valid {
-                    true -> fail,
-                    false ->
-                        match frame.stage == 1u8 {
-                            true -> {
-                                stack[top - 1u64].stage = 2u8;
-                                stack[top - 1u64].lhs = returned;
-                                match top >= stack.length {
-                                    true -> overflow,
-                                    false -> {
-                                        stack[top] = PolyFrame { slot: frame.right_slot, stage: 0u8, .. };
-                                        eval_loop(
-                                            tables,
-                                            resolved,
-                                            typed,
-                                            prepared,
-                                            parameters,
-                                            member,
-                                            generation,
-                                            embed_symbol,
-                                            stack,
-                                            top + 1u64,
-                                            invalid,
-                                            false,
-                                            fuel - 1u64,
-                                            program
-                                        )
-                                    }
-                                }
-                            },
-                            false -> {
-                                let raw_result: ParsedPoly = match {
-                                    frame.op in |exprs|::BinaryOperator::Add -> poly_combine(@mutable program.pending_embed_terms, frame.lhs, returned, 1i64),
-                                    frame.op in |exprs|::BinaryOperator::Subtract ->
-                                        poly_combine(@mutable program.pending_embed_terms, frame.lhs, returned, -1i64),
-                                    frame.op in |exprs|::BinaryOperator::Multiply -> poly_multiply(@mutable program.pending_embed_terms, frame.lhs, returned),
-                                    _ -> ParsedPoly { valid: false, .. }
-                                };
-                                let combined: ParsedPoly = compact_poly(@mutable program.pending_embed_terms, frame.lhs.start, raw_result);
-                                eval_loop(
-                                    tables,
-                                    resolved,
-                                    typed,
-                                    prepared,
-                                    parameters,
-                                    member,
-                                    generation,
-                                    embed_symbol,
-                                    stack,
-                                    top - 1u64,
-                                    combined,
-                                    true,
-                                    fuel - 1u64,
-                                    program
-                                )
-                            }
-                        }
-                }
-            },
-            top == 0u64 -> fail,
-            _ -> {
-                let slot: u64 = stack[top - 1u64].slot;
-                match slot >= tables.expressions.nodes.length || slot >= typed.expr_types.length {
-                    true -> fail,
-                    false -> {
-                        let leaf: ParsedPoly = eval_leaf(tables, resolved, typed, prepared, parameters, member, generation, embed_symbol, slot, program);
-                        match leaf.valid {
-                            true ->
-                                eval_loop(
-                                    tables,
-                                    resolved,
-                                    typed,
-                                    prepared,
-                                    parameters,
-                                    member,
-                                    generation,
-                                    embed_symbol,
-                                    stack,
-                                    top - 1u64,
-                                    leaf,
-                                    true,
-                                    fuel - 1u64,
-                                    program
-                                ),
-                            false ->
-                                match top >= stack.length {
-                                    true -> overflow,
-                                    false ->
-                                        match try_push_binary(tables, typed, generation, slot, stack, top) {
-                                            true ->
-                                                eval_loop(
-                                                    tables,
-                                                    resolved,
-                                                    typed,
-                                                    prepared,
-                                                    parameters,
-                                                    member,
-                                                    generation,
-                                                    embed_symbol,
-                                                    stack,
-                                                    top + 1u64,
-                                                    invalid,
-                                                    false,
-                                                    fuel - 1u64,
-                                                    program
-                                                ),
-                                            false -> fail
-                                        }
-                                }
-                        }
-                    }
-                }
-            }
-        };
-        outcome
-    }
-}
-
 machine emit_boundary_equation(
     member: u32,
     clause_id: u32,
@@ -4019,98 +3331,6 @@ machine emit_boundary_equation(
     }
 }
 
-machine try_boundary_mod_zero(
-    tables: @|trees|::SyntaxTreeTables,
-    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
-    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
-    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
-    parameters: |relocation|::PageHandleSpan,
-    member: u32,
-    clause_id: u32,
-    branch_id: u32,
-    generation: u32,
-    embed_symbol: u32,
-    mod_slot: u64,
-    zero_slot: u64,
-    program: @mutable |lowered_program|::LoweredProgram
-) -> bool8 {
-    let outcome: bool8 = match natural_const(prepared, zero_slot) != 0i128 || mod_slot >= tables.expressions.nodes.length {
-        true -> false,
-        false ->
-            match |exprs|::expr_nodes_get(@tables.expressions, mod_slot) {
-                |exprs|::ExpressionNode::Binary { expression } -> {
-                    let left_index: u64 = expression.left.arena_index as u64;
-                    let right_index: u64 = expression.right.arena_index as u64;
-                    match expression.negation || !(expression.operator in |exprs|::BinaryOperator::Modulo) || expression.left.generation != generation
-                            || expression.right.generation != generation || left_index == 0u64 || right_index == 0u64 || left_index > mod_slot
-                            || right_index > mod_slot {
-                        true -> false,
-                        false -> {
-                            let embed_val: |lowered_program|::EmbedAtom = parse_boundary_embed_call_atom(
-                                tables,
-                                resolved,
-                                typed,
-                                prepared,
-                                parameters,
-                                member,
-                                generation,
-                                embed_symbol,
-                                left_index - 1u64,
-                                program
-                            );
-                            let value_atom: |lowered_program|::EmbedAtom = match embed_val.kind != |lowered_program|::EMBED_ATOM_NONE {
-                                true -> embed_val,
-                                false -> parse_boundary_arg_atom(tables, resolved, typed, prepared, parameters, member, left_index - 1u64, program)
-                            };
-                            let embed_align: |lowered_program|::EmbedAtom = parse_boundary_embed_call_atom(
-                                tables,
-                                resolved,
-                                typed,
-                                prepared,
-                                parameters,
-                                member,
-                                generation,
-                                embed_symbol,
-                                right_index - 1u64,
-                                program
-                            );
-                            let align_atom: |lowered_program|::EmbedAtom = match embed_align.kind != |lowered_program|::EMBED_ATOM_NONE {
-                                true -> embed_align,
-                                false -> parse_boundary_arg_atom(tables, resolved, typed, prepared, parameters, member, right_index - 1u64, program)
-                            };
-                            let const_divisor: i128 = natural_const(prepared, right_index - 1u64);
-                            let empty_atom: |lowered_program|::EmbedAtom = |lowered_program|::EmbedAtom { .. };
-                            match {
-                                value_atom.kind == |lowered_program|::EMBED_ATOM_NONE -> false,
-                                align_atom.kind == |lowered_program|::EMBED_ATOM_ALIGN_OF -> {
-                                    mutable operands: [|lowered_program|::EmbedMonomial; 2];
-                                    operands[0] = |lowered_program|::EmbedMonomial { coeff: 1i64, first: empty_atom, second: value_atom };
-                                    operands[1] = |lowered_program|::EmbedMonomial { coeff: 1i64, first: empty_atom, second: align_atom };
-                                    let poly: ParsedPoly = ordered_operands(@mutable program.pending_embed_terms, @operands[..]);
-                                    emit_boundary_equation(member, clause_id, branch_id, |lowered_program|::EMBED_REL_MOD_ZERO, poly, program)
-                                },
-                                const_divisor > 0i128 && const_divisor <= 4611686018427387904i128 -> {
-                                    mutable operands: [|lowered_program|::EmbedMonomial; 2];
-                                    operands[0] = |lowered_program|::EmbedMonomial { coeff: 1i64, first: empty_atom, second: value_atom };
-                                    operands[1] = |lowered_program|::EmbedMonomial {
-                                        coeff: const_divisor as i64,
-                                        first: empty_atom,
-                                        second: empty_atom
-                                    };
-                                    let poly: ParsedPoly = ordered_operands(@mutable program.pending_embed_terms, @operands[..]);
-                                    emit_boundary_equation(member, clause_id, branch_id, |lowered_program|::EMBED_REL_MOD_ZERO, poly, program)
-                                },
-                                _ -> false
-                            }
-                        }
-                    }
-                },
-                _ -> false
-            }
-    };
-    outcome
-}
-
 machine retain_boundary_embed_comparison_tagged(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
@@ -4128,45 +3348,19 @@ machine retain_boundary_embed_comparison_tagged(
 ) -> bool8 {
     |dynamic_buffer|::clear::<|lowered_program|::EmbedMonomial>(@mutable program.pending_embed_terms);
     let is_eq: bool8 = operator in |exprs|::BinaryOperator::Equal;
-    let is_ne: bool8 = operator in |exprs|::BinaryOperator::NotEqual;
-    let is_le: bool8 = operator in |exprs|::BinaryOperator::LessOrEqual;
-    let is_ge: bool8 = operator in |exprs|::BinaryOperator::GreaterOrEqual;
-    let is_lt: bool8 = operator in |exprs|::BinaryOperator::Less;
-    let is_gt: bool8 = operator in |exprs|::BinaryOperator::Greater;
-    let embed_symbol: u32 = |resolved_syntax_side_table|::find_direct_child_in_namespace(
-        resolved,
-        |resolved_syntax_side_table|::ROOT_SYMBOL,
-        |resolved_syntax_side_table|::lookup_name_id(@resolved.names, "embed"),
-        |resolved_syntax_side_table|::NS_BUILTIN_FUNCTION
-    );
-    let outcome: bool8 = match !is_eq && !is_ne && !is_le && !is_ge && !is_lt && !is_gt {
+    let is_cmp: bool8 = is_eq || operator in |exprs|::BinaryOperator::NotEqual || operator in |exprs|::BinaryOperator::LessOrEqual || operator in |exprs|::BinaryOperator::GreaterOrEqual
+        || operator in |exprs|::BinaryOperator::Less || operator in |exprs|::BinaryOperator::Greater;
+    let embed_symbol: u32 = lookup_embed_symbol(resolved);
+    let context: EmbedParseContext = make_boundary_context(parameters, member, clause_id, branch_id, generation, embed_symbol);
+    let outcome: bool8 = match !is_cmp {
         true -> false,
         false ->
-            match is_eq && (try_boundary_mod_zero(
+            match is_eq && (try_context_mod_zero(tables, resolved, typed, prepared, context, left_slot, right_slot, program) || try_context_mod_zero(
                     tables,
                     resolved,
                     typed,
                     prepared,
-                    parameters,
-                    member,
-                    clause_id,
-                    branch_id,
-                    generation,
-                    embed_symbol,
-                    left_slot,
-                    right_slot,
-                    program
-                ) || try_boundary_mod_zero(
-                    tables,
-                    resolved,
-                    typed,
-                    prepared,
-                    parameters,
-                    member,
-                    clause_id,
-                    branch_id,
-                    generation,
-                    embed_symbol,
+                    context,
                     right_slot,
                     left_slot,
                     program
@@ -4174,37 +3368,13 @@ machine retain_boundary_embed_comparison_tagged(
                 true -> true,
                 false -> {
                     |dynamic_buffer|::clear::<|lowered_program|::EmbedMonomial>(@mutable program.pending_embed_terms);
-                    let lhs_embed: ParsedPoly = parse_boundary_embed_poly(
-                        tables,
-                        resolved,
-                        typed,
-                        prepared,
-                        parameters,
-                        member,
-                        generation,
-                        embed_symbol,
-                        left_slot,
-                        (tables.expressions.count +| 1u64) *| 3u64,
-                        program
-                    );
-                    let rhs_embed: ParsedPoly = match lhs_embed.valid {
-                        true ->
-                            parse_boundary_embed_poly(
-                                tables,
-                                resolved,
-                                typed,
-                                prepared,
-                                parameters,
-                                member,
-                                generation,
-                                embed_symbol,
-                                right_slot,
-                                (tables.expressions.count +| 1u64) *| 3u64,
-                                program
-                            ),
+                    let fuel: u64 = (tables.expressions.count +| 1u64) *| 3u64;
+                    let left_embed: ParsedPoly = parse_embed_poly_with_context(tables, resolved, typed, prepared, context, left_slot, fuel, program);
+                    let right_embed: ParsedPoly = match left_embed.valid {
+                        true -> parse_embed_poly_with_context(tables, resolved, typed, prepared, context, right_slot, fuel, program),
                         false -> ParsedPoly { valid: false, .. }
                     };
-                    let both_embed: bool8 = lhs_embed.valid && rhs_embed.valid;
+                    let both_embed: bool8 = left_embed.valid && right_embed.valid;
                     let member_slot: u64 = (member as u64) -| 1u64;
                     let member_parent: u32 = match member > 0u32 && member_slot < resolved.symbol_parent.length {
                         true -> |resolved_syntax_side_table|::symbol_parent_get(resolved, member_slot),
@@ -4214,46 +3384,31 @@ machine retain_boundary_embed_comparison_tagged(
                         resolved,
                         (member_parent as u64) - 1u64
                     ) == |resolved_syntax_side_table|::KIND_TRAIT;
-                    let lhs: ParsedPoly = match {
-                        both_embed -> lhs_embed,
+                    let left_poly: ParsedPoly = match {
+                        both_embed -> left_embed,
                         is_trait_member -> ParsedPoly { valid: false, .. },
                         _ -> {
                             |dynamic_buffer|::clear::<|lowered_program|::EmbedMonomial>(@mutable program.pending_embed_terms);
-                            parse_boundary_plain_poly(tables, resolved, typed, prepared, parameters, member, left_slot, program)
+                            parse_context_arg_poly_leaf(tables, resolved, typed, prepared, context, left_slot, program)
                         }
                     };
-                    let rhs: ParsedPoly = match {
-                        both_embed -> rhs_embed,
+                    let right_poly: ParsedPoly = match {
+                        both_embed -> right_embed,
                         is_trait_member -> ParsedPoly { valid: false, .. },
-                        lhs.valid -> parse_boundary_plain_poly(tables, resolved, typed, prepared, parameters, member, right_slot, program),
+                        left_poly.valid -> parse_context_arg_poly_leaf(tables, resolved, typed, prepared, context, right_slot, program),
                         _ -> ParsedPoly { valid: false, .. }
                     };
-                    match !lhs.valid || !rhs.valid {
-                        true -> false,
-                        false ->
-                            match is_ne {
-                                true -> {
-                                    let diff: ParsedPoly = poly_combine(@mutable program.pending_embed_terms, lhs, rhs, -1i64);
-                                    emit_boundary_equation(member, clause_id, branch_id, |lowered_program|::EMBED_REL_NEQ, diff, program)
-                                },
-                                false -> {
-                                    let base_diff: ParsedPoly = match is_ge || is_gt {
-                                        true -> poly_combine(@mutable program.pending_embed_terms, rhs, lhs, -1i64),
-                                        false -> poly_combine(@mutable program.pending_embed_terms, lhs, rhs, -1i64)
-                                    };
-                                    let diff: ParsedPoly = match is_lt || is_gt {
-                                        true ->
-                                            poly_add_term(@mutable program.pending_embed_terms, base_diff, |lowered_program|::EmbedMonomial { coeff: 1i64,.. }),
-                                        false -> base_diff
-                                    };
-                                    let relation: u8 = match is_eq {
-                                        true -> |lowered_program|::EMBED_REL_EQ,
-                                        false -> |lowered_program|::EMBED_REL_LE
-                                    };
-                                    emit_boundary_equation(member, clause_id, branch_id, relation, diff, program)
-                                }
-                            }
-                    }
+                    emit_normalized_poly_comparison(
+                        context,
+                        operator,
+                        true,
+                        left_poly,
+                        right_poly,
+                        |lowered_program|::EMBED_GUARD_NONE,
+                        0u32,
+                        |lowered_program|::EmbedAtom { .. },
+                        program
+                    )
                 }
             }
     };
