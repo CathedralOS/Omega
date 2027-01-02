@@ -11199,7 +11199,7 @@ machine check_package_with_dependencies(
         child_packages: @mutable |packages|::ClosureBuffers
     ) -> bool8
         requires prefix_length < end && end <= project.product.path.length && start <= total && total <= subject_bytes.length
-        reaches |process|::ProcessArguments + |process|::StandardError + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration
+        reaches |core_wait|::WaitWake + |process|::ProcessArguments + |process|::StandardError + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration
         blocks?
         terminates?
         crashes? Trap
