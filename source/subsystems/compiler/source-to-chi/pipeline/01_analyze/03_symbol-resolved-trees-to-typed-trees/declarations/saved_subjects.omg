@@ -270,7 +270,7 @@ public machine predicate_field(
                             ),
                         true -> {
                             let variant: u32 = |symbols|::symbol_parent_get(resolved, field_id - 1);
-                            match guarded_read(table, resolved, typed, predicate, read, active_subject, is_result_subject, variant, true) {
+                            match guarded_read(table, resolved, typed, predicate, read, active_subject, is_result_subject, variant) {
                                 true -> field,
                                 false -> 0
                             }
@@ -362,8 +362,7 @@ machine guarded_variant_field(
                 read,
                 subject,
                 by_result,
-                |symbols|::symbol_parent_get(resolved, candidate_slot),
-                false
+                |symbols|::symbol_parent_get(resolved, candidate_slot)
             );
             match guarded && found != |symbols|::SYMBOL_NONE {
                 true -> |symbols|::SYMBOL_NONE,
@@ -424,7 +423,6 @@ data PayloadRead [copy] {
     subject: u32;
     by_result: bool8;
     variant: u32;
-    unique_name: bool8;
 }
 
 // For one competing case, record which outcomes exclude it and whether
@@ -448,15 +446,13 @@ machine guarded_read(
     read: |relocation|::PageHandle,
     subject: u32,
     by_result: bool8,
-    variant: u32,
-    unique_name: bool8
+    variant: u32
 ) -> bool8 {
     let payload: PayloadRead = PayloadRead {
         handle: read,
         subject: subject,
         by_result: by_result,
-        variant: variant,
-        unique_name: unique_name
+        variant: variant
     };
     let last: u64 = slot(root, 0);
     let outcome: bool8 = match last < table.count && last < |exprs|::EXPRESSION_SLOT_LIMIT && variant > 0 && variant <= resolved.symbol_count
@@ -498,8 +494,8 @@ machine guarded_read(
         collect(table, resolved, typed, payload, 0, rows, 0, last);
         let outcome: bool8 = match {
             !rows[last].unguarded -> rows[last].guarded,
-            // Shared names require an explicit positive case selection.
-            !payload.unique_name -> false,
+            // Refuting every competing declared case proves `payload.variant`
+            // active even when another refuted case declares a same-named field.
             _ -> {
                 let owner: u32 = |symbols|::symbol_parent_get(resolved, (payload.variant - 1) as u64);
                 exclude(table, resolved, typed, payload, rows, last, owner, 0, false, resolved.symbol_count)
@@ -584,6 +580,40 @@ machine guarded_read(
                                     unguarded: rows[operand].unguarded,
                                     ..
                                 }
+                        }
+                    },
+                    |exprs|::ExpressionNode::Cast { slot as cast_slot } if (cast_slot as u64) < table.cast_expressions.length -> {
+                        let value_handle: |relocation|::PageHandle = |exprs|::expr_cast_expressions_get(table, cast_slot as u64).value;
+                        let operand: u64 = slot(value_handle, 0);
+                        match value_handle.generation == payload.handle.generation && operand < index {
+                            false -> empty,
+                            true -> Guard {
+                                    guarded: rows[operand].guarded,
+                                    unguarded: rows[operand].unguarded,
+                                    ..
+                                }
+                        }
+                    },
+                    |exprs|::ExpressionNode::Borrow { expression } -> {
+                        let operand: u64 = slot(expression.target, 0);
+                        match expression.target.generation == payload.handle.generation && operand < index {
+                            false -> empty,
+                            true -> Guard {
+                                    guarded: rows[operand].guarded,
+                                    unguarded: rows[operand].unguarded,
+                                    ..
+                                }
+                        }
+                    },
+                    |exprs|::ExpressionNode::Indexed { expression } -> {
+                        let coll_slot: u64 = slot(expression.collection, 0);
+                        let idx_slot: u64 = slot(expression.index, 0);
+                        let coll_ok: bool8 = expression.collection.generation == payload.handle.generation && coll_slot < index;
+                        let idx_ok: bool8 = expression.index.generation == payload.handle.generation && idx_slot < index;
+                        Guard {
+                            guarded: (coll_ok && rows[coll_slot].guarded) || (idx_ok && rows[idx_slot].guarded),
+                            unguarded: (coll_ok && rows[coll_slot].unguarded) || (idx_ok && rows[idx_slot].unguarded),
+                            ..
                         }
                     },
                     |exprs|::ExpressionNode::Unary { expression } -> {

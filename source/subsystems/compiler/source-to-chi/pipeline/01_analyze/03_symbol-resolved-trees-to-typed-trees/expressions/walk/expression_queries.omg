@@ -133,12 +133,13 @@ machine comparison_operator(
     spelling >= |semantics|::OP_EQUAL && spelling <= |semantics|::OP_GREATER_EQUAL
 }
 
-// Only intrinsic truths can acquire a destination width. A block forwards
-// that choice through its own page's still-uncommitted boolean tail.
+// Only intrinsic truths can acquire a destination width. Blocks and matches
+// forward that choice through still-uncommitted boolean tails and arms.
 data TruthSource [copy] {
     case Fixed;
     case Intrinsic;
     case Block(tail: |relocation|::PageHandle);
+    case Match(arms: |relocation|::PageHandleSpan);
 }
 
 machine truth_source(
@@ -174,39 +175,104 @@ machine truth_source(
                         true -> TruthSource::Block { tail: value.tail },
                         false -> TruthSource::Fixed
                     },
+                |exprs|::ExpressionNode::Match { value } ->
+                    match value.arms.count > 0u32 && value.arms.start.arena_index > 0u32 && value.arms.start.generation == handle.generation && (value.arms.start.arena_index as u64) <= tables.expressions.arms.length
+                            && (value.arms.count as u64) <= tables.expressions.arms.length - ((value.arms.start.arena_index as u64) - 1u64) {
+                        true -> TruthSource::Match { arms: value.arms },
+                        false -> TruthSource::Fixed
+                    },
                 _ -> TruthSource::Fixed
             }
     };
     outcome
 }
 
-// Candidate selection observes the chain without committing any width.
-// An acyclic chain cannot visit more expressions than its page contains.
+// Candidate selection observes the chain/tree without committing any width.
+// An acyclic expression tree cannot visit more expressions than its page contains.
 machine fresh_truth(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     handle: |relocation|::PageHandle,
     typed: @|typed_syntax_side_table|::TypedSyntaxSideTable
 ) -> bool8 {
-    observe(tables, resolved, handle, typed, tables.expressions.count)
+    mutable work: [|relocation|::PageHandle; 64];
+    work[0] = handle;
+    observe(tables, resolved, @mutable work, 1u64, false, typed, tables.expressions.count)
+
+    machine push_match_arms(
+        tables: @|trees|::SyntaxTreeTables,
+        base: u64,
+        offset: u64,
+        count: u64,
+        expected_generation: u32,
+        work: @mutable [|relocation|::PageHandle; 64],
+        top: u64,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable
+    ) -> u64
+        requires offset <= count && base <= tables.expressions.arms.length && count <= tables.expressions.arms.length - base && top <= 64u64
+        terminates by count - offset
+    {
+        let outcome: u64 = match offset == count {
+            true -> top,
+            false -> {
+                let arm_value: |relocation|::PageHandle = |exprs|::expr_arms_get(@tables.expressions, base + offset).value;
+                let arm_type: u32 = get_expr_type(typed, arm_value);
+                match {
+                    arm_value.arena_index == 0u32 || arm_value.generation != expected_generation -> 65u64,
+                    |typed_syntax_side_table|::is_never_type(typed, arm_type) ->
+                        push_match_arms(tables, base, offset + 1u64, count, expected_generation, work, top, typed),
+                    arm_type == |typed_syntax_side_table|::TYPE_BOOL && top < 64u64 -> {
+                        work[top] = arm_value;
+                        push_match_arms(tables, base, offset + 1u64, count, expected_generation, work, top + 1u64, typed)
+                    },
+                    _ -> 65u64
+                }
+            }
+        };
+        outcome
+    }
 
     machine observe(
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
-        handle: |relocation|::PageHandle,
+        work: @mutable [|relocation|::PageHandle; 64],
+        top: u64,
+        saw_truth: bool8,
         typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
         remaining: u64
     ) -> bool8
+        requires top <= 64u64
         terminates by remaining
     {
-        let outcome: bool8 = match truth_source(tables, resolved, handle, typed) {
-            TruthSource::Fixed -> false,
-            TruthSource::Intrinsic -> true,
-            TruthSource::Block { tail } ->
-                match remaining > 1 {
-                    true -> observe(tables, resolved, tail, typed, remaining - 1),
-                    false -> false
+        let outcome: bool8 = match {
+            top == 0u64 -> saw_truth,
+            remaining == 0u64 -> false,
+            _ -> {
+                let next_top: u64 = top - 1u64;
+                let current: |relocation|::PageHandle = work[next_top];
+                match truth_source(tables, resolved, current, typed) {
+                    TruthSource::Fixed -> false,
+                    TruthSource::Intrinsic -> observe(tables, resolved, work, next_top, true, typed, remaining - 1u64),
+                    TruthSource::Block { tail } -> {
+                        work[next_top] = tail;
+                        observe(tables, resolved, work, next_top + 1u64, saw_truth, typed, remaining - 1u64)
+                    },
+                    TruthSource::Match { arms } -> {
+                        let base: u64 = (arms.start.arena_index as u64) -| 1u64;
+                        let count: u64 = arms.count as u64;
+                        match arms.start.arena_index > 0u32 && base <= tables.expressions.arms.length && count <= tables.expressions.arms.length - base {
+                            false -> false,
+                            true -> {
+                                let pushed_top: u64 = push_match_arms(tables, base, 0u64, count, current.generation, work, next_top, typed);
+                                match pushed_top <= 64u64 {
+                                    true -> observe(tables, resolved, work, pushed_top, saw_truth, typed, remaining - 1u64),
+                                    false -> false
+                                }
+                            }
+                        }
+                    }
                 }
+            }
         };
         outcome
     }

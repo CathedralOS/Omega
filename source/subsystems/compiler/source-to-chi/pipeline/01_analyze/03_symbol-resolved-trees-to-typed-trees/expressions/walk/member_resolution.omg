@@ -696,8 +696,9 @@ public data VariantNarrowInline [copy] {
 }
 
 // Return true when `!(handle)` can establish at least one variant membership
-// narrowing via De Morgan over builtin `||` and builtin `!`.
-// Fails closed on conjunctions (`&&`), positive memberships, and all other forms.
+// narrowing via De Morgan over builtin `||`, builtin `!`, or a negated
+// membership test on a two-case sum. Fails closed on conjunctions (`&&`) and
+// all other forms.
 machine has_negated_variant_membership_candidate(
     table: @|exprs|::ExpressionTable,
     handle: |relocation|::PageHandle
@@ -710,6 +711,7 @@ machine has_negated_variant_membership_candidate(
                 false -> false,
                 true ->
                     match |exprs|::expr_nodes_get(table, fast_slot) {
+                        |exprs|::ExpressionNode::Membership { .. } -> true,
                         |exprs|::ExpressionNode::Unary { expression } ->
                             match expression.operator {
                                 |exprs|::UnaryOperator::LogicalNot -> has_variant_membership_candidate(table, expression.operand),
@@ -747,7 +749,6 @@ machine has_negated_variant_membership_candidate(
                         |exprs|::ExpressionNode::Indexed { .. } -> false,
                         |exprs|::ExpressionNode::ArrayLiteral { .. } -> false,
                         |exprs|::ExpressionNode::Range { .. } -> false,
-                        |exprs|::ExpressionNode::Membership { .. } -> false,
                         |exprs|::ExpressionNode::Block { .. } -> false,
                         |exprs|::ExpressionNode::Match { .. } -> false,
                         |exprs|::ExpressionNode::RequirementBinding { .. } -> false,
@@ -780,6 +781,7 @@ machine has_negated_variant_membership_candidate(
                             false -> false,
                             true ->
                                 match |exprs|::expr_nodes_get(table, slot) {
+                                    |exprs|::ExpressionNode::Membership { .. } -> true,
                                     |exprs|::ExpressionNode::Unary { expression } ->
                                         match expression.operator {
                                             |exprs|::UnaryOperator::LogicalNot -> has_variant_membership_candidate(table, expression.operand),
@@ -810,7 +812,6 @@ machine has_negated_variant_membership_candidate(
                                     |exprs|::ExpressionNode::Indexed { .. } -> false,
                                     |exprs|::ExpressionNode::ArrayLiteral { .. } -> false,
                                     |exprs|::ExpressionNode::Range { .. } -> false,
-                                    |exprs|::ExpressionNode::Membership { .. } -> false,
                                     |exprs|::ExpressionNode::Block { .. } -> false,
                                     |exprs|::ExpressionNode::Match { .. } -> false,
                                     |exprs|::ExpressionNode::RequirementBinding { .. } -> false,
@@ -976,6 +977,23 @@ machine pop_conjunction_handle(
     outcome
 }
 
+machine is_direct_membership_expr(
+    table: @|exprs|::ExpressionTable,
+    handle: |relocation|::PageHandle
+) -> bool8 {
+    let outcome: bool8 = match handle.arena_index == 0u32 {
+        true -> false,
+        false -> {
+            let slot: u64 = (handle.arena_index - 1u32) as u64;
+            match slot < table.count && slot < table.nodes.length {
+                false -> false,
+                true -> |exprs|::expr_nodes_get(table, slot) in |exprs|::ExpressionNode::Membership
+            }
+        }
+    };
+    outcome
+}
+
 // Syntactic pre-check so guards and conjunctions without any `in` test pay zero
 // worklist push/pop overhead. Walks only positive `&&` conjunctions iteratively.
 machine has_variant_membership_candidate(
@@ -991,6 +1009,12 @@ machine has_variant_membership_candidate(
                 true ->
                     match |exprs|::expr_nodes_get(table, fast_slot) {
                         |exprs|::ExpressionNode::Membership { .. } -> true,
+                        |exprs|::ExpressionNode::Unary { expression } ->
+                            match expression.operator {
+                                |exprs|::UnaryOperator::LogicalNot -> is_direct_membership_expr(table, expression.operand),
+                                |exprs|::UnaryOperator::BitwiseNot -> false,
+                                |exprs|::UnaryOperator::Dereference -> false
+                            },
                         |exprs|::ExpressionNode::Binary { expression } ->
                             match expression.operator in |exprs|::BinaryOperator::And && !expression.negation {
                                 false -> expression.operator in |exprs|::BinaryOperator::Equal || expression.operator in |exprs|::BinaryOperator::NotEqual,
@@ -1014,7 +1038,6 @@ machine has_variant_membership_candidate(
                         |exprs|::ExpressionNode::UndeterminedNaN { .. } -> false,
                         |exprs|::ExpressionNode::String { .. } -> false,
                         |exprs|::ExpressionNode::Boolean { .. } -> false,
-                        |exprs|::ExpressionNode::Unary { .. } -> false,
                         |exprs|::ExpressionNode::Borrow { .. } -> false,
                         |exprs|::ExpressionNode::Cast { .. } -> false,
                         |exprs|::ExpressionNode::Call { .. } -> false,
@@ -1056,6 +1079,12 @@ machine has_variant_membership_candidate(
                             true ->
                                 match |exprs|::expr_nodes_get(table, slot) {
                                     |exprs|::ExpressionNode::Membership { .. } -> true,
+                                    |exprs|::ExpressionNode::Unary { expression } ->
+                                        match expression.operator {
+                                            |exprs|::UnaryOperator::LogicalNot -> is_direct_membership_expr(table, expression.operand),
+                                            |exprs|::UnaryOperator::BitwiseNot -> false,
+                                            |exprs|::UnaryOperator::Dereference -> false
+                                        },
                                     |exprs|::ExpressionNode::Binary { expression } -> {
                                         match expression.operator in |exprs|::BinaryOperator::And && !expression.negation {
                                             true -> {
@@ -1072,7 +1101,6 @@ machine has_variant_membership_candidate(
                                     |exprs|::ExpressionNode::UndeterminedNaN { .. } -> false,
                                     |exprs|::ExpressionNode::String { .. } -> false,
                                     |exprs|::ExpressionNode::Boolean { .. } -> false,
-                                    |exprs|::ExpressionNode::Unary { .. } -> false,
                                     |exprs|::ExpressionNode::Borrow { .. } -> false,
                                     |exprs|::ExpressionNode::Cast { .. } -> false,
                                     |exprs|::ExpressionNode::Call { .. } -> false,
@@ -1414,11 +1442,103 @@ machine push_guard_narrowings(
     collect_positive_guard_narrowings(tables, resolved, typed, guard_handle, narrow_state, overflow_entries);
 }
 
+// Return the sole remaining variant of `owner` after excluding `excluded_variant`.
+// Fails closed (SYMBOL_NONE) unless `owner` has exactly one other KIND_VARIANT child.
+machine sole_other_variant(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    owner: u32,
+    excluded_variant: u32
+) -> u32 {
+    let outcome: u32 = match owner == |resolved_syntax_side_table|::SYMBOL_NONE || owner > resolved.symbol_count || excluded_variant == |resolved_syntax_side_table|::SYMBOL_NONE {
+        true -> |resolved_syntax_side_table|::SYMBOL_NONE,
+        false ->
+            scan_variants(
+                resolved,
+                owner,
+                excluded_variant,
+                |resolved_syntax_side_table|::next_child_symbol(resolved, owner, |resolved_syntax_side_table|::SYMBOL_NONE),
+                |resolved_syntax_side_table|::SYMBOL_NONE,
+                resolved.symbol_count
+            )
+    };
+    outcome
+
+    machine scan_variants(
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        owner: u32,
+        excluded_variant: u32,
+        member: u32,
+        found: u32,
+        remaining: u32
+    ) -> u32
+        terminates by remaining
+    {
+        let member_slot: u64 = (member -| 1u32) as u64;
+        let outcome: u32 = match {
+            member == |resolved_syntax_side_table|::SYMBOL_NONE -> found,
+            remaining == 0u32 || member_slot >= resolved.symbol_kind.length -> |resolved_syntax_side_table|::SYMBOL_NONE,
+            |resolved_syntax_side_table|::symbol_kind_get(resolved, member_slot) != |resolved_syntax_side_table|::KIND_VARIANT || member == excluded_variant ->
+                scan_variants(
+                    resolved,
+                    owner,
+                    excluded_variant,
+                    |resolved_syntax_side_table|::next_child_symbol(resolved, owner, member),
+                    found,
+                    remaining - 1u32
+                ),
+            found != |resolved_syntax_side_table|::SYMBOL_NONE -> |resolved_syntax_side_table|::SYMBOL_NONE,
+            _ ->
+                scan_variants(
+                    resolved,
+                    owner,
+                    excluded_variant,
+                    |resolved_syntax_side_table|::next_child_symbol(resolved, owner, member),
+                    member,
+                    remaining - 1u32
+                )
+        };
+        outcome
+    }
+}
+
+machine record_negated_membership(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+    slot: u64,
+    mem_slot: u32,
+    narrow_state: @mutable VariantNarrowInline,
+    overflow_entries: @mutable |dynamic_buffer|::DynamicBuffer<VariantNarrowEntry>
+) {
+    match (mem_slot as u64) < tables.expressions.membership_expressions.length && slot < resolved.expr_syms.length && slot < typed.expr_types.length
+            && |typed_syntax_side_table|::expr_types_get(typed, slot) == |typed_syntax_side_table|::TYPE_BOOL {
+        false -> {},
+        true -> {
+            let tested_variant: u32 = |resolved_syntax_side_table|::expr_syms_get(resolved, slot);
+            match |typed_syntax_side_table|::is_variant(typed, tested_variant) && tested_variant > 0u32 && (tested_variant as u64) <= resolved.symbol_parent.length {
+                false -> {},
+                true -> {
+                    let owner: u32 = |resolved_syntax_side_table|::symbol_parent_get(resolved, (tested_variant - 1u32) as u64);
+                    let other_variant: u32 = sole_other_variant(resolved, owner, tested_variant);
+                    match other_variant != |resolved_syntax_side_table|::SYMBOL_NONE {
+                        true -> {
+                            let expression: |exprs|::TableMembershipExpression = |exprs|::expr_membership_expressions_get(@tables.expressions, mem_slot as u64);
+                            record_narrowed_subject(tables, resolved, typed, expression.value, other_variant, narrow_state, overflow_entries);
+                        },
+                        false -> {}
+                    };
+                }
+            };
+        }
+    };
+}
+
 // Always opens a narrowing frame so every WORK_NARROW_PUSH_NEGATED_GUARD pairs
 // 1:1 with WORK_NARROW_POP. Applies sound De Morgan rules for `!(guard_handle)`:
 // - `!(A || B)` => `!A` and `!B` (builtin `||` only)
 // - `!(!inner)` => positive `inner` (builtin `!` only)
-// Fails closed on conjunctions (`&&`), overloaded operators, and all other forms.
+// - `!(x in TwoCase::A)` => `x in TwoCase::B` when `B` is the sole other variant
+// Fails closed on conjunctions (`&&`), 3+ variant sums, overloaded operators, and all other forms.
 machine push_negated_guard_narrowings(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
@@ -1536,7 +1656,8 @@ machine push_negated_guard_narrowings(
                                     |exprs|::ExpressionNode::Indexed { .. } -> {},
                                     |exprs|::ExpressionNode::ArrayLiteral { .. } -> {},
                                     |exprs|::ExpressionNode::Range { .. } -> {},
-                                    |exprs|::ExpressionNode::Membership { .. } -> {},
+                                    |exprs|::ExpressionNode::Membership { slot as mem_slot } ->
+                                        record_negated_membership(tables, resolved, typed, slot, mem_slot, narrow_state, overflow_entries),
                                     |exprs|::ExpressionNode::Block { .. } -> {},
                                     |exprs|::ExpressionNode::Match { .. } -> {},
                                     |exprs|::ExpressionNode::RequirementBinding { .. } -> {},
@@ -1669,7 +1790,57 @@ machine collect_positive_guard_narrowings(
                                     |exprs|::ExpressionNode::UndeterminedNaN { .. } -> {},
                                     |exprs|::ExpressionNode::String { .. } -> {},
                                     |exprs|::ExpressionNode::Boolean { .. } -> {},
-                                    |exprs|::ExpressionNode::Unary { .. } -> {},
+                                    |exprs|::ExpressionNode::Unary { expression } ->
+                                        match expression.operator {
+                                            |exprs|::UnaryOperator::LogicalNot ->
+                                                match slot < resolved.expr_syms.length && |resolved_syntax_side_table|::expr_syms_get(resolved, slot) == |resolved_syntax_side_table|::SYMBOL_NONE
+                                                        && expression.operand.arena_index > 0u32 {
+                                                    true -> {
+                                                        let inner_slot: u64 = (expression.operand.arena_index - 1u32) as u64;
+                                                        match inner_slot < tables.expressions.count && inner_slot < tables.expressions.nodes.length {
+                                                            true ->
+                                                                match |exprs|::expr_nodes_get(@tables.expressions, inner_slot) {
+                                                                    |exprs|::ExpressionNode::Membership { slot as mem_slot } ->
+                                                                        record_negated_membership(
+                                                                            tables,
+                                                                            resolved,
+                                                                            typed,
+                                                                            inner_slot,
+                                                                            mem_slot,
+                                                                            narrow_state,
+                                                                            overflow_entries
+                                                                        ),
+                                                                    |exprs|::ExpressionNode::Name { .. } -> {},
+                                                                    |exprs|::ExpressionNode::Integer { .. } -> {},
+                                                                    |exprs|::ExpressionNode::Float { .. } -> {},
+                                                                    |exprs|::ExpressionNode::UndeterminedNaN { .. } -> {},
+                                                                    |exprs|::ExpressionNode::String { .. } -> {},
+                                                                    |exprs|::ExpressionNode::Boolean { .. } -> {},
+                                                                    |exprs|::ExpressionNode::Unary { .. } -> {},
+                                                                    |exprs|::ExpressionNode::Binary { .. } -> {},
+                                                                    |exprs|::ExpressionNode::Borrow { .. } -> {},
+                                                                    |exprs|::ExpressionNode::Cast { .. } -> {},
+                                                                    |exprs|::ExpressionNode::Call { .. } -> {},
+                                                                    |exprs|::ExpressionNode::Member { .. } -> {},
+                                                                    |exprs|::ExpressionNode::StructLiteral { .. } -> {},
+                                                                    |exprs|::ExpressionNode::Indexed { .. } -> {},
+                                                                    |exprs|::ExpressionNode::ArrayLiteral { .. } -> {},
+                                                                    |exprs|::ExpressionNode::Range { .. } -> {},
+                                                                    |exprs|::ExpressionNode::Block { .. } -> {},
+                                                                    |exprs|::ExpressionNode::Match { .. } -> {},
+                                                                    |exprs|::ExpressionNode::RequirementBinding { .. } -> {},
+                                                                    |exprs|::ExpressionNode::ZeroValue { .. } -> {},
+                                                                    |exprs|::ExpressionNode::TypeExpression { .. } -> {},
+                                                                    |exprs|::ExpressionNode::SavedSubject { .. } -> {}
+                                                                },
+                                                            false -> {}
+                                                        };
+                                                    },
+                                                    false -> {}
+                                                },
+                                            |exprs|::UnaryOperator::BitwiseNot -> {},
+                                            |exprs|::UnaryOperator::Dereference -> {}
+                                        },
                                     |exprs|::ExpressionNode::Borrow { .. } -> {},
                                     |exprs|::ExpressionNode::Cast { .. } -> {},
                                     |exprs|::ExpressionNode::Call { .. } -> {},

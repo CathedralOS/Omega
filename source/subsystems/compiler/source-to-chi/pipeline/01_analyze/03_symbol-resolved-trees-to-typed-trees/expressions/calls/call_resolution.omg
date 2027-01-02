@@ -1207,7 +1207,18 @@ public machine lower_static_type_refs(
                             true -> |typed_syntax_side_table|::TYPE_NONE,
                             false ->
                                 match application.arguments.count == 0u32 {
-                                    true -> lower_named_static_argument(resolved, symbol, typed),
+                                    true -> {
+                                        let lifetime_arg: u32 = |type_declarations|::lower_static_lifetime_argument(
+                                            resolved,
+                                            symbol,
+                                            application.lifetime_arguments.count,
+                                            typed
+                                        );
+                                        match lifetime_arg != |typed_syntax_side_table|::TYPE_NONE || !|typed_syntax_side_table|::is_ok(typed) {
+                                            true -> lifetime_arg,
+                                            false -> lower_named_static_argument(resolved, symbol, typed)
+                                        }
+                                    },
                                     false ->
                                         |type_declarations|::lower_type_or_application(
                                             tables,

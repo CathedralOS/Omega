@@ -6786,6 +6786,222 @@ public machine test_match_arm_block_fresh_truth_twins()
     |resolved_table|::resolved_syntax_side_table_release(move resolved);
 }
 
+public machine test_match_arm_nested_match_fresh_truth_twins()
+    satisfies TypeSyntaxTests::run
+    crashes? Trap
+{
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable = create_resolved_page();
+    mutable tables: |trees|::SyntaxTreeTables = create_test_tables();
+    mutable typed: |typed_table|::TypedSyntaxSideTable = create_typed_raw();
+    |typed_table|::init_typed_side_table(@mutable typed);
+    |typed_table|::begin_page(@mutable typed, 256u64, |resolved_table|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+    _ = |typed_table|::ensure_symbol_len(@mutable typed, 256u64);
+    _ = |typed_table|::ensure_type_args(@mutable typed.pool, 64u64);
+    let byte: u32 = |typed_table|::intern_boolean(@mutable typed.pool, 8);
+    // 0: concrete `bool8` name, 1: fresh `>` comparison, 2: fresh `<` comparison,
+    // 3: inner Match over arms [0..2] (1, 2), 4: stored `bool` name,
+    // 5: inner Match over arms [2..4] (1, 4), 6: diverging arm (TYPE_NEVER),
+    // 7: inner Match over arms [4..6] (1, 6).
+    tables.expressions.count = 8;
+    |expressions|::expr_nodes_set(@mutable tables.expressions, 0, |expressions|::ExpressionNode::Name { .. });
+    |expressions|::expr_nodes_set(
+        @mutable tables.expressions,
+        1,
+        |expressions|::ExpressionNode::Binary {
+            expression: |expressions|::TableBinaryExpression {
+                left: make_handle(0),
+                right: make_handle(0),
+                operator: |expressions|::BinaryOperator::Greater,
+                policy: |numeric|::ARITH_EXACT,
+                ..
+            }
+        }
+    );
+    |expressions|::expr_nodes_set(
+        @mutable tables.expressions,
+        2,
+        |expressions|::ExpressionNode::Binary {
+            expression: |expressions|::TableBinaryExpression {
+                left: make_handle(0),
+                right: make_handle(0),
+                operator: |expressions|::BinaryOperator::Less,
+                policy: |numeric|::ARITH_EXACT,
+                ..
+            }
+        }
+    );
+    |expressions|::expr_nodes_set(
+        @mutable tables.expressions,
+        3,
+        |expressions|::ExpressionNode::Match {
+            value: |expressions|::TableMatchExpression { arms: make_span(0, 2), .. }
+        }
+    );
+    |expressions|::expr_nodes_set(@mutable tables.expressions, 4, |expressions|::ExpressionNode::Name { .. });
+    |expressions|::expr_nodes_set(
+        @mutable tables.expressions,
+        5,
+        |expressions|::ExpressionNode::Match {
+            value: |expressions|::TableMatchExpression { arms: make_span(2, 2), .. }
+        }
+    );
+    |expressions|::expr_nodes_set(@mutable tables.expressions, 6, |expressions|::ExpressionNode::Name { .. });
+    |expressions|::expr_nodes_set(
+        @mutable tables.expressions,
+        7,
+        |expressions|::ExpressionNode::Match {
+            value: |expressions|::TableMatchExpression { arms: make_span(4, 2), .. }
+        }
+    );
+    tables.expressions.arm_count = 8;
+    |expressions|::expr_arms_set(@mutable tables.expressions, 0, |expressions|::TableMatchArm { value: make_handle(1),.. });
+    |expressions|::expr_arms_set(@mutable tables.expressions, 1, |expressions|::TableMatchArm { value: make_handle(2),.. });
+    |expressions|::expr_arms_set(@mutable tables.expressions, 2, |expressions|::TableMatchArm { value: make_handle(1),.. });
+    |expressions|::expr_arms_set(@mutable tables.expressions, 3, |expressions|::TableMatchArm { value: make_handle(4),.. });
+    |expressions|::expr_arms_set(@mutable tables.expressions, 4, |expressions|::TableMatchArm { value: make_handle(1),.. });
+    |expressions|::expr_arms_set(@mutable tables.expressions, 5, |expressions|::TableMatchArm { value: make_handle(6),.. });
+
+    // Positive twin 1: `bool8` followed by nested fresh-truth `match` promotes inner match and both arms to `bool8`.
+    |typed_table|::expr_types_set(@mutable typed, 0, byte);
+    |typed_table|::expr_types_set(@mutable typed, 1, |typed_table|::TYPE_BOOL);
+    |typed_table|::expr_types_set(@mutable typed, 2, |typed_table|::TYPE_BOOL);
+    |typed_table|::expr_types_set(@mutable typed, 3, |typed_table|::TYPE_BOOL);
+    |typed_table|::expr_types_set(@mutable typed, 4, |typed_table|::TYPE_BOOL);
+    |typed_table|::expr_types_set(@mutable typed, 5, |typed_table|::TYPE_BOOL);
+    |typed_table|::expr_types_set(@mutable typed, 6, |typed_table|::TYPE_NEVER);
+    |typed_table|::expr_types_set(@mutable typed, 7, |typed_table|::TYPE_BOOL);
+    |expressions|::expr_arms_set(@mutable tables.expressions, 6, |expressions|::TableMatchArm { value: make_handle(0),.. });
+    |expressions|::expr_arms_set(@mutable tables.expressions, 7, |expressions|::TableMatchArm { value: make_handle(3),.. });
+    let match_pos_after: |expressions|::TableMatchExpression = |expressions|::TableMatchExpression { arms: make_span(6, 2), .. };
+    require_ok(|patterns|::unify_match_arms(@tables, @resolved, match_pos_after, |typed_table|::TYPE_NONE, @mutable typed) == byte);
+    require_ok(|typed_table|::is_ok(@typed) && |typed_table|::expr_types_get(@typed, 3) == byte && |typed_table|::expr_types_get(@typed, 1) == byte
+        && |typed_table|::expr_types_get(@typed, 2) == byte);
+
+    // Positive twin 2: reversed order (nested fresh-truth `match` deferred before concrete `bool8`).
+    |typed_table|::expr_types_set(@mutable typed, 1, |typed_table|::TYPE_BOOL);
+    |typed_table|::expr_types_set(@mutable typed, 2, |typed_table|::TYPE_BOOL);
+    |typed_table|::expr_types_set(@mutable typed, 3, |typed_table|::TYPE_BOOL);
+    |expressions|::expr_arms_set(@mutable tables.expressions, 6, |expressions|::TableMatchArm { value: make_handle(3),.. });
+    |expressions|::expr_arms_set(@mutable tables.expressions, 7, |expressions|::TableMatchArm { value: make_handle(0),.. });
+    let match_pos_before: |expressions|::TableMatchExpression = |expressions|::TableMatchExpression { arms: make_span(6, 2), .. };
+    require_ok(|patterns|::unify_match_arms(@tables, @resolved, match_pos_before, |typed_table|::TYPE_NONE, @mutable typed) == byte);
+    require_ok(|typed_table|::is_ok(@typed) && |typed_table|::expr_types_get(@typed, 3) == byte && |typed_table|::expr_types_get(@typed, 1) == byte
+        && |typed_table|::expr_types_get(@typed, 2) == byte);
+
+    // Positive twin 3: nested `match` with one fresh truth arm and one `TYPE_NEVER` arm preserves `TYPE_NEVER`.
+    |typed_table|::expr_types_set(@mutable typed, 1, |typed_table|::TYPE_BOOL);
+    |typed_table|::expr_types_set(@mutable typed, 6, |typed_table|::TYPE_NEVER);
+    |typed_table|::expr_types_set(@mutable typed, 7, |typed_table|::TYPE_BOOL);
+    |expressions|::expr_arms_set(@mutable tables.expressions, 6, |expressions|::TableMatchArm { value: make_handle(0),.. });
+    |expressions|::expr_arms_set(@mutable tables.expressions, 7, |expressions|::TableMatchArm { value: make_handle(7),.. });
+    let match_pos_never: |expressions|::TableMatchExpression = |expressions|::TableMatchExpression { arms: make_span(6, 2), .. };
+    require_ok(|patterns|::unify_match_arms(@tables, @resolved, match_pos_never, |typed_table|::TYPE_NONE, @mutable typed) == byte);
+    require_ok(|typed_table|::is_ok(@typed) && |typed_table|::expr_types_get(@typed, 7) == byte && |typed_table|::expr_types_get(@typed, 1) == byte
+        && |typed_table|::expr_types_get(@typed, 6) == |typed_table|::TYPE_NEVER);
+
+    // Negative twin: nested `match` containing a stored `bool` arm fails closed with `TYPE_MISMATCH`.
+    |typed_table|::expr_types_set(@mutable typed, 1, |typed_table|::TYPE_BOOL);
+    |typed_table|::expr_types_set(@mutable typed, 4, |typed_table|::TYPE_BOOL);
+    |typed_table|::expr_types_set(@mutable typed, 5, |typed_table|::TYPE_BOOL);
+    |expressions|::expr_arms_set(@mutable tables.expressions, 6, |expressions|::TableMatchArm { value: make_handle(0),.. });
+    |expressions|::expr_arms_set(@mutable tables.expressions, 7, |expressions|::TableMatchArm { value: make_handle(5),.. });
+    let match_neg: |expressions|::TableMatchExpression = |expressions|::TableMatchExpression { arms: make_span(6, 2), .. };
+    require_ok(|patterns|::unify_match_arms(@tables, @resolved, match_neg, |typed_table|::TYPE_NONE, @mutable typed) == |typed_table|::TYPE_NONE);
+    require_ok(typed.refusal.kind == |typed_table|::TYPE_REFUSAL_TYPE_MISMATCH && |typed_table|::expr_types_get(@typed, 5) == |typed_table|::TYPE_BOOL
+        && |typed_table|::expr_types_get(@typed, 4) == |typed_table|::TYPE_BOOL);
+
+    |typed_table|::typed_syntax_side_table_release(move typed);
+    |trees|::syntax_tree_tables_release(move tables);
+    |resolved_table|::resolved_syntax_side_table_release(move resolved);
+}
+
+public machine test_static_argument_lifetime_only_data_twins()
+    satisfies TypeSyntaxTests::run
+    crashes? Trap
+{
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable = create_resolved_page();
+    let owner: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, "spawn", true, 0u32, 0u64, 0u64);
+    let slot_data: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_DATA, "Slot", true, 1u32, 0u64, 0u64);
+    require_ok(owner > 0u32 && slot_data > 0u32 && (slot_data as u64) <= resolved.data_lifetime_count.length);
+    |resolved_table|::data_lifetime_count_set(@mutable resolved, (slot_data - 1u32) as u64, 1u32);
+
+    mutable tables: |trees|::SyntaxTreeTables = create_test_tables();
+    tables.text.sources[0].generation = 1u32;
+    tables.expressions.static_count = 3u32;
+    // Static arg 0: `Slot<'_>` (1 lifetime argument, 0 type arguments).
+    |expressions|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        0u64,
+        |expressions|::StaticMachineArgument::Name {
+            path: |relocation|::PageHandleSpan { .. },
+            application: |expressions|::StaticSymbolApplication { lifetime_arguments: make_span(0u64, 1u64), .. }
+        }
+    );
+    // Static arg 1: `Slot` (elided lifetime argument, 0 type arguments).
+    |expressions|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        1u64,
+        |expressions|::StaticMachineArgument::Name {
+            path: |relocation|::PageHandleSpan { .. },
+            application: |expressions|::StaticSymbolApplication { .. }
+        }
+    );
+    // Static arg 2: `Slot<'a, 'b>` (wrong lifetime arity = 2 != 1).
+    |expressions|::expr_static_arguments_set(
+        @mutable tables.expressions,
+        2u64,
+        |expressions|::StaticMachineArgument::Name {
+            path: |relocation|::PageHandleSpan { .. },
+            application: |expressions|::StaticSymbolApplication { lifetime_arguments: make_span(0u64, 2u64), .. }
+        }
+    );
+    |resolved_table|::static_syms_set(@mutable resolved, 0u64, slot_data);
+    |resolved_table|::static_syms_set(@mutable resolved, 1u64, slot_data);
+    |resolved_table|::static_syms_set(@mutable resolved, 2u64, slot_data);
+
+    mutable typed: |typed_table|::TypedSyntaxSideTable = create_typed_page(@resolved);
+    let slot_nominal: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_DATA, slot_data, 0u32, 0u32);
+    |type_declarations|::set_sym_type(@mutable typed, slot_data, slot_nominal);
+    let expected_slot_instance: u32 = |type_declarations|::finish_instance(slot_data, typed.pool.args_count, 0u32, @mutable typed);
+
+    // Positive twin 1: explicit `Slot<'_>` as static machine argument lowers to `TY_KIND_GENERIC_INSTANCE(Slot, 0)`.
+    let explicit_app: u32 = |type_declarations|::lower_type_or_application(
+        @tables,
+        @resolved,
+        |relocation|::PageHandle { .. },
+        owner,
+        make_span(0u64, 1u64),
+        @mutable typed
+    );
+    require_ok(|typed_table|::is_ok(@typed) && explicit_app != |typed_table|::TYPE_NONE && |typed_table|::static_types_get(@typed, 0u64) == expected_slot_instance);
+
+    // Positive twin 2: elided `Slot` as static machine argument lowers to the same `TY_KIND_GENERIC_INSTANCE(Slot, 0)`.
+    let elided_app: u32 = |type_declarations|::lower_type_or_application(
+        @tables,
+        @resolved,
+        |relocation|::PageHandle { .. },
+        owner,
+        make_span(1u64, 1u64),
+        @mutable typed
+    );
+    require_ok(|typed_table|::is_ok(@typed) && elided_app != |typed_table|::TYPE_NONE && |typed_table|::static_types_get(@typed, 1u64) == expected_slot_instance);
+
+    // Negative twin: wrong lifetime arity (`2 != 1`) fails closed with `TYPE_REFUSAL_ARITY_MISMATCH`.
+    let bad_app: u32 = |type_declarations|::lower_type_or_application(
+        @tables,
+        @resolved,
+        |relocation|::PageHandle { .. },
+        owner,
+        make_span(2u64, 1u64),
+        @mutable typed
+    );
+    require_ok(bad_app == |typed_table|::TYPE_NONE && typed.refusal.kind == |typed_table|::TYPE_REFUSAL_ARITY_MISMATCH);
+
+    |typed_table|::typed_syntax_side_table_release(move typed);
+    |trees|::syntax_tree_tables_release(move tables);
+    |resolved_table|::resolved_syntax_side_table_release(move resolved);
+}
+
 public trait PolicyBinarySuppliedDomainTests {
     machine run()
         crashes? Trap;
@@ -10108,8 +10324,10 @@ data ProjectionFixture [copy] {
     owner: u32;
     var_a: u32;
     var_b: u32;
+    var_c: u32;
     field_a: u32;
     field_b: u32;
+    dup_field: u32;
     fn_sym: u32;
     bits: u32;
     leaf: u32;
@@ -10218,12 +10436,14 @@ public machine test_machine_contract_result_guarded_variant_field_twins()
 
     let bits: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_DATA, "Bits", true, 3, 0, 0);
     let leaf: u32 = insert_symbol(@mutable resolved, |resolved_table|::KIND_FIELD, bits, field_name, true, 0, 0, 0);
-    let fixture: ProjectionFixture = ProjectionFixture {
+    mutable fixture: ProjectionFixture = ProjectionFixture {
         owner: owner,
         var_a: var_a,
         var_b: var_b,
+        var_c: 0u32,
         field_a: field_a,
         field_b: field_b,
+        dup_field: 0u32,
         fn_sym: machine_symbol,
         bits: bits,
         leaf: leaf,
@@ -10273,15 +10493,35 @@ public machine test_machine_contract_result_guarded_variant_field_twins()
     tables.statements.count = 1;
     tables.statements.handle_count = 1;
     check_projection(@tables, @resolved, @clauses, fixture, field_a, sample, true);
-    // A second declaration defeats unique-name lookup in both contexts.
-    _ = insert_symbol(@mutable resolved, |resolved_table|::KIND_FIELD, var_b, value_name, true, 2, 0, 0);
+    // Shared payload field name across both variants (`First::value: Item`, `Last::value: u64`):
+    // refuting `Last` uniquely activates `First`, while refuting `First` selects `Last::value: u64`
+    // and fails closed on `.ready`.
+    let dup_value: u32 = insert_symbol(@mutable resolved, |resolved_table|::KIND_FIELD, var_b, value_name, true, 2, 0, 0);
+    fixture.dup_field = dup_value;
+    check_projection(@tables, @resolved, @clauses, fixture, field_a, sample, true);
+    |resolved_table|::expr_syms_set(@mutable resolved, 1, var_a);
     check_projection(@tables, @resolved, @clauses, fixture, field_a, sample, false);
+    |resolved_table|::expr_syms_set(@mutable resolved, 1, var_b);
     |fixtures|::prepare(@mutable tables.spellings, "result in Choice::Last || result.value.ready");
     |resolved_table|::expr_syms_set(@mutable resolved, 0, machine_symbol);
     |resolved_table|::expr_syms_set(@mutable resolved, 2, machine_symbol);
     |resolved_table|::result_owner_set(@mutable resolved, 0, machine_symbol);
     |resolved_table|::result_owner_set(@mutable resolved, 2, machine_symbol);
+    check_projection(@tables, @resolved, @clauses, fixture, field_a, 0, true);
+    |resolved_table|::expr_syms_set(@mutable resolved, 1, var_a);
     check_projection(@tables, @resolved, @clauses, fixture, field_a, 0, false);
+    |resolved_table|::expr_syms_set(@mutable resolved, 1, var_b);
+
+    // Adding a third unexcluded variant `Extra` must fail closed in both contexts.
+    let var_c: u32 = add_symbol(@mutable resolved, |resolved_table|::KIND_VARIANT, owner, "Extra", true, 2u32, 0u64, 0u64);
+    fixture.var_c = var_c;
+    check_projection(@tables, @resolved, @clauses, fixture, field_a, 0, false);
+    |fixtures|::prepare(@mutable tables.spellings, "sample in Choice::Last || sample.value.ready");
+    |resolved_table|::expr_syms_set(@mutable resolved, 0, sample);
+    |resolved_table|::expr_syms_set(@mutable resolved, 2, sample);
+    |resolved_table|::result_owner_set(@mutable resolved, 0, 0);
+    |resolved_table|::result_owner_set(@mutable resolved, 2, 0);
+    check_projection(@tables, @resolved, @clauses, fixture, field_a, sample, false);
 
     |trees|::syntax_tree_tables_release(move tables);
     |machines|::clause_page_release(move clauses);
@@ -10352,6 +10592,10 @@ public machine test_machine_contract_result_guarded_variant_field_twins()
         |type_declarations|::set_sym_type(@mutable typed, fixture.leaf, |typed_table|::TYPE_BOOL);
         |type_declarations|::set_sym_type(@mutable typed, fixture.field_a, item);
         |type_declarations|::set_sym_type(@mutable typed, fixture.field_b, |typed_table|::TYPE_BOOL);
+        match fixture.dup_field > 0u32 {
+            true -> |type_declarations|::set_sym_type(@mutable typed, fixture.dup_field, |typed_table|::TYPE_U64),
+            false -> {}
+        };
         |type_declarations|::set_sym_type(@mutable typed, fixture.fn_sym, function_type);
         match fixture.var_a > 0u32 && fixture.var_b > 0u32 && (fixture.var_a as u64) <= typed.variant_owner.length && (fixture.var_b as u64) <= typed.variant_owner.length {
             true -> {
@@ -10361,6 +10605,20 @@ public machine test_machine_contract_result_guarded_variant_field_twins()
             false -> {
                 crash Trap;
             }
+        };
+        match fixture.var_c > 0u32 {
+            true -> {
+                match (fixture.var_c as u64) <= typed.variant_owner.length {
+                    true -> {
+                        |type_declarations|::set_sym_type(@mutable typed, fixture.var_c, declared);
+                        |typed_table|::variant_owner_set(@mutable typed, (fixture.var_c - 1u32) as u64, fixture.owner);
+                    },
+                    false -> {
+                        crash Trap;
+                    }
+                };
+            },
+            false -> {}
         };
         mutable parameters: |machines|::ParameterPage = create_test_parameters();
         let declaration: |machines|::Machine = projection_body(@mutable parameters, sample);
