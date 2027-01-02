@@ -38,6 +38,8 @@ pub struct TerminalNativeProposalRequest<'input> {
     pub package_terminal_authority_permission_identities: terminal_psi::TerminalIdentityTable,
     pub x86_features: target::X86FeatureSet,
     pub x86_disabled_features: target::X86FeatureSet,
+    pub aarch64_features: target::Aarch64FeatureSet,
+    pub aarch64_disabled_features: target::Aarch64FeatureSet,
     pub x86_scalar_fma_provider: Option<target::AdmittedX86ScalarFmaProvider>,
 }
 
@@ -463,6 +465,8 @@ fn project_terminal_native_body(
             intrinsic_executions,
             x86_features: request.x86_features,
             x86_disabled_features: request.x86_disabled_features,
+            aarch64_features: request.aarch64_features,
+            aarch64_disabled_features: request.aarch64_disabled_features,
             x86_scalar_fma: request.x86_scalar_fma_provider,
         },
         occurrences: TerminalNativeOccurrences {

@@ -93,6 +93,8 @@ pub(crate) fn resolve_target_frame_constants(
     })
 }
 
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn function_layout(
     constants: TargetFrameConstants,
     policy: TargetFrameLayoutPolicy,
@@ -105,7 +107,40 @@ pub(crate) fn function_layout(
     local_overlays: &[u32],
     stable_address_loans: Vec<selected_instructions::LocalStorageSlotId>,
     callee_save_area_bytes: u64,
+    callee_save_slots: impl AsMut<[CalleeSaveFrameSlot]>,
+) -> Result<FunctionTargetFrameLayout, TargetFrameLayoutError> {
+    function_layout_with_aarch64_dit(
+        constants,
+        policy,
+        machine,
+        call_shadow_bytes,
+        writes_link_register,
+        uses_uncommitted_stack,
+        outgoing_arguments,
+        local_storage,
+        local_overlays,
+        stable_address_loans,
+        callee_save_area_bytes,
+        callee_save_slots,
+        false,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn function_layout_with_aarch64_dit(
+    constants: TargetFrameConstants,
+    policy: TargetFrameLayoutPolicy,
+    machine: semantic_vocabulary::MachineId,
+    call_shadow_bytes: Option<u16>,
+    writes_link_register: bool,
+    uses_uncommitted_stack: bool,
+    outgoing_arguments: &[selected_instructions::SelectedOutgoingArgumentSlot],
+    local_storage: &[selected_instructions::SelectedLocalStorageSlot],
+    local_overlays: &[u32],
+    stable_address_loans: Vec<selected_instructions::LocalStorageSlotId>,
+    callee_save_area_bytes: u64,
     mut callee_save_slots: impl AsMut<[CalleeSaveFrameSlot]>,
+    aarch64_dit_protection: bool,
 ) -> Result<FunctionTargetFrameLayout, TargetFrameLayoutError> {
     let TargetFrameConstants {
         target,
@@ -243,72 +278,85 @@ pub(crate) fn function_layout(
             .entry_residue_bytes
             .is_multiple_of(required_alignment)
     });
-    let (frame_size_bytes, red_zone_resident_bytes, return_address) = match unwind.continuation {
-        FrameContinuationCustody::CallerActivationStack {
-            return_address_size_bytes,
-        } => {
-            let frame_size = if contains_call
-                || locals_need_aligned_activation
-                || (unwind.abi == FrameAbiPreservationConvention::MicrosoftX64
-                    && used_area_bytes != 0)
-            {
-                align_to_residue(
-                    used_area_bytes,
-                    u64::from(call_site.stack_alignment_bytes),
-                    call_site.entry_residue_bytes,
-                )?
-            } else {
-                align_up_frame(used_area_bytes, 8)?
-            };
-            // System V AMD64 lets a leaf function with no callee-saves, no
-            // instructions writing below `rsp` (such as temporary stack bytes
-            // or stack-modifying privilege exits), and only ABI-aligned
-            // compiler spill slots reside in the 128-byte red zone below `rsp`,
-            // avoiding any prologue stack adjustment or stack probes.
-            let red_zone_resident = if unwind.abi == FrameAbiPreservationConvention::SystemVAMD64
-                && !contains_call
-                && !uses_uncommitted_stack
-                && callee_save_slots.is_empty()
-                && frame_size != 0
-                && frame_size <= red_zone_capacity
-                && local_storage.iter().all(|slot| {
-                    matches!(
-                        slot.id,
-                        selected_instructions::LocalStorageSlotId::Spill { .. }
-                    ) && slot.alignment <= call_site.stack_alignment_bytes
-                }) {
-                frame_size
-            } else {
-                0
-            };
-            (
-                frame_size,
-                red_zone_resident,
-                ReturnAddressFrameCustody::CallerActivationStack {
-                    post_prologue_offset_bytes: frame_size - red_zone_resident,
-                    size_bytes: return_address_size_bytes,
-                },
-            )
-        }
-        FrameContinuationCustody::LinkRegister {
-            saved_size_bytes, ..
-        } => {
-            let link = link_register.ok_or(TargetFrameLayoutError::MissingLinkRegisterView)?;
-            let return_address = match storage.link_offset {
-                Some(offset) => ReturnAddressFrameCustody::SavedLinkRegister {
-                    view: link,
-                    frame_offset_bytes: offset,
-                    size_bytes: saved_size_bytes,
-                },
-                None => ReturnAddressFrameCustody::LiveLinkRegister { view: link },
-            };
-            (
-                align_up_frame(used_area_bytes, u64::from(call_site.stack_alignment_bytes))?,
-                0,
-                return_address,
-            )
-        }
-    };
+    let (frame_size_bytes, red_zone_resident_bytes, return_address, aarch64_dit_save_offset_bytes) =
+        match unwind.continuation {
+            FrameContinuationCustody::CallerActivationStack {
+                return_address_size_bytes,
+            } => {
+                let frame_size = if contains_call
+                    || locals_need_aligned_activation
+                    || (unwind.abi == FrameAbiPreservationConvention::MicrosoftX64
+                        && used_area_bytes != 0)
+                {
+                    align_to_residue(
+                        used_area_bytes,
+                        u64::from(call_site.stack_alignment_bytes),
+                        call_site.entry_residue_bytes,
+                    )?
+                } else {
+                    align_up_frame(used_area_bytes, 8)?
+                };
+                // System V AMD64 lets a leaf function with no callee-saves, no
+                // instructions writing below `rsp` (such as temporary stack bytes
+                // or stack-modifying privilege exits), and only ABI-aligned
+                // compiler spill slots reside in the 128-byte red zone below `rsp`,
+                // avoiding any prologue stack adjustment or stack probes.
+                let red_zone_resident = if unwind.abi
+                    == FrameAbiPreservationConvention::SystemVAMD64
+                    && !contains_call
+                    && !uses_uncommitted_stack
+                    && callee_save_slots.is_empty()
+                    && frame_size != 0
+                    && frame_size <= red_zone_capacity
+                    && local_storage.iter().all(|slot| {
+                        matches!(
+                            slot.id,
+                            selected_instructions::LocalStorageSlotId::Spill { .. }
+                        ) && slot.alignment <= call_site.stack_alignment_bytes
+                    }) {
+                    frame_size
+                } else {
+                    0
+                };
+                (
+                    frame_size,
+                    red_zone_resident,
+                    ReturnAddressFrameCustody::CallerActivationStack {
+                        post_prologue_offset_bytes: frame_size - red_zone_resident,
+                        size_bytes: return_address_size_bytes,
+                    },
+                    None,
+                )
+            }
+            FrameContinuationCustody::LinkRegister {
+                saved_size_bytes, ..
+            } => {
+                let link = link_register.ok_or(TargetFrameLayoutError::MissingLinkRegisterView)?;
+                let return_address = match storage.link_offset {
+                    Some(offset) => ReturnAddressFrameCustody::SavedLinkRegister {
+                        view: link,
+                        frame_offset_bytes: offset,
+                        size_bytes: saved_size_bytes,
+                    },
+                    None => ReturnAddressFrameCustody::LiveLinkRegister { view: link },
+                };
+                let (final_used_bytes, dit_save_offset) = if aarch64_dit_protection {
+                    let offset = align_up_frame(used_area_bytes, 8)?;
+                    let end = offset
+                        .checked_add(8)
+                        .ok_or(TargetFrameLayoutError::GeometryOverflow)?;
+                    (end, Some(offset))
+                } else {
+                    (used_area_bytes, None)
+                };
+                (
+                    align_up_frame(final_used_bytes, u64::from(call_site.stack_alignment_bytes))?,
+                    0,
+                    return_address,
+                    dit_save_offset,
+                )
+            }
+        };
 
     if frame_size_bytes > MAX_FRAME_BYTES {
         return Err(TargetFrameLayoutError::oversized_frame(
@@ -403,6 +451,7 @@ pub(crate) fn function_layout(
             return_address,
         },
         use_vex_xmm_saves: false,
+        aarch64_dit_save_offset_bytes,
     })
 }
 

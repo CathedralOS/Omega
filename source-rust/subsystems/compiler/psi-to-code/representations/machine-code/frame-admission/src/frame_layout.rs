@@ -1483,6 +1483,9 @@ fn validate_frame_layout_plan(
                 } else {
                     (8, 0)
                 };
+                if row.aarch64_dit_save_offset_bytes.is_some() {
+                    return Err(Error::NonCanonicalLayout);
+                }
                 if !minimal_aligned_extent(area, row.frame_size_bytes, alignment, residue)
                     || row.return_address
                         != (ReturnAddressFrameCustody::CallerActivationStack {
@@ -1507,10 +1510,19 @@ fn validate_frame_layout_plan(
                     else {
                         return Err(Error::NonCanonicalLayout);
                     };
-                    let used = frame_offset_bytes
+                    let base_used = frame_offset_bytes
                         .checked_add(saved_size)
                         .ok_or(Error::GeometryOverflow)?
                         .max(frame_extent);
+                    let used = match row.aarch64_dit_save_offset_bytes {
+                        Some(dit_offset) => {
+                            if !minimal_aligned_extent(base_used, dit_offset, 8, 0) {
+                                return Err(Error::NonCanonicalLayout);
+                            }
+                            dit_offset.checked_add(8).ok_or(Error::GeometryOverflow)?
+                        }
+                        None => base_used,
+                    };
                     if view != link
                         || size_bytes != saved_size_bytes
                         || !minimal_aligned_extent(area, frame_offset_bytes, saved_size, 0)
@@ -1523,16 +1535,27 @@ fn validate_frame_layout_plan(
                     {
                         return Err(Error::NonCanonicalLayout);
                     }
-                } else if row.return_address
-                    != (ReturnAddressFrameCustody::LiveLinkRegister { view: link })
-                    || !minimal_aligned_extent(
-                        frame_extent,
-                        row.frame_size_bytes,
-                        u64::from(call_site.stack_alignment_bytes),
-                        0,
-                    )
-                {
-                    return Err(Error::NonCanonicalLayout);
+                } else {
+                    let used = match row.aarch64_dit_save_offset_bytes {
+                        Some(dit_offset) => {
+                            if !minimal_aligned_extent(frame_extent, dit_offset, 8, 0) {
+                                return Err(Error::NonCanonicalLayout);
+                            }
+                            dit_offset.checked_add(8).ok_or(Error::GeometryOverflow)?
+                        }
+                        None => frame_extent,
+                    };
+                    if row.return_address
+                        != (ReturnAddressFrameCustody::LiveLinkRegister { view: link })
+                        || !minimal_aligned_extent(
+                            used,
+                            row.frame_size_bytes,
+                            u64::from(call_site.stack_alignment_bytes),
+                            0,
+                        )
+                    {
+                        return Err(Error::NonCanonicalLayout);
+                    }
                 }
             }
         }
@@ -2028,6 +2051,7 @@ mod tests {
             },
             allocated_facts: Default::default(),
             use_vex_xmm_saves: false,
+            aarch64_dit_save_offset_bytes: None,
         };
 
         assert_eq!(super::committed_extent(&make_row(16, 24)), Some(0));

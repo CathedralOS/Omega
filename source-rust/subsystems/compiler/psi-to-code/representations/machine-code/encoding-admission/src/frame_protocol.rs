@@ -85,7 +85,7 @@ fn encode_frame_function(
                     size_bytes: restore.size_bytes,
                 }
             }));
-            isa_aarch64::encode_aapcs64_frame_protocol(
+            let plan = isa_aarch64::plan_aapcs64_frame_protocol(
                 environment.physical(),
                 committed_bytes,
                 isa_aarch64::Aarch64StackProbe {
@@ -95,6 +95,10 @@ fn encode_frame_function(
                 slots,
             )
             .map_err(TargetFrameProtocolEncodingError::Aarch64)?
+            .with_dit_save_offset(function.aarch64_dit_save_offset_bytes)
+            .map_err(TargetFrameProtocolEncodingError::Aarch64)?;
+            isa_aarch64::encode_planned_aapcs64_frame_protocol(environment.physical(), &plan)
+                .map_err(TargetFrameProtocolEncodingError::Aarch64)?
         }
     })
 }

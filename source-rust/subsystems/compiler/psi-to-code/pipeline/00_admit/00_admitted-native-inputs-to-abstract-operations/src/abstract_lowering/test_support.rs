@@ -52,6 +52,8 @@ pub fn admit_native_realization<'execution>(
         &NativeExecutionSelection {
             x86_features: target::X86FeatureSet::EMPTY,
             x86_disabled_features: target::X86FeatureSet::EMPTY,
+            aarch64_features: target::Aarch64FeatureSet::EMPTY,
+            aarch64_disabled_features: target::Aarch64FeatureSet::EMPTY,
             fuse_loops: false,
             hoist_loop_lengths: false,
             scope: None,

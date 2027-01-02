@@ -2869,3 +2869,117 @@ fn parallel_batches_preserve_every_machine_summary() {
         assert_eq!(parallel.machine(machine.id), Some(&expected));
     }
 }
+
+#[test]
+fn aarch64_dit_prologue_epilogue_verifies_and_rejects_tampering() {
+    use native_pcc_witness::{
+        OP_SPAN_FLAG_EPILOGUE, OP_SPAN_FLAG_PROLOGUE, OP_SPAN_FLAG_RETURN, OpSpan,
+    };
+
+    let artifact = build_two_machine_artifact(true);
+    let identity = artifact.view().identity();
+    let mut text = Vec::new();
+    // Machine 2: AArch64 DIT prologue (24 bytes) + epilogue (16 bytes) + ret (4 bytes)
+    let m2_start = text.len() as u32;
+    let m2_words: [u32; 11] = [
+        // Prologue: sub sp, #16; str x30, [sp]; mrs x9, DIT; str x9, [sp, #8]; msr DIT, #1; sb
+        0xd100_43ff,
+        0xf900_03fe,
+        0xd53b_42a9,
+        0xf900_07e9,
+        0xd503_415f,
+        0xd503_30ff,
+        // Epilogue: ldr x9, [sp, #8]; msr DIT, x9; ldr x30, [sp]; add sp, #16
+        0xf940_07e9,
+        0xd51b_42a9,
+        0xf940_03fe,
+        0x9100_43ff,
+        // Return: ret
+        0xd65f_03c0,
+    ];
+    for word in m2_words {
+        text.extend_from_slice(&word.to_le_bytes());
+    }
+
+    let mut builder = WitnessBuilder::new(
+        WitnessArchitecture::Aarch64,
+        WitnessAbi::DarwinAapcs64,
+        identity.vocabulary_marker.get(),
+        *identity.program_fingerprint.as_bytes(),
+    )
+    .unwrap();
+    builder
+        .push_function(
+            FunctionWitnessDescriptor {
+                machine_id: 2,
+                section_offset: m2_start,
+                code_byte_count: (m2_words.len() * 4) as u32,
+                committed_frame_bytes: 16,
+                red_zone_bytes: 0,
+                prologue_len: 24,
+                epilogue_count: 1,
+                callee_saved_gpr_mask: 1u32 << 30,
+                callee_saved_vec_mask: 0,
+                stack_probe_touches: 0,
+                function_flags: 0,
+            },
+            &[
+                OpSpan {
+                    psi_op_id: 0,
+                    code_offset: 0,
+                    code_len: 24,
+                    flags: OP_SPAN_FLAG_PROLOGUE,
+                },
+                OpSpan {
+                    psi_op_id: 0,
+                    code_offset: 24,
+                    code_len: 16,
+                    flags: OP_SPAN_FLAG_EPILOGUE,
+                },
+                OpSpan {
+                    psi_op_id: 0,
+                    code_offset: 40,
+                    code_len: 4,
+                    flags: OP_SPAN_FLAG_RETURN,
+                },
+            ],
+            &[],
+            &[],
+        )
+        .unwrap();
+    let witness = builder.finish(&text).unwrap();
+    verify_native_body(&artifact, &text, &witness)
+        .expect("valid AArch64 DIT prologue/epilogue must verify cleanly");
+
+    // Tamper 1: replace `sb` (word index 5 in m2) with `nop` -> MUST REJECT!
+    let mut missing_sb = text.clone();
+    let sb_pos = (m2_start as usize) + 5 * 4;
+    missing_sb[sb_pos..sb_pos + 4].copy_from_slice(&0xd503_201fu32.to_le_bytes());
+    let mut w1 = witness.clone();
+    recompute_witness_outer_hashes(&mut w1, &missing_sb).unwrap();
+    assert!(matches!(
+        verify_native_body(&artifact, &missing_sb, &w1).unwrap_err(),
+        NativePccError::PrologueInvariantViolation { machine_id: 2, .. }
+    ));
+
+    // Tamper 2: replace `msr DIT, x9` (word index 7 in m2) with `msr DIT, #0` -> MUST REJECT!
+    let mut clear_imm0 = text.clone();
+    let restore_pos = (m2_start as usize) + 7 * 4;
+    clear_imm0[restore_pos..restore_pos + 4].copy_from_slice(&0xd503_405fu32.to_le_bytes());
+    let mut w2 = witness.clone();
+    recompute_witness_outer_hashes(&mut w2, &clear_imm0).unwrap();
+    assert!(matches!(
+        verify_native_body(&artifact, &clear_imm0, &w2).unwrap_err(),
+        NativePccError::EpilogueInvariantViolation { machine_id: 2, .. }
+    ));
+
+    // Tamper 3: replace `msr DIT, x9` with `nop` (missing restore!) -> MUST REJECT!
+    let mut missing_restore = text.clone();
+    missing_restore[restore_pos..restore_pos + 4].copy_from_slice(&0xd503_201fu32.to_le_bytes());
+    let mut w3 = witness.clone();
+    recompute_witness_outer_hashes(&mut w3, &missing_restore).unwrap();
+    assert!(matches!(
+        verify_native_body(&artifact, &missing_restore, &w3).unwrap_err(),
+        NativePccError::EpilogueInvariantViolation { machine_id: 2, .. }
+    ));
+}

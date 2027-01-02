@@ -583,6 +583,8 @@ fn prepare_admitted_saved_program(
             optimizations: target.optimizations,
             x86_features: target.x86_features,
             x86_disabled_features: target::X86FeatureSet::EMPTY,
+            aarch64_features: target::Aarch64FeatureSet::EMPTY,
+            aarch64_disabled_features: target::Aarch64FeatureSet::EMPTY,
             x86_scalar_fma_provider: target.x86_scalar_fma_provider,
         },
         target.behavior_exclusions,

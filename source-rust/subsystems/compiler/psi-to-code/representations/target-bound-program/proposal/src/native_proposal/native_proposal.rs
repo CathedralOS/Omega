@@ -25,6 +25,8 @@ pub struct TerminalNativeProviders {
         Vec<Vec<Option<native_intrinsics::CompilerIntrinsicExecutionIdentity>>>,
     pub x86_features: target::X86FeatureSet,
     pub x86_disabled_features: target::X86FeatureSet,
+    pub aarch64_features: target::Aarch64FeatureSet,
+    pub aarch64_disabled_features: target::Aarch64FeatureSet,
     pub x86_scalar_fma: Option<target::AdmittedX86ScalarFmaProvider>,
 }
 

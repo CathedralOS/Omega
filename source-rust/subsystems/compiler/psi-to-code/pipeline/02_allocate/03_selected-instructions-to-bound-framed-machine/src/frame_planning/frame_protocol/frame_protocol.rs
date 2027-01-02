@@ -62,7 +62,8 @@ fn plan_function_with_codec(
         && function.local_storage_slots.is_empty()
         && function.callee_save_slots.is_empty()
         && function.unwind.restores.is_empty()
-        && function.stack_probe.touches == 0;
+        && function.stack_probe.touches == 0
+        && function.aarch64_dit_save_offset_bytes.is_none();
     let interval = function.stack_probe.interval_bytes;
     if frameless
         && let Some((cached_interval, plan)) = bare_leaf.as_ref()
@@ -126,6 +127,8 @@ fn plan_function_with_codec(
                     },
                     &slots,
                 )
+                .map_err(TargetFrameProtocolEncodingError::Aarch64)?
+                .with_dit_save_offset(function.aarch64_dit_save_offset_bytes)
                 .map_err(TargetFrameProtocolEncodingError::Aarch64)?,
             )
         }
@@ -236,6 +239,24 @@ fn plan_frame_protocol_effects(
                     register,
                     offset,
                     size,
+                    load,
+                    scratch,
+                }
+                .effects(architecture),
+            );
+        }
+    }
+    if architecture == Architecture::Aarch64
+        && let Some(dit_offset) = function.aarch64_dit_save_offset_bytes
+    {
+        let offset =
+            u32::try_from(dit_offset).map_err(|_| "AArch64 DIT frame offset exceeds u32")?;
+        for load in [false, true] {
+            effects = effects.compose(
+                &Op::FrameMemory {
+                    register: R::Aarch64X(9),
+                    offset,
+                    size: 8,
                     load,
                     scratch,
                 }

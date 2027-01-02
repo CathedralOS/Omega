@@ -194,6 +194,9 @@ pub struct FunctionTargetFrameLayout {
     /// True when the function's entry is AVX-proven on x86-64, authorizing VEX
     /// `vmovups` for XMM callee-save prologues/epilogues and full-function VEX-128 promotion.
     pub use_vex_xmm_saves: bool,
+    /// Optional 8-byte aligned `sp`-relative frame slot saving incoming AArch64
+    /// `PSTATE.DIT` across a compiler-established DIT+SB timing interval.
+    pub aarch64_dit_save_offset_bytes: Option<u64>,
 }
 
 impl FunctionTargetFrameLayout {

@@ -17,6 +17,8 @@ pub struct EmissionAdmission {
     installed_interrupts: AdmittedInstalledInterruptCohort,
     x86_features: target::X86FeatureSet,
     x86_disabled_features: target::X86FeatureSet,
+    aarch64_features: target::Aarch64FeatureSet,
+    aarch64_disabled_features: target::Aarch64FeatureSet,
     crypto_rounds: Arc<
         [(
             semantic_vocabulary::MachineId,
@@ -38,6 +40,8 @@ impl EmissionAdmission {
             installed_interrupts,
             x86_features,
             x86_disabled_features: target::X86FeatureSet::EMPTY,
+            aarch64_features: target::Aarch64FeatureSet::EMPTY,
+            aarch64_disabled_features: target::Aarch64FeatureSet::EMPTY,
             calls: None,
             program_entry: None,
             crypto_rounds: Arc::from([]),
@@ -55,6 +59,27 @@ impl EmissionAdmission {
 
     pub const fn x86_disabled_features(&self) -> target::X86FeatureSet {
         self.x86_disabled_features
+    }
+
+    pub const fn with_aarch64_features(mut self, features: target::Aarch64FeatureSet) -> Self {
+        self.aarch64_features = features;
+        self
+    }
+
+    pub const fn aarch64_features(&self) -> target::Aarch64FeatureSet {
+        self.aarch64_features
+    }
+
+    pub const fn with_aarch64_disabled_features(
+        mut self,
+        features: target::Aarch64FeatureSet,
+    ) -> Self {
+        self.aarch64_disabled_features = features;
+        self
+    }
+
+    pub const fn aarch64_disabled_features(&self) -> target::Aarch64FeatureSet {
+        self.aarch64_disabled_features
     }
 
     pub fn with_calls(mut self, calls: Arc<crate::foreign_calls::BoundaryCalls>) -> Self {

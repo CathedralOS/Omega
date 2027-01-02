@@ -843,7 +843,12 @@ impl PreparedAllocationSession {
         // 2b. Mandatory post-allocation / pre-emission data-oblivious DIT/DOIT
         // admission (runs unconditionally, even under `disable_all` and without
         // `--validator`).
-        crate::verify_selected_function_data_oblivious(physical.model().architecture, &final_fn)?;
+        let aarch64_dit_protection = crate::verify_selected_function_data_oblivious_with_features(
+            physical.model().architecture,
+            self.contracts.aarch64_features(),
+            self.contracts.aarch64_disabled_features(),
+            &final_fn,
+        )?;
 
         // 3. Record manifest statistics before dropping ranges.
         let assignment_count = homes.assignments.len();
@@ -925,6 +930,7 @@ impl PreparedAllocationSession {
             max_home_vreg,
             machine_fn,
             use_vex_xmm_saves,
+            aarch64_dit_protection,
             ipra,
             ipra_eligible,
             private_windows_x64,
@@ -938,6 +944,7 @@ impl PreparedAllocationSession {
                 &homes,
                 machine_fn,
                 use_vex_xmm_saves,
+                aarch64_dit_protection,
                 ipra,
                 ipra_eligible,
                 private_windows_x64,
@@ -1053,6 +1060,7 @@ impl PreparedAllocationSession {
         max_home_vreg: usize,
         machine_fn: post_allocation_machine::PostAllocationMachineFunction<'_>,
         use_vex_xmm_saves: bool,
+        aarch64_dit_protection: bool,
         ipra: &StreamedIpraClobberTable,
         ipra_eligible: bool,
         private_windows_x64: bool,
@@ -1463,7 +1471,15 @@ impl PreparedAllocationSession {
             }
         }
 
-        let ipra_clobbers = ipra_acc.and_then(|acc| acc.finish().map(|units| (machine, units)));
+        let mut ipra_clobbers = ipra_acc.and_then(|acc| acc.finish().map(|units| (machine, units)));
+        if aarch64_dit_protection
+            && let Some((_, units)) = ipra_clobbers.as_mut()
+            && let Some(x9) = physical.model().view_named("x9")
+        {
+            units.extend_from_slice(&x9.units);
+            units.sort_unstable();
+            units.dedup();
+        }
         let write_walk = write_walk_acc.finish();
         let callee_save_storage = crate::frame_layout::derive_storage_function(
             write_walk.requirements(),
@@ -1513,7 +1529,7 @@ impl PreparedAllocationSession {
             &mut scratch.callee_save_slots,
             &callee_save_storage,
         );
-        let mut layout = crate::frame_layout::function_layout(
+        let mut layout = crate::frame_layout::function_layout_with_aarch64_dit(
             self.frame_constants,
             TargetFrameLayoutPolicy::CanonicalOrdinaryCallFrameV1,
             machine,
@@ -1526,6 +1542,7 @@ impl PreparedAllocationSession {
             demands.stable_address_loans.clone(),
             callee_save_storage.abstract_area_bytes,
             callee_save_slots,
+            aarch64_dit_protection,
         )
         .map_err(|error| RegisterAllocationError::Frame(PhysicalFrameError::FrameLayout(error)))?;
         layout.use_vex_xmm_saves = use_vex_xmm_saves;
@@ -1676,6 +1693,7 @@ impl PreparedAllocationSession {
         homes: &FunctionRegisterHomes,
         machine_fn: post_allocation_machine::PostAllocationMachineFunction<'_>,
         use_vex_xmm_saves: bool,
+        aarch64_dit_protection: bool,
         ipra: &StreamedIpraClobberTable,
         ipra_eligible: bool,
         private_windows_x64: bool,
@@ -1685,13 +1703,21 @@ impl PreparedAllocationSession {
     ) -> Result<PostAllocCollectedFacts, RegisterAllocationError> {
         let machine = final_fn.machine;
         let physical = self.environment.physical();
-        let ipra_clobbers = if ipra_eligible && let Some(context) = self.ipra_ctx.as_ref() {
+        let mut ipra_clobbers = if ipra_eligible && let Some(context) = self.ipra_ctx.as_ref() {
             ipra.inner
                 .compute_function_clobbers(final_fn, homes, physical, context, private_windows_x64)
                 .map(|units| (machine, units))
         } else {
             None
         };
+        if aarch64_dit_protection
+            && let Some((_, units)) = ipra_clobbers.as_mut()
+            && let Some(x9) = physical.model().view_named("x9")
+        {
+            units.extend_from_slice(&x9.units);
+            units.sort_unstable();
+            units.dedup();
+        }
         let hardware_entry = self
             .contracts
             .function_abi(machine)
@@ -1727,7 +1753,7 @@ impl PreparedAllocationSession {
             &mut scratch.callee_save_slots,
             &callee_save_storage,
         );
-        let mut layout = crate::frame_layout::function_layout(
+        let mut layout = crate::frame_layout::function_layout_with_aarch64_dit(
             self.frame_constants,
             TargetFrameLayoutPolicy::CanonicalOrdinaryCallFrameV1,
             machine,
@@ -1740,6 +1766,7 @@ impl PreparedAllocationSession {
             demands.stable_address_loans.clone(),
             callee_save_storage.abstract_area_bytes,
             callee_save_slots,
+            aarch64_dit_protection,
         )
         .map_err(|error| RegisterAllocationError::Frame(PhysicalFrameError::FrameLayout(error)))?;
         layout.use_vex_xmm_saves = use_vex_xmm_saves;
@@ -4019,6 +4046,7 @@ fn fused_post_alloc_fact_sweep_matches_individual_collectors() {
                                 3,
                                 rows.functions().at(0),
                                 false,
+                                false,
                                 &ipra,
                                 true,
                                 false,
@@ -4055,6 +4083,7 @@ fn fused_post_alloc_fact_sweep_matches_individual_collectors() {
             3,
             machine_fn,
             false,
+            false,
             &ipra,
             true,
             false,
@@ -4069,6 +4098,7 @@ fn fused_post_alloc_fact_sweep_matches_individual_collectors() {
             &final_fn,
             &homes,
             machine_fn,
+            false,
             false,
             &ipra,
             true,

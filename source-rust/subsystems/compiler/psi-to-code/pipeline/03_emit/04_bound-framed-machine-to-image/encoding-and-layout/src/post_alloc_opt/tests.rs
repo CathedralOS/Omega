@@ -920,6 +920,7 @@ fn test_frame(
             },
         },
         use_vex_xmm_saves: false,
+        aarch64_dit_save_offset_bytes: None,
     }
 }
 

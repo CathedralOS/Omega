@@ -62,6 +62,7 @@ fn plans_frame_effects_for_gpr_and_xmm_callee_saves_on_windows_x64() {
             },
         },
         use_vex_xmm_saves: false,
+        aarch64_dit_save_offset_bytes: None,
     };
     let effects = plan_frame_protocol_effects(&function, &environment, None).unwrap();
     assert!(effects.registers_read().contains(MachineRegister::X86Rbx));
