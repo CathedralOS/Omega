@@ -67,7 +67,7 @@ public machine publish_library(
 {
     let address_bits: |targets|::OptU32 = |targets|::profile_address_bits(target);
     let accepted: |canon|::CanonicalPublishResult = match {
-        workspace.scratch.metadata.exports.length == 0 || !address_bits.some || address_bits.value > 65535u32 || output.length == 0 ->
+        !|frontend|::has_exports(workspace) || !address_bits.some || address_bits.value > 65535u32 || output.length == 0 ->
             |canon|::CanonicalPublishResult { .. },
         !|publication|::publish_entry_abis(workspace, address_bits.value as u16) -> |canon|::CanonicalPublishResult { .. },
         _ -> |publication|::encode_installed_source(workspace, output)
@@ -92,7 +92,7 @@ public machine publish_staged(
             |publication|::record_diagnostic_step(workspace, 28u8);
             failed
         },
-        workspace.scratch.metadata.exports.length != 0 -> publish_library(slot.owner, workspace, output),
+        |frontend|::has_exports(workspace) -> publish_library(slot.owner, workspace, output),
         !stage_policy(slot, entry_machine_id, sources, projection, workspace) -> failed,
         _ -> |publication|::encode_installed_source(workspace, output)
     };

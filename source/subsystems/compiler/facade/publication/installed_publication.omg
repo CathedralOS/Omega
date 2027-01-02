@@ -1,5 +1,5 @@
 use {system}/virtual_memory/virtual_memory.omg;
-use {system}/virtual_memory/dynamic_buffer.omg as buffers;
+use {compiler_source_to_chi}/source_to_chi_envelope.omg as frontend;
 use {compiler_foundation}/native_bindings.omg as bindings;
 use publication/native_image.omg as native;
 use {canonical_native_pipeline}/psiart_to_canonical_native.omg as bridge;
@@ -13,8 +13,8 @@ public machine image<'storage>(
     workspace: @'storage |driver|::Workspace,
     identity: @'storage [u8]
 ) -> |native|::Image<'storage> {
-    let rows: @'storage [|bindings|::Export] = |buffers|::as_slice::<|bindings|::Export>(@workspace.scratch.metadata.exports);
-    let pool: @'storage [u8] = |buffers|::as_slice::<u8>(@workspace.scratch.metadata.records.pool);
+    let rows: @'storage [|bindings|::Export] = |frontend|::published_exports(workspace);
+    let pool: @'storage [u8] = |frontend|::published_export_names(workspace);
     transition rows.length == 0 {
         true -> |native|::Image::Executable { identifier: identity },
         false -> |native|::Image::Shared { identity: identity, rows: rows, pool: pool }
