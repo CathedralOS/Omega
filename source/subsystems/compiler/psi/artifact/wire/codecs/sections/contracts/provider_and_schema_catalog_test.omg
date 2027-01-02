@@ -550,8 +550,9 @@ public machine test_service_schema_catalog_positive_and_negative()
     |support|::put_u32(@mutable zero_package_writer, @mutable buffers.encoded[..], 1u32);
     |support|::put_u32(@mutable zero_package_writer, @mutable buffers.encoded[..], 1u32);
     |support|::put_u32(@mutable zero_package_writer, @mutable buffers.encoded[..], 2u32);
-    |support|::put_u32(@mutable zero_package_writer, @mutable buffers.encoded[..], 0u32);
-    |support|::put_u32(@mutable zero_package_writer, @mutable buffers.encoded[..], 0u32);
+    |support|::put_u32(@mutable zero_package_writer, @mutable buffers.encoded[..], 1u32);
+    |support|::put_u32(@mutable zero_package_writer, @mutable buffers.encoded[..], 1u32);
+    |support|::put_string(@mutable zero_package_writer, @mutable buffers.encoded[..], "Service");
     |support|::put_optional_filled_digest(@mutable zero_package_writer, @mutable buffers.encoded[..], true, 0u8);
     |support|::put_u32(@mutable zero_package_writer, @mutable buffers.encoded[..], 0u32);
     |support|::put_u32(@mutable zero_package_writer, @mutable buffers.encoded[..], 0u32);
