@@ -1,8 +1,11 @@
 use source-syntax/source_syntax.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use {syntax_trees_text}/mathematics.omg as math;
+use {syntax_trees_text}/declarations.omg as decl;
+use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/names/identifiers.omg;
 use {syntax_trees_text}/expressions/values.omg as expressions;
+use {syntax_trees_text}/types/types.omg;
 
 public trait MathematicalTests {
     machine run()
@@ -187,5 +190,73 @@ public machine test_retired_propositions_and_machine_returns_are_refused()
     expect_parse_error(@mutable file, "proposition port_written() {}");
     check(|source_syntax|::parse_text("proposition port_written(x: u8) -> u8;", @mutable file) in |source_syntax|::ParseResult::Parse);
     check(file.roots.count == 0 && file.roots.parameters.used == 0 && file.roots.tables.type_references.count == 0);
+    |source_syntax|::parsed_text_release(move file);
+}
+
+public machine test_mathematical_annotation_static_selection_and_negative_twins()
+    satisfies MathematicalTests::run
+    crashes? Trap
+{
+    mutable file: |source_syntax|::ParsedText = create_parsed_text();
+    // Positive cases: turbofish static selections in mathematical parameter and result
+    // annotations, including nested generics, borrowed types, and chained ::member suffixes.
+    let equality_source: @[u8] = "let symmetry_motive<Carrier>(start: Carrier, target: Carrier, evidence: |proof|::Identity::<Carrier>(start, target)): |proof|::Identity::<|proof|::Box<Carrier>>(target, start) = evidence;";
+    expect_parse_complete(@mutable file, equality_source);
+    check(file.roots.count == 1u64 && file.roots.tables.mathematics.used.parameters == 3u32);
+    let evidence_param: |math|::Parameter = |math|::math_parameters_get(@file.roots.tables.mathematics, 2u64);
+    check(evidence_param.annotation.arena_index > 0u32);
+    match |math|::math_types_get(@file.roots.tables.mathematics, (evidence_param.annotation.arena_index - 1u32) as u64) {
+        |math|::TypeNode::Application { callee, arguments } -> {
+            check(callee.arena_index > 0u32 && arguments.count == 2u32);
+            match |math|::math_types_get(@file.roots.tables.mathematics, (callee.arena_index - 1u32) as u64) {
+                |math|::TypeNode::Ordinary { reference } -> {
+                    check(reference.arena_index > 0u32);
+                    match |types|::tref_nodes_get(@file.roots.tables.type_references, (reference.arena_index - 1u32) as u64) {
+                        |types|::TypeReferenceNode::StaticSelection { selection } -> {
+                            check(selection.arena_index > 0u32);
+                            match |expressions|::expr_static_arguments_get(@file.roots.tables.expressions, (selection.arena_index - 1u32) as u64) {
+                                |expressions|::StaticMachineArgument::Name { application,.. } -> {
+                                    check(application.arguments.count == 1u32);
+                                },
+                                _ -> check(false)
+                            }
+                        },
+                        _ -> check(false)
+                    }
+                },
+                _ -> check(false)
+            }
+        },
+        _ -> check(false)
+    };
+    expect_parse_complete(@mutable file, "boundary let borrowed_arg(x: Family::<@u8>(x)): Trait::<u64>::Member::<u8>(x);");
+    // Data record fields and sum payload fields accept mathematical evidence types (including turbofish applications and arrows).
+    let witness_source: @[u8] = "public data Witness<Carrier, target: Carrier> { representative: Carrier; projected_eq: |proof|::Identity::<Carrier>(representative, target); witness_fn: (value: Carrier) -> positive(value); }";
+    expect_parse_complete(@mutable file, witness_source);
+    check(file.roots.count == 1u64 && file.roots.tables.data_member_count == 3u64);
+    match |trees|::tables_data_members_get(@file.roots.tables, 1u64) {
+        |decl|::DataMember::Field { value } -> {
+            check(value.type_reference.arena_index == 0u32 && value.mathematical_type.arena_index > 0u32);
+            check(|math|::math_types_get(@file.roots.tables.mathematics, (value.mathematical_type.arena_index - 1u32) as u64) in |math|::TypeNode::Application);
+        },
+        _ -> check(false)
+    };
+    match |trees|::tables_data_members_get(@file.roots.tables, 2u64) {
+        |decl|::DataMember::Field { value } -> {
+            check(value.type_reference.arena_index == 0u32 && value.mathematical_type.arena_index > 0u32);
+            check(|math|::math_types_get(@file.roots.tables.mathematics, (value.mathematical_type.arena_index - 1u32) as u64) in |math|::TypeNode::Arrow);
+        },
+        _ -> check(false)
+    };
+    expect_parse_complete(@mutable file, "data ProofSum<Carrier> { case Eq(proof: |proof|::Identity::<Carrier>(left, right), next: Carrier -> Carrier); }");
+    // Negative twins: malformed turbofish in mathematical annotations, bare non-compound turbofish in data fields,
+    // inline machine field types, and turbofish on domain access policy stay refused.
+    expect_parse_error(@mutable file, "let bad(x: |proof|::Identity::<>(a)): u64 = a;");
+    expect_parse_error(@mutable file, "let bad(x: |proof|::Identity::<Carrier(a)): u64 = a;");
+    expect_parse_error(@mutable file, "let bad(x: |proof|::Identity::<Carrier, 'a>(a)): u64 = a;");
+    expect_parse_error(@mutable file, "let bad(x: |proof|::Identity::<@dyn>(a)): u64 = a;");
+    expect_parse_error(@mutable file, "data BadField { f: |proof|::Identity::<u64>; }");
+    expect_parse_error(@mutable file, "data BadInlineMachine { f: machine(x: u64) -> u64; }");
+    expect_parse_error(@mutable file, "data Bad access Policy::<u8> {}");
     |source_syntax|::parsed_text_release(move file);
 }

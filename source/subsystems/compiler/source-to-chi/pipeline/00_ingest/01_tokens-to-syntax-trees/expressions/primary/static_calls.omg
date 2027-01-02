@@ -206,11 +206,13 @@ public machine try_parse_static_machine_arguments(
 }
 
 // expressions/postfix.rs::SelectionPosition. Type applications open with
-// <, expression applications with ::<. Only names permit an uninvoked list.
+// <, expression applications with ::<, and argument/mathematical selections
+// accept either form with optional chained ::member suffixes.
 public data SelectionPosition [copy] {
     case Expression;
     case Type;
     case Declaration;
+    case Argument;
 }
 
 // The caller keeps the root path while a value or type operand suspends.
@@ -227,7 +229,12 @@ public machine parse_application(
     reaches |virtual_memory|::OsPageMemory
 {
     let declaration: bool8 = position in SelectionPosition::Declaration;
-    let outcome: Result = match declaration && |input|::cursor_code(stream, separator) != LESS {
+    let missing_list: bool8 = match position {
+        SelectionPosition::Declaration -> |input|::cursor_code(stream, separator) != LESS,
+        SelectionPosition::Argument -> !at_expression_arguments(stream, separator) && |input|::cursor_code(stream, separator) != LESS,
+        _ -> false
+    };
+    let outcome: Result = match missing_list {
         true -> Result::Uninvoked {
                 application: |values|::StaticSymbolApplication { .. },
                 after: separator,
@@ -259,9 +266,15 @@ machine parse_static_argument_list(
 {
     let less: |input|::ParserCursor = match position {
         SelectionPosition::Expression -> |input|::cursor_advance(stream, separator),
+        SelectionPosition::Argument ->
+            match at_expression_arguments(stream, separator) {
+                true -> |input|::cursor_advance(stream, separator),
+                false -> separator
+            },
         _ -> separator
     };
-    let outcome: Result = match |input|::after_static_argument_list_with_brace_mode(stream, less, position in SelectionPosition::Expression) {
+    let allow_operand_braces: bool8 = (position in SelectionPosition::Expression) || (position in SelectionPosition::Argument);
+    let outcome: Result = match |input|::after_static_argument_list_with_brace_mode(stream, less, allow_operand_braces) {
         |input|::StaticArgumentEnd::Unclosed -> Result::Invalid,
         |input|::StaticArgumentEnd::Closed { rest,.. } -> {
             // Only names can carry an application without a call. Check
@@ -276,6 +289,7 @@ machine parse_static_argument_list(
                             invoked -> ListSite::Call,
                             position in SelectionPosition::Declaration -> ListSite::Declaration,
                             position in SelectionPosition::Expression -> ListSite::Expression,
+                            position in SelectionPosition::Argument -> ListSite::Argument,
                             _ -> ListSite::Type
                         },
                         root_first: pending.count,
@@ -352,11 +366,13 @@ machine finish_selection(
                         |paths|::PathResult::Parsed { name, members, rest } -> {
                             let applied: bool8 = match position {
                                 SelectionPosition::Type -> |input|::cursor_code(stream, rest) == LESS,
+                                SelectionPosition::Argument -> at_expression_arguments(stream, rest) || |input|::cursor_code(stream, rest) == LESS,
                                 _ -> at_expression_arguments(stream, rest)
                             };
                             let next: Result = match {
                                 applied -> parse_static_argument_list(source, stream, rest, generation, pending, table, position, true),
-                                !(position in SelectionPosition::Type) && |input|::cursor_code(stream, rest) == |input|::PUNCT_LEFT_PAREN -> Result::Incomplete,
+                                (position in SelectionPosition::Expression) && |input|::cursor_code(stream, rest) == |input|::PUNCT_LEFT_PAREN ->
+                                    Result::Incomplete,
                                 _ ->
                                     Result::Uninvoked {
                                         application: |values|::StaticSymbolApplication { .. },
@@ -579,6 +595,7 @@ public machine finish_operand(
     transition operand.list.site {
         ListSite::Type -> finish_selection(source, stream, generation, pending, table, operand.selection, completed, SelectionPosition::Type, limit),
         ListSite::Expression -> finish_selection(source, stream, generation, pending, table, operand.selection, completed, SelectionPosition::Expression, limit),
+        ListSite::Argument -> finish_selection(source, stream, generation, pending, table, operand.selection, completed, SelectionPosition::Argument, limit),
         ListSite::Call -> completed,
         ListSite::Declaration -> completed
     }
@@ -614,6 +631,7 @@ public data ListSite [copy] {
     case Declaration;
     case Expression;
     case Type;
+    case Argument;
 }
 
 public data ArgumentList [copy] {
