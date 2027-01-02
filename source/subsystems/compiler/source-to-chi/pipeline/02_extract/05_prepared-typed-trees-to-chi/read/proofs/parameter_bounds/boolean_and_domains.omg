@@ -631,6 +631,11 @@ public machine retain_disjunct(
     outcome
 }
 
+data ScanOutcome [copy] {
+    found: u32;
+    overflow: bool8;
+}
+
 machine find_case_guard(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
@@ -644,13 +649,12 @@ machine find_case_guard(
     reaches |virtual_memory|::OsPageMemory
 {
     let need_stack: u64 = tables.expressions.count +| 1u64;
-    let outcome: u32 = match need_stack <= 64u64 {
-        true -> {
-            mutable stack: [u64; 64];
-            stack[0] = root;
-            scan(tables, resolved, typed, @mutable stack[..], 1u64, generation, owner, subject, program, need_stack +| need_stack)
-        },
-        false ->
+    mutable inline_stack: [u64; 64];
+    inline_stack[0] = root;
+    let inline_res: ScanOutcome = scan(tables, resolved, typed, @mutable inline_stack[..], 1u64, generation, owner, subject, program, need_stack +| need_stack);
+    let outcome: u32 = match inline_res.overflow {
+        false -> inline_res.found,
+        true ->
             match |dynamic_buffer|::allocate_zeroed::<u64>(need_stack) {
                 |dynamic_buffer|::CreateOutcome::Failed -> 0u32,
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as stack_raw } -> {
@@ -660,7 +664,22 @@ machine find_case_guard(
                         false -> 0u32,
                         true -> {
                             stack_slice[0] = root;
-                            scan(tables, resolved, typed, stack_slice, 1u64, generation, owner, subject, program, need_stack +| need_stack)
+                            let heap_res: ScanOutcome = scan(
+                                tables,
+                                resolved,
+                                typed,
+                                stack_slice,
+                                1u64,
+                                generation,
+                                owner,
+                                subject,
+                                program,
+                                need_stack +| need_stack
+                            );
+                            match heap_res.overflow {
+                                true -> 0u32,
+                                false -> heap_res.found
+                            }
                         }
                     };
                     |dynamic_buffer|::release::<u64>(move stack_buf);
@@ -681,24 +700,24 @@ machine find_case_guard(
         subject: u32,
         program: @|lowered_program|::LoweredProgram,
         fuel: u64
-    ) -> u32
+    ) -> ScanOutcome
         requires len <= stack.length
         terminates by fuel
     {
-        let outcome: u32 = match {
-            len == 0u64 || fuel == 0u64 -> 0u32,
+        let outcome: ScanOutcome = match {
+            len == 0u64 || fuel == 0u64 -> ScanOutcome { found: 0u32, overflow: false },
             _ -> {
                 let slot: u64 = stack[len - 1u64];
                 let next_length: u64 = len - 1u64;
                 match slot >= tables.expressions.nodes.length || slot >= tables.expressions.count {
-                    true -> 0u32,
+                    true -> ScanOutcome { found: 0u32, overflow: false },
                     false -> {
                         let node: |exprs|::ExpressionNode = |exprs|::expr_nodes_get(@tables.expressions, slot);
                         match node {
                             |exprs|::ExpressionNode::Membership { .. } -> {
                                 let found: u32 = |data_bounds|::case_symbol(tables, resolved, typed, slot, owner, subject, program);
                                 match found != 0u32 {
-                                    true -> found,
+                                    true -> ScanOutcome { found: found, overflow: false },
                                     false -> scan(tables, resolved, typed, stack, next_length, generation, owner, subject, program, fuel - 1u64)
                                 }
                             },
@@ -707,11 +726,11 @@ machine find_case_guard(
                                     true -> {
                                         let left_expression_index: u64 = expression.left.arena_index as u64;
                                         let right_expression_index: u64 = expression.right.arena_index as u64;
-                                        match expression.left.generation == generation && expression.right.generation == generation && left_expression_index > 0
-                                                && right_expression_index > 0 && left_expression_index <= slot && right_expression_index <= slot
-                                                && stack.length >= 2u64 && next_length <= stack.length - 2u64 {
-                                            false -> 0u32,
-                                            true -> {
+                                        match {
+                                            expression.left.generation != generation || expression.right.generation != generation || left_expression_index == 0 || right_expression_index == 0 || left_expression_index > slot || right_expression_index > slot ->
+                                                ScanOutcome { found: 0u32, overflow: false },
+                                            stack.length < 2u64 || next_length > stack.length - 2u64 -> ScanOutcome { found: 0u32, overflow: true },
+                                            _ -> {
                                                 stack[next_length] = right_expression_index - 1;
                                                 stack[next_length + 1u64] = left_expression_index - 1;
                                                 scan(tables, resolved, typed, stack, next_length + 2u64, generation, owner, subject, program, fuel - 1u64)

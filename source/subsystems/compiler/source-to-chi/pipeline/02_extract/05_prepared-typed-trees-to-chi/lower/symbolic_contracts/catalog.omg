@@ -940,30 +940,73 @@ public machine lower_boundary_symbolic_contract_with_predicates(
         reaches |virtual_memory|::OsPageMemory
     {
         let bindings: @[|sc|::ClauseBindingRow] = |dynamic_buffer|::as_slice::<|sc|::ClauseBindingRow>(@scope.bindings);
-        let outcome: u32 = match |dynamic_buffer|::allocate::<u32>(bindings.length) {
-            |dynamic_buffer|::CreateOutcome::Failed -> 0u32,
-            |dynamic_buffer|::CreateOutcome::Ok { buffer as p_init } -> {
-                mutable param_syms: |dynamic_buffer|::DynamicBuffer<u32> = move p_init;
-                let filled_ok: bool8 = collect_scope_param_place_ids(bindings, 0u64, @mutable param_syms);
-                let pushed: u32 = match filled_ok {
-                    false -> 0u32,
-                    true ->
-                        |sym_tables|::symbolic_catalog_push_boundary_contract_with_params(
-                            catalog,
-                            boundary_symbol,
-                            req_slice,
-                            ens_slice,
-                            dom_slice,
-                            |dynamic_buffer|::as_slice::<u32>(@param_syms),
-                            crash_ceiling_kind,
-                            flags_u8
-                        )
-                };
-                |dynamic_buffer|::release::<u32>(move param_syms);
-                pushed
-            }
+        let outcome: u32 = match bindings.length <= 32u64 {
+            true -> {
+                mutable inline_syms: [u32; 32];
+                let count: u64 = collect_scope_param_place_ids_inline(bindings, 0u64, @mutable inline_syms[..], 0u64);
+                |sym_tables|::symbolic_catalog_push_boundary_contract_with_params(
+                    catalog,
+                    boundary_symbol,
+                    req_slice,
+                    ens_slice,
+                    dom_slice,
+                    @inline_syms[..count],
+                    crash_ceiling_kind,
+                    flags_u8
+                )
+            },
+            false ->
+                match |dynamic_buffer|::allocate::<u32>(bindings.length) {
+                    |dynamic_buffer|::CreateOutcome::Failed -> 0u32,
+                    |dynamic_buffer|::CreateOutcome::Ok { buffer as p_init } -> {
+                        mutable param_syms: |dynamic_buffer|::DynamicBuffer<u32> = move p_init;
+                        let filled_ok: bool8 = collect_scope_param_place_ids(bindings, 0u64, @mutable param_syms);
+                        let pushed: u32 = match filled_ok {
+                            false -> 0u32,
+                            true ->
+                                |sym_tables|::symbolic_catalog_push_boundary_contract_with_params(
+                                    catalog,
+                                    boundary_symbol,
+                                    req_slice,
+                                    ens_slice,
+                                    dom_slice,
+                                    |dynamic_buffer|::as_slice::<u32>(@param_syms),
+                                    crash_ceiling_kind,
+                                    flags_u8
+                                )
+                        };
+                        |dynamic_buffer|::release::<u32>(move param_syms);
+                        pushed
+                    }
+                }
         };
         outcome
+
+        machine collect_scope_param_place_ids_inline(
+            bindings: @[|sc|::ClauseBindingRow],
+            cursor: u64,
+            out_syms: @mutable [u32],
+            written: u64
+        ) -> u64
+            requires cursor <= bindings.length && written <= cursor && bindings.length <= out_syms.length
+            ensures result <= out_syms.length
+            terminates by bindings.length - cursor
+        {
+            let count: u64 = match cursor == bindings.length {
+                true -> written,
+                false -> {
+                    let row: |sc|::ClauseBindingRow = bindings[cursor];
+                    match row.is_result {
+                        true -> collect_scope_param_place_ids_inline(bindings, cursor + 1u64, out_syms, written),
+                        false -> {
+                            out_syms[written] = row.place_id;
+                            collect_scope_param_place_ids_inline(bindings, cursor + 1u64, out_syms, written + 1u64)
+                        }
+                    }
+                }
+            };
+            count
+        }
 
         machine collect_scope_param_place_ids(
             bindings: @[|sc|::ClauseBindingRow],
@@ -1476,9 +1519,36 @@ public machine lower_machine_symbolic_contracts_full(
 ) -> CatalogLowerOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: CatalogLowerOutcome = match machine_symbol == |resolved_side|::SYMBOL_NONE || machine_id == 0u32 {
-        true -> outcome_error(|sc|::SYM_LOWER_ERR_INVALID_HANDLE),
-        false ->
+    let trivially_empty: bool8 = declaration.clauses.count == 0u32 && declaration.ranking_subjects.count == 0u32 && satisfied_requirement_symbol == |resolved_side|::SYMBOL_NONE
+        && declaration.parameters.count == 0u32;
+    let outcome: CatalogLowerOutcome = match {
+        machine_symbol == |resolved_side|::SYMBOL_NONE || machine_id == 0u32 -> outcome_error(|sc|::SYM_LOWER_ERR_INVALID_HANDLE),
+        trivially_empty -> {
+            let req_start: u32 = (catalog.machine_requires.length & 4294967295u64) as u32;
+            let ens_start: u32 = (catalog.machine_ensures.length & 4294967295u64) as u32;
+            let mem_start: u32 = (catalog.machine_memberships.length & 4294967295u64) as u32;
+            let rank_start: u32 = (catalog.machine_ranks.length & 4294967295u64) as u32;
+            let span_ok: bool8 = |dynamic_buffer|::push_in_place::<|sym_tables|::MachineContractSpan>(
+                @mutable catalog.machine_spans,
+                |sym_tables|::MachineContractSpan {
+                    machine_id: machine_id,
+                    requires_start: req_start,
+                    requires_len: 0u32,
+                    ensures_start: ens_start,
+                    ensures_len: 0u32,
+                    membership_start: mem_start,
+                    membership_len: 0u32,
+                    rank_start: rank_start,
+                    rank_len: 0u32,
+                    has_body_law_contract: false
+                }
+            );
+            match span_ok {
+                true -> CatalogLowerOutcome { ok: true, error_kind: |sc|::SYM_LOWER_OK, .. },
+                false -> outcome_error(|sc|::SYM_LOWER_ERR_CAPACITY)
+            }
+        },
+        _ ->
             match |sc|::clause_scope_create() {
                 |sc|::ClauseScopeCreateOutcome::Failed -> outcome_error(|sc|::SYM_LOWER_ERR_CAPACITY),
                 |sc|::ClauseScopeCreateOutcome::Ok { scope as scope_init } ->
@@ -1490,12 +1560,7 @@ public machine lower_machine_symbolic_contracts_full(
                         |sc|::SymbolicContractScratchCreateOutcome::Ok { scratch as scratch_init } -> {
                             mutable scope: |sc|::ClauseScope = move scope_init;
                             mutable scratch: |sc|::SymbolicContractScratch = move scratch_init;
-                            let return_type: u32 = match (machine_symbol as u64) <= typed.sym_types.length {
-                                true -> |typed_side|::type_data_c(@typed.pool, |typed_side|::sym_types_get(typed, (machine_symbol - 1u32) as u64)),
-                                false -> |typed_side|::TYPE_NONE
-                            };
                             |sc|::clause_scope_reset(@mutable scope, |sc|::CLAUSE_OWNER_MACHINE_REQUIRES, machine_symbol, page_generation(tables));
-                            scope.spec_id = spec_id;
                             _ = |sc|::clause_scope_load_predicate_summaries(@mutable scope, predicates);
                             _ = |sc|::clause_scope_load_inline_helpers(@mutable scope, inline_helpers);
                             _ = |sc|::clause_scope_load_domain_predicates(
@@ -1507,111 +1572,155 @@ public machine lower_machine_symbolic_contracts_full(
                                 |dynamic_buffer|::as_slice::<|sym_tables|::MathPredicateDefRow>(@catalog.math_predicate_defs),
                                 |dynamic_buffer|::as_slice::<u32>(@catalog.math_predicate_param_vals)
                             );
-                            _ = |sc|::clause_scope_bind_parameters(@mutable scope, parameters, resolved, typed, machine_symbol, declaration.parameters);
-                            _ = |sc|::clause_scope_bind_value_generic_parameters(
-                                @mutable scope,
-                                resolved,
-                                typed,
-                                prepared,
-                                machine_symbol,
-                                declaration.parameters.count
-                            );
-                            scope.result_type_id = return_type;
-
-                            let req_start: u32 = (catalog.machine_requires.length & 4294967295u64) as u32;
-                            let ens_start: u32 = (catalog.machine_ensures.length & 4294967295u64) as u32;
-                            let mem_start: u32 = (catalog.machine_memberships.length & 4294967295u64) as u32;
-                            let rank_start: u32 = (catalog.machine_ranks.length & 4294967295u64) as u32;
-
-                            // 1. Parameter domain memberships.
-                            collect_machine_memberships_loop(@scope, typed, machine_id, 0u64, catalog);
-
-                            // 2. Operational clauses (`requires`, `ensures`, `crashes?` guards).
-                            let clauses_res: CatalogLowerOutcome = lower_machine_clauses_loop(
+                            let lowered_res: CatalogLowerOutcome = lower_machine_symbolic_contracts_with_loaded_scope(
                                 decoded,
                                 tables,
+                                parameters,
                                 clauses,
                                 resolved,
                                 typed,
                                 prepared,
-                                declaration.clauses,
+                                declaration,
+                                machine_symbol,
                                 machine_id,
-                                0u32,
-                                0u32,
-                                0u32,
-                                |sc|::SYM_LOWER_OK,
-                                0u32,
+                                spec_id,
+                                satisfied_requirement_symbol,
                                 @mutable scope,
                                 @mutable scratch,
                                 catalog
-                            );
-
-                            // 3. Inherited `satisfies` / conformance requirement contracts.
-                            let inherit_ok: bool8 = match satisfied_requirement_symbol != |resolved_side|::SYMBOL_NONE {
-                                true -> inherit_satisfied_contract(resolved, @scope, catalog, machine_id, satisfied_requirement_symbol),
-                                false -> true
-                            };
-
-                            // 4. `terminates by` symbolic rank terms (`ranking_subjects`).
-                            let rank_res: CatalogLowerOutcome = lower_machine_ranks_loop(
-                                tables,
-                                resolved,
-                                typed,
-                                prepared,
-                                declaration.ranking_subjects,
-                                machine_id,
-                                0u32,
-                                0u32,
-                                0u32,
-                                |sc|::SYM_LOWER_OK,
-                                @mutable scope,
-                                @mutable scratch,
-                                catalog
-                            );
-
-                            let req_len: u32 = ((catalog.machine_requires.length & 4294967295u64) as u32) -| req_start;
-                            let ens_len: u32 = ((catalog.machine_ensures.length & 4294967295u64) as u32) -| ens_start;
-                            let mem_len: u32 = ((catalog.machine_memberships.length & 4294967295u64) as u32) -| mem_start;
-                            let rank_len: u32 = ((catalog.machine_ranks.length & 4294967295u64) as u32) -| rank_start;
-
-                            let span_ok: bool8 = |dynamic_buffer|::push_in_place::<|sym_tables|::MachineContractSpan>(
-                                @mutable catalog.machine_spans,
-                                |sym_tables|::MachineContractSpan {
-                                    machine_id: machine_id,
-                                    requires_start: req_start,
-                                    requires_len: req_len,
-                                    ensures_start: ens_start,
-                                    ensures_len: ens_len,
-                                    membership_start: mem_start,
-                                    membership_len: mem_len,
-                                    rank_start: rank_start,
-                                    rank_len: rank_len,
-                                    has_body_law_contract: false
-                                }
                             );
                             |sc|::symbolic_contract_scratch_release(move scratch);
                             |sc|::clause_scope_release(move scope);
-
-                            let combined_ok: bool8 = span_ok && inherit_ok && clauses_res.ok && rank_res.ok;
-                            let combined_err: u8 = match combined_ok {
-                                true -> |sc|::SYM_LOWER_OK,
-                                false ->
-                                    match {
-                                        !span_ok || !inherit_ok -> |sc|::SYM_LOWER_ERR_CAPACITY,
-                                        !clauses_res.ok -> clauses_res.error_kind,
-                                        _ -> rank_res.error_kind
-                                    }
-                            };
-                            CatalogLowerOutcome {
-                                ok: combined_ok,
-                                error_kind: combined_err,
-                                lowered_clauses: clauses_res.lowered_clauses +| rank_res.lowered_clauses,
-                                failed_clauses: clauses_res.failed_clauses +| rank_res.failed_clauses,
-                                first_prop_id: clauses_res.first_prop_id
-                            }
+                            lowered_res
                         }
                     }
             }
+    };
+    outcome
+}
+
+machine lower_machine_symbolic_contracts_with_loaded_scope(
+    decoded: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    parameters: @|machine_decl|::ParameterPage,
+    clauses: @|machine_decl|::ClausePage,
+    resolved: @|resolved_side|::ResolvedSyntaxSideTable,
+    typed: @|typed_side|::TypedSyntaxSideTable,
+    prepared: @|prepared_side|::PreparedSyntaxSideTable,
+    declaration: |machine_decl|::Machine,
+    machine_symbol: u32,
+    machine_id: u32,
+    spec_id: u32,
+    satisfied_requirement_symbol: u32,
+    scope: @mutable |sc|::ClauseScope,
+    scratch: @mutable |sc|::SymbolicContractScratch,
+    catalog: @mutable |sym_tables|::SymbolicCatalog
+) -> CatalogLowerOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: CatalogLowerOutcome = match machine_symbol == |resolved_side|::SYMBOL_NONE || machine_id == 0u32 {
+        true -> outcome_error(|sc|::SYM_LOWER_ERR_INVALID_HANDLE),
+        false -> {
+            let return_type: u32 = match (machine_symbol as u64) <= typed.sym_types.length {
+                true -> |typed_side|::type_data_c(@typed.pool, |typed_side|::sym_types_get(typed, (machine_symbol - 1u32) as u64)),
+                false -> |typed_side|::TYPE_NONE
+            };
+            |sc|::clause_scope_reset_per_machine(scope, |sc|::CLAUSE_OWNER_MACHINE_REQUIRES, machine_symbol, page_generation(tables));
+            scope.spec_id = spec_id;
+            _ = |sc|::clause_scope_bind_parameters(scope, parameters, resolved, typed, machine_symbol, declaration.parameters);
+            _ = |sc|::clause_scope_bind_value_generic_parameters(scope, resolved, typed, prepared, machine_symbol, declaration.parameters.count);
+            scope.result_type_id = return_type;
+
+            let req_start: u32 = (catalog.machine_requires.length & 4294967295u64) as u32;
+            let ens_start: u32 = (catalog.machine_ensures.length & 4294967295u64) as u32;
+            let mem_start: u32 = (catalog.machine_memberships.length & 4294967295u64) as u32;
+            let rank_start: u32 = (catalog.machine_ranks.length & 4294967295u64) as u32;
+
+            // 1. Parameter domain memberships.
+            collect_machine_memberships_loop(@$scope, typed, machine_id, 0u64, catalog);
+
+            // 2. Operational clauses (`requires`, `ensures`, `crashes?` guards).
+            let clauses_res: CatalogLowerOutcome = lower_machine_clauses_loop(
+                decoded,
+                tables,
+                clauses,
+                resolved,
+                typed,
+                prepared,
+                declaration.clauses,
+                machine_id,
+                0u32,
+                0u32,
+                0u32,
+                |sc|::SYM_LOWER_OK,
+                0u32,
+                scope,
+                scratch,
+                catalog
+            );
+
+            // 3. Inherited `satisfies` / conformance requirement contracts.
+            let inherit_ok: bool8 = match satisfied_requirement_symbol != |resolved_side|::SYMBOL_NONE {
+                true -> inherit_satisfied_contract(resolved, @$scope, catalog, machine_id, satisfied_requirement_symbol),
+                false -> true
+            };
+
+            // 4. `terminates by` symbolic rank terms (`ranking_subjects`).
+            let rank_res: CatalogLowerOutcome = lower_machine_ranks_loop(
+                tables,
+                resolved,
+                typed,
+                prepared,
+                declaration.ranking_subjects,
+                machine_id,
+                0u32,
+                0u32,
+                0u32,
+                |sc|::SYM_LOWER_OK,
+                scope,
+                scratch,
+                catalog
+            );
+
+            let req_len: u32 = ((catalog.machine_requires.length & 4294967295u64) as u32) -| req_start;
+            let ens_len: u32 = ((catalog.machine_ensures.length & 4294967295u64) as u32) -| ens_start;
+            let mem_len: u32 = ((catalog.machine_memberships.length & 4294967295u64) as u32) -| mem_start;
+            let rank_len: u32 = ((catalog.machine_ranks.length & 4294967295u64) as u32) -| rank_start;
+
+            let span_ok: bool8 = |dynamic_buffer|::push_in_place::<|sym_tables|::MachineContractSpan>(
+                @mutable catalog.machine_spans,
+                |sym_tables|::MachineContractSpan {
+                    machine_id: machine_id,
+                    requires_start: req_start,
+                    requires_len: req_len,
+                    ensures_start: ens_start,
+                    ensures_len: ens_len,
+                    membership_start: mem_start,
+                    membership_len: mem_len,
+                    rank_start: rank_start,
+                    rank_len: rank_len,
+                    has_body_law_contract: false
+                }
+            );
+
+            let combined_ok: bool8 = span_ok && inherit_ok && clauses_res.ok && rank_res.ok;
+            let combined_err: u8 = match combined_ok {
+                true -> |sc|::SYM_LOWER_OK,
+                false ->
+                    match {
+                        !span_ok || !inherit_ok -> |sc|::SYM_LOWER_ERR_CAPACITY,
+                        !clauses_res.ok -> clauses_res.error_kind,
+                        _ -> rank_res.error_kind
+                    }
+            };
+            CatalogLowerOutcome {
+                ok: combined_ok,
+                error_kind: combined_err,
+                lowered_clauses: clauses_res.lowered_clauses +| rank_res.lowered_clauses,
+                failed_clauses: clauses_res.failed_clauses +| rank_res.failed_clauses,
+                first_prop_id: clauses_res.first_prop_id
+            }
+        }
     };
     outcome
 
@@ -2628,39 +2737,119 @@ public machine lower_machine_range_symbolic_contracts_slices_full(
 ) -> CatalogLowerOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: CatalogLowerOutcome = match first_machine < end_machine {
-        true ->
-            range_loop(
-                decoded,
-                tables,
-                parameters,
-                clauses,
-                resolved,
-                typed,
-                prepared,
-                declaration,
-                machine_symbol,
-                first_machine,
-                end_machine,
-                satisfied_requirement_symbol,
-                machines,
-                predicates,
-                inline_helpers,
-                0u32,
-                0u32,
-                |sc|::SYM_LOWER_OK,
-                0u32,
-                catalog
-            ),
-        false -> CatalogLowerOutcome {
+    let trivially_empty: bool8 = declaration.clauses.count == 0u32 && declaration.ranking_subjects.count == 0u32 && satisfied_requirement_symbol == |resolved_side|::SYMBOL_NONE
+        && declaration.parameters.count == 0u32;
+    let outcome: CatalogLowerOutcome = match {
+        first_machine >= end_machine ->
+            CatalogLowerOutcome {
                 ok: true,
                 error_kind: |sc|::SYM_LOWER_OK,
                 lowered_clauses: 0u32,
                 failed_clauses: 0u32,
                 first_prop_id: 0u32
+            },
+        machine_symbol == |resolved_side|::SYMBOL_NONE -> outcome_error(|sc|::SYM_LOWER_ERR_INVALID_HANDLE),
+        trivially_empty -> empty_range_loop(first_machine, end_machine, catalog),
+        _ ->
+            match |sc|::clause_scope_create() {
+                |sc|::ClauseScopeCreateOutcome::Failed -> outcome_error(|sc|::SYM_LOWER_ERR_CAPACITY),
+                |sc|::ClauseScopeCreateOutcome::Ok { scope as scope_init } ->
+                    match |sc|::symbolic_contract_scratch_create() {
+                        |sc|::SymbolicContractScratchCreateOutcome::Failed -> {
+                            |sc|::clause_scope_release(move scope_init);
+                            outcome_error(|sc|::SYM_LOWER_ERR_CAPACITY)
+                        },
+                        |sc|::SymbolicContractScratchCreateOutcome::Ok { scratch as scratch_init } -> {
+                            mutable scope: |sc|::ClauseScope = move scope_init;
+                            mutable scratch: |sc|::SymbolicContractScratch = move scratch_init;
+                            |sc|::clause_scope_reset(@mutable scope, |sc|::CLAUSE_OWNER_MACHINE_REQUIRES, machine_symbol, page_generation(tables));
+                            _ = |sc|::clause_scope_load_predicate_summaries(@mutable scope, predicates);
+                            _ = |sc|::clause_scope_load_inline_helpers(@mutable scope, inline_helpers);
+                            _ = |sc|::clause_scope_load_domain_predicates(
+                                @mutable scope,
+                                |dynamic_buffer|::as_slice::<|sym_tables|::DomainPredicateRow>(@catalog.domain_predicates)
+                            );
+                            _ = |sc|::clause_scope_load_math_predicate_defs(
+                                @mutable scope,
+                                |dynamic_buffer|::as_slice::<|sym_tables|::MathPredicateDefRow>(@catalog.math_predicate_defs),
+                                |dynamic_buffer|::as_slice::<u32>(@catalog.math_predicate_param_vals)
+                            );
+                            let res: CatalogLowerOutcome = range_loop(
+                                decoded,
+                                tables,
+                                parameters,
+                                clauses,
+                                resolved,
+                                typed,
+                                prepared,
+                                declaration,
+                                machine_symbol,
+                                first_machine,
+                                end_machine,
+                                satisfied_requirement_symbol,
+                                machines,
+                                @mutable scope,
+                                @mutable scratch,
+                                0u32,
+                                0u32,
+                                |sc|::SYM_LOWER_OK,
+                                0u32,
+                                catalog
+                            );
+                            |sc|::symbolic_contract_scratch_release(move scratch);
+                            |sc|::clause_scope_release(move scope);
+                            res
+                        }
+                    }
             }
     };
     outcome
+
+    machine empty_range_loop(
+        cursor: u32,
+        limit: u32,
+        catalog: @mutable |sym_tables|::SymbolicCatalog
+    ) -> CatalogLowerOutcome
+        requires cursor <= limit
+        reaches |virtual_memory|::OsPageMemory
+        terminates by limit - cursor
+    {
+        let outcome: CatalogLowerOutcome = match cursor == limit {
+            true -> CatalogLowerOutcome { ok: true, error_kind: |sc|::SYM_LOWER_OK, .. },
+            false -> {
+                let machine_id: u32 = cursor +| 1u32;
+                match machine_id == 0u32 {
+                    true -> outcome_error(|sc|::SYM_LOWER_ERR_INVALID_HANDLE),
+                    false -> {
+                        let req_start: u32 = (catalog.machine_requires.length & 4294967295u64) as u32;
+                        let ens_start: u32 = (catalog.machine_ensures.length & 4294967295u64) as u32;
+                        let mem_start: u32 = (catalog.machine_memberships.length & 4294967295u64) as u32;
+                        let rank_start: u32 = (catalog.machine_ranks.length & 4294967295u64) as u32;
+                        let span_ok: bool8 = |dynamic_buffer|::push_in_place::<|sym_tables|::MachineContractSpan>(
+                            @mutable catalog.machine_spans,
+                            |sym_tables|::MachineContractSpan {
+                                machine_id: machine_id,
+                                requires_start: req_start,
+                                requires_len: 0u32,
+                                ensures_start: ens_start,
+                                ensures_len: 0u32,
+                                membership_start: mem_start,
+                                membership_len: 0u32,
+                                rank_start: rank_start,
+                                rank_len: 0u32,
+                                has_body_law_contract: false
+                            }
+                        );
+                        match span_ok {
+                            false -> outcome_error(|sc|::SYM_LOWER_ERR_CAPACITY),
+                            true -> empty_range_loop(cursor + 1u32, limit, catalog)
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
 
     machine range_loop(
         decoded: @[u8],
@@ -2676,8 +2865,8 @@ public machine lower_machine_range_symbolic_contracts_slices_full(
         limit: u32,
         satisfied_requirement_symbol: u32,
         machines: @[|lowered_program|::LoweredMachine],
-        predicates: @[|lowered_program|::PredicateSummary],
-        inline_helpers: @[|sc|::InlineHelperRow],
+        scope: @mutable |sc|::ClauseScope,
+        scratch: @mutable |sc|::SymbolicContractScratch,
         lowered_count: u32,
         failed_count: u32,
         first_err: u8,
@@ -2703,23 +2892,30 @@ public machine lower_machine_range_symbolic_contracts_slices_full(
                     true -> machines[slot].spec_id,
                     false -> 0u32
                 };
-                let step: CatalogLowerOutcome = lower_machine_symbolic_contracts_full(
-                    decoded,
-                    tables,
-                    parameters,
-                    clauses,
-                    resolved,
-                    typed,
-                    prepared,
-                    declaration,
-                    machine_symbol,
-                    cursor +| 1u32,
-                    spec_id,
-                    satisfied_requirement_symbol,
-                    predicates,
-                    inline_helpers,
-                    catalog
-                );
+                let machine_id: u32 = cursor +| 1u32;
+                let step: CatalogLowerOutcome = match machine_id == 0u32 {
+                    true -> outcome_error(|sc|::SYM_LOWER_ERR_INVALID_HANDLE),
+                    false ->
+                        lower_machine_symbolic_contracts_with_loaded_scope(
+                            decoded,
+                            tables,
+                            parameters,
+                            clauses,
+                            resolved,
+                            typed,
+                            prepared,
+                            declaration,
+                            machine_symbol,
+                            machine_id,
+                            spec_id,
+                            satisfied_requirement_symbol,
+                            scope,
+                            scratch,
+                            catalog
+                        )
+                };
+                |sc|::symbolic_contract_scratch_trim_high_water(scratch);
+                |sc|::clause_scope_trim_high_water(scope);
                 let next_err: u8 = match first_err == |sc|::SYM_LOWER_OK && !step.ok {
                     true -> step.error_kind,
                     false -> first_err
@@ -2745,8 +2941,8 @@ public machine lower_machine_range_symbolic_contracts_slices_full(
                             limit,
                             satisfied_requirement_symbol,
                             machines,
-                            predicates,
-                            inline_helpers,
+                            scope,
+                            scratch,
                             lowered_count +| step.lowered_clauses,
                             failed_count +| step.failed_clauses,
                             next_err,

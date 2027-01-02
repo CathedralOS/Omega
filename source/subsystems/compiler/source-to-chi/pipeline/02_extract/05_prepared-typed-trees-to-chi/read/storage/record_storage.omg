@@ -1851,27 +1851,28 @@ public machine plain_default_arguments(
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
-    let need: u64 = tables.type_references.argument_count +| 1u64;
-    let outcome: bool8 = match need <= INLINE_PENDING_SPANS {
-        true -> {
-            mutable pending: [|relocation|::PageHandleSpan; INLINE_PENDING_SPANS];
-            plain_default_arguments_into(tables, resolved, arguments, @mutable pending[..])
-        },
-        false ->
+    mutable inline_pending: [|relocation|::PageHandleSpan; INLINE_PENDING_SPANS];
+    let inline_status: u8 = plain_default_arguments_status(tables, resolved, arguments, @mutable inline_pending[..]);
+    let outcome: bool8 = match inline_status {
+        1u8 -> true,
+        0u8 -> false,
+        _ -> {
+            let need: u64 = tables.type_references.argument_count +| 1u64;
             match |dynamic_buffer|::allocate_zeroed::<|relocation|::PageHandleSpan>(need) {
                 |dynamic_buffer|::CreateOutcome::Failed -> false,
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as pending_raw } -> {
                     mutable pending_buf: |dynamic_buffer|::DynamicBuffer<|relocation|::PageHandleSpan> = move pending_raw;
-                    let ok: bool8 = plain_default_arguments_into(
+                    let ok: bool8 = plain_default_arguments_status(
                         tables,
                         resolved,
                         arguments,
                         |dynamic_buffer|::as_mut_slice::<|relocation|::PageHandleSpan>(@mutable pending_buf)
-                    );
+                    ) == 1u8;
                     |dynamic_buffer|::release::<|relocation|::PageHandleSpan>(move pending_buf);
                     ok
                 }
             }
+        }
     };
     outcome
 }
@@ -1883,6 +1884,15 @@ public machine plain_default_arguments_into(
     arguments: |relocation|::PageHandleSpan,
     pending: @mutable [|relocation|::PageHandleSpan]
 ) -> bool8 {
+    plain_default_arguments_status(tables, resolved, arguments, pending) == 1u8
+}
+
+machine plain_default_arguments_status(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    arguments: |relocation|::PageHandleSpan,
+    pending: @mutable [|relocation|::PageHandleSpan]
+) -> u8 {
     scan(@tables.type_references, resolved, pending, 0, arguments, tables.type_references.argument_count)
 
     machine scan(
@@ -1892,18 +1902,22 @@ public machine plain_default_arguments_into(
         depth: u64,
         active: |relocation|::PageHandleSpan,
         remaining: u64
-    ) -> bool8
+    ) -> u8
         terminates by remaining
     {
         let slot: u64 = active.start.arena_index as u64;
-        let outcome: bool8 = match {
-            active.count == 0 -> depth == 0,
-            remaining == 0 || slot == 0 || slot > page.argument_count || slot > page.arguments.length || depth > pending.length -> false,
+        let outcome: u8 = match {
+            active.count == 0 ->
+                match depth == 0 {
+                    true -> 1u8,
+                    false -> 0u8
+                },
+            remaining == 0 || slot == 0 || slot > page.argument_count || slot > page.arguments.length || depth > pending.length -> 0u8,
             _ -> {
                 let argument: |relocation|::PageHandle = |references|::tref_arguments_get(page, slot - 1);
                 let index: u64 = element(page, argument.arena_index as u64, page.count);
                 match index > 0 && index <= page.count && index <= page.nodes.length {
-                    false -> false,
+                    false -> 0u8,
                     true -> {
                         let node: |references|::TypeReferenceNode = |references|::tref_nodes_get(page, index - 1);
                         let symbol: u64 = |symbols|::type_syms_get(resolved, index - 1) as u64;
@@ -1924,7 +1938,7 @@ public machine plain_default_arguments_into(
                             _ -> |relocation|::PageHandleSpan { .. }
                         };
                         match {
-                            !plain -> false,
+                            !plain -> 0u8,
                             active.count > 1 && active.start.arena_index < 4294967295 -> {
                                 let siblings: |relocation|::PageHandleSpan = |relocation|::PageHandleSpan {
                                     start: |relocation|::PageHandle {
@@ -1939,17 +1953,16 @@ public machine plain_default_arguments_into(
                                         pending[depth] = siblings;
                                         scan(page, resolved, pending, depth + 1, children, remaining - 1)
                                     },
-                                    _ -> false
+                                    _ -> 2u8
                                 }
                             },
-                            active.count != 1 -> false,
+                            active.count != 1 -> 0u8,
                             children.count > 0 -> scan(page, resolved, pending, depth, children, remaining - 1),
-                            depth == 0 -> true,
-                            depth - 1 < pending.length -> {
+                            depth == 0 -> 1u8,
+                            _ -> {
                                 let siblings: |relocation|::PageHandleSpan = pending[depth - 1];
                                 scan(page, resolved, pending, depth - 1, siblings, remaining - 1)
-                            },
-                            _ -> false
+                            }
                         }
                     }
                 }
@@ -2125,13 +2138,13 @@ public machine plain_default_static_arguments(
     let budget: u64 = total_nodes +| 1u64;
     let outcome: bool8 = match generation == 0u32 {
         true -> false,
-        false ->
-            match total_nodes <= INLINE_PENDING_SPANS {
-                true -> {
-                    mutable inline_pending: [|relocation|::PageHandleSpan; INLINE_PENDING_SPANS];
-                    scan_static(tables, resolved, generation, @mutable inline_pending[..], 0u64, arguments, budget)
-                },
-                false ->
+        false -> {
+            mutable inline_pending: [|relocation|::PageHandleSpan; INLINE_PENDING_SPANS];
+            let inline_status: u8 = scan_static(tables, resolved, generation, @mutable inline_pending[..], 0u64, arguments, budget);
+            match inline_status {
+                1u8 -> true,
+                0u8 -> false,
+                _ ->
                     match |dynamic_buffer|::allocate_zeroed::<|relocation|::PageHandleSpan>(capacity) {
                         |dynamic_buffer|::CreateOutcome::Failed -> false,
                         |dynamic_buffer|::CreateOutcome::Ok { buffer as heap_pending } -> {
@@ -2144,12 +2157,13 @@ public machine plain_default_static_arguments(
                                 0u64,
                                 arguments,
                                 budget
-                            );
+                            ) == 1u8;
                             |dynamic_buffer|::release::<|relocation|::PageHandleSpan>(move pending_buffer);
                             matched
                         }
                     }
             }
+        }
     };
     outcome
 
@@ -2172,26 +2186,26 @@ public machine plain_default_static_arguments(
         depth: u64,
         active: |relocation|::PageHandleSpan,
         remaining: u64
-    ) -> bool8
+    ) -> u8
         reaches |virtual_memory|::OsPageMemory
         terminates by remaining
     {
         let start: u64 = active.start.arena_index as u64;
-        let outcome: bool8 = match {
+        let outcome: u8 = match {
             active.count == 0u32 ->
                 match depth == 0u64 {
-                    true -> true,
+                    true -> 1u8,
                     false ->
                         match remaining > 0u64 && depth - 1u64 < pending.length {
                             true -> {
                                 let next_span: |relocation|::PageHandleSpan = pending[depth - 1u64];
                                 scan_static(tables, resolved, generation, pending, depth - 1u64, next_span, remaining - 1u64)
                             },
-                            false -> false
+                            false -> 0u8
                         }
                 },
             remaining == 0u64 || active.start.generation != generation || start == 0u64 || start >(tables.expressions.static_count as u64) || start > tables.expressions.static_arguments.length ->
-                false,
+                0u8,
             _ -> {
                 let item: |exprs|::StaticMachineArgument = |exprs|::expr_static_arguments_get(@tables.expressions, start - 1u64);
                 let plain: bool8 = match item {
@@ -2227,7 +2241,7 @@ public machine plain_default_static_arguments(
                     _ -> |relocation|::PageHandleSpan { .. }
                 };
                 match {
-                    !plain -> false,
+                    !plain -> 0u8,
                     active.count > 1u32 && active.start.arena_index < 4294967295u32 -> {
                         let siblings: |relocation|::PageHandleSpan = |relocation|::PageHandleSpan {
                             start: |relocation|::PageHandle {
@@ -2242,17 +2256,17 @@ public machine plain_default_static_arguments(
                                 pending[depth] = siblings;
                                 scan_static(tables, resolved, generation, pending, depth + 1u64, children, remaining - 1u64)
                             },
-                            _ -> false
+                            _ -> 2u8
                         }
                     },
-                    active.count != 1u32 -> false,
+                    active.count != 1u32 -> 0u8,
                     children.count > 0u32 -> scan_static(tables, resolved, generation, pending, depth, children, remaining - 1u64),
-                    depth == 0u64 -> true,
+                    depth == 0u64 -> 1u8,
                     depth - 1u64 < pending.length -> {
                         let siblings: |relocation|::PageHandleSpan = pending[depth - 1u64];
                         scan_static(tables, resolved, generation, pending, depth - 1u64, siblings, remaining - 1u64)
                     },
-                    _ -> false
+                    _ -> 0u8
                 }
             }
         };

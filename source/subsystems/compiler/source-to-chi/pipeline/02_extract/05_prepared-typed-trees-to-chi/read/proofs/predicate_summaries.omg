@@ -360,24 +360,25 @@ public machine record_predicate_summary(
                         );
                         let start: u64 = program.predicate_conjunct_count;
                         let need_stack: u64 = tables.expressions.count +| 1u64;
-                        let collect_element_conjuncts_succeeded: bool8 = match need_stack <= 16u64 {
-                            true -> {
-                                mutable stack: [u64; 16];
-                                stack[0] = expr_slot;
-                                collect_elem_conjuncts(
-                                    tables,
-                                    resolved,
-                                    typed,
-                                    prepared,
-                                    param_sym,
-                                    generation,
-                                    @mutable stack[..],
-                                    1u64,
-                                    need_stack +| need_stack,
-                                    program
-                                )
-                            },
-                            false ->
+                        mutable inline_stack: [u64; 64];
+                        inline_stack[0] = expr_slot;
+                        let inline_status: u8 = collect_elem_conjuncts(
+                            tables,
+                            resolved,
+                            typed,
+                            prepared,
+                            param_sym,
+                            generation,
+                            @mutable inline_stack[..],
+                            1u64,
+                            need_stack +| need_stack,
+                            program
+                        );
+                        let collect_element_conjuncts_succeeded: bool8 = match inline_status {
+                            1u8 -> true,
+                            0u8 -> false,
+                            _ -> {
+                                program.predicate_conjunct_count = start;
                                 match |dynamic_buffer|::allocate_zeroed::<u64>(need_stack) {
                                     |dynamic_buffer|::CreateOutcome::Failed -> false,
                                     |dynamic_buffer|::CreateOutcome::Ok { buffer as stack_raw } -> {
@@ -398,13 +399,14 @@ public machine record_predicate_summary(
                                                     1u64,
                                                     need_stack +| need_stack,
                                                     program
-                                                )
+                                                ) == 1u8
                                             }
                                         };
                                         |dynamic_buffer|::release::<u64>(move stack_buf);
                                         collected
                                     }
                                 }
+                            }
                         };
                         let added: u64 = program.predicate_conjunct_count -| start;
                         match {
@@ -556,13 +558,13 @@ machine collect_elem_conjuncts(
     byte_length: u64,
     fuel: u64,
     program: @mutable |lowered_program|::LoweredProgram
-) -> bool8
+) -> u8
     requires byte_length <= stack.length
     terminates by fuel
 {
-    let outcome: bool8 = match {
-        byte_length == 0u64 -> true,
-        fuel == 0u64 -> false,
+    let outcome: u8 = match {
+        byte_length == 0u64 -> 1u8,
+        fuel == 0u64 -> 0u8,
         _ -> {
             let slot: u64 = stack[byte_length - 1u64];
             let next_length: u64 = byte_length - 1u64;
@@ -570,7 +572,7 @@ machine collect_elem_conjuncts(
                     typed,
                     slot
                 ) != 0 {
-                true -> false,
+                true -> 0u8,
                 false ->
                     match |exprs|::expr_nodes_get(@tables.expressions, slot) {
                         |exprs|::ExpressionNode::Binary { expression } -> {
@@ -578,10 +580,10 @@ machine collect_elem_conjuncts(
                             let right_index: u64 = expression.right.arena_index as u64;
                             match {
                                 expression.negation || expression.left.generation != generation || expression.right.generation != generation || left_index == 0u64 || right_index == 0u64 || left_index > slot || right_index > slot ->
-                                    false,
+                                    0u8,
                                 expression.operator in |exprs|::BinaryOperator::And ->
                                     match stack.length >= 2u64 && next_length <= stack.length - 2u64 {
-                                        false -> false,
+                                        false -> 2u8,
                                         true -> {
                                             stack[next_length] = right_index - 1u64;
                                             stack[next_length + 1u64] = left_index - 1u64;
@@ -637,12 +639,12 @@ machine collect_elem_conjuncts(
                                                 fuel - 1u64,
                                                 program
                                             ),
-                                        false -> false
+                                        false -> 0u8
                                     }
                                 }
                             }
                         },
-                        _ -> false
+                        _ -> 0u8
                     }
             }
         }
