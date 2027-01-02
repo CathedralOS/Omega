@@ -675,11 +675,36 @@ pub(crate) fn resolve_foreign(
             let call_offset = instruction_offset
                 .checked_add(cursor)
                 .ok_or(RelocationFreeTextSectionPlacementError::OffsetOverflow)?;
-            if instruction_bytes.get(cursor as usize..)
-                != Some(&0x9400_0000_u32.to_le_bytes()[..])
-                || fixup.opcode_function_offset != call_offset
-                || fixup.patch_function_offset != call_offset
-                || fixup.reference_function_offset != call_offset
+            let opcode_relative = fixup
+                .opcode_function_offset
+                .checked_sub(instruction_offset)
+                .ok_or(RelocationFreeTextSectionPlacementError::SourceShapeMismatch)?;
+            let bl_bytes = 0x9400_0000_u32.to_le_bytes();
+            let valid_unwrapped = fixup.opcode_function_offset == call_offset
+                && instruction_bytes.get(cursor as usize..) == Some(&bl_bytes[..]);
+            let valid_dit_wrapped = if !valid_unwrapped && fixup.opcode_function_offset > call_offset
+            {
+                let bl_start = usize::try_from(opcode_relative)
+                    .map_err(|_| RelocationFreeTextSectionPlacementError::OffsetOverflow)?;
+                let bl_end = bl_start
+                    .checked_add(4)
+                    .ok_or(RelocationFreeTextSectionPlacementError::OffsetOverflow)?;
+                instruction_bytes.get(bl_start..bl_end) == Some(&bl_bytes[..])
+                    && instruction_bytes
+                        .get(cursor as usize..bl_start)
+                        .zip(instruction_bytes.get(bl_end..))
+                        .is_some_and(|(restore, reenter)| {
+                            target_aarch64::inspection::timing_control_call_wrap_slot(
+                                restore, reenter,
+                            )
+                            .is_some()
+                        })
+            } else {
+                false
+            };
+            if (!valid_unwrapped && !valid_dit_wrapped)
+                || fixup.patch_function_offset != fixup.opcode_function_offset
+                || fixup.reference_function_offset != fixup.opcode_function_offset
                 || fixup.patch_byte_width != 4
             {
                 return Err(RelocationFreeTextSectionPlacementError::SourceShapeMismatch);

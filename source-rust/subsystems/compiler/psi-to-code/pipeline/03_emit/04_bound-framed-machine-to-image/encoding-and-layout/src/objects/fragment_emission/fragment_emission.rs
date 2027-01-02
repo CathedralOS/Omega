@@ -261,7 +261,29 @@ pub(super) fn emit_functions(
             .epilogue
             .bytes(&protocol.bytes)
             .ok_or(FrameError::InvalidProtocolSpan(function.machine))?;
-        let writer = FrameWriter::new(function.machine, resolved.byte_count, prologue, epilogue)?;
+        let frame_layout = if frame_aligned {
+            Some(&program.frame.functions[index])
+        } else if frame_sorted {
+            program
+                .frame
+                .functions
+                .binary_search_by_key(&function.machine, |row| row.machine)
+                .ok()
+                .map(|position| &program.frame.functions[position])
+        } else {
+            let frame_by_machine = frame_by_machine.as_deref().unwrap_or(&[]);
+            frame_by_machine
+                .binary_search_by_key(&function.machine, |(machine, _)| *machine)
+                .ok()
+                .map(|position| frame_by_machine[position].1)
+        };
+        let dit_foreign_wrap =
+            crate::frame_application::Aarch64DitForeignCallWrap::for_aarch64_dit_slot(
+                target.architecture,
+                frame_layout.and_then(|layout| layout.aarch64_dit_save_offset_bytes),
+            )?;
+        let writer = FrameWriter::new(function.machine, resolved.byte_count, prologue, epilogue)?
+            .with_aarch64_dit_foreign_call_wrap(dit_foreign_wrap);
         let (mut fragment, mut frame) =
             emit_function_from_selected(function, resolved, Vec::new(), writer)?;
         let original = if retain_original {
@@ -292,22 +314,6 @@ pub(super) fn emit_functions(
             )?
         } else {
             crate::pgo_layout::ResolvedControls::unchanged(controls)
-        };
-        let frame_layout = if frame_aligned {
-            Some(&program.frame.functions[index])
-        } else if frame_sorted {
-            program
-                .frame
-                .functions
-                .binary_search_by_key(&function.machine, |row| row.machine)
-                .ok()
-                .map(|position| &program.frame.functions[position])
-        } else {
-            let frame_by_machine = frame_by_machine.as_deref().unwrap_or(&[]);
-            frame_by_machine
-                .binary_search_by_key(&function.machine, |(machine, _)| *machine)
-                .ok()
-                .map(|position| frame_by_machine[position].1)
         };
         let has_secret_registers =
             function.payloads.has_secret_registers() || function.has_explicit_aarch64_timing_ops();
@@ -566,13 +572,31 @@ fn emit_function_from_selected_impl(
                 return Err(ResolvedFragmentEmissionError::RootMismatch.into());
             }
             let control = cursor.control_for(selected, selected_block, terminal_id, instruction)?;
-            let offset = writer.write(
-                resolved_block_id,
-                row.instruction,
-                &control,
-                &row.bytes,
-                index + 1 == row_count,
-            )?;
+            let mut wrapped_foreign_bytes: Option<machine_code::InstructionBytes> = None;
+            let mut foreign_bl_shift = 0u64;
+            let offset = if writer.dit_foreign_call_wrap().is_some()
+                && matches!(
+                    control,
+                    machine_code::FunctionFragmentControlProvenance::NormalizedForeignCall { .. }
+                )
+                && let Some(fixup) = row.normalized_foreign_call_fixup.as_ref()
+            {
+                let (written_offset, wrapped, bl_shift) = writer.write_dit_wrapped_foreign_call(
+                    &row.bytes,
+                    usize::from(fixup.opcode_row_offset),
+                )?;
+                wrapped_foreign_bytes = Some(wrapped);
+                foreign_bl_shift = bl_shift;
+                written_offset
+            } else {
+                writer.write(
+                    resolved_block_id,
+                    row.instruction,
+                    &control,
+                    &row.bytes,
+                    index + 1 == row_count,
+                )?
+            };
             let has_any_fixup = row.internal_machine_fixup.is_some()
                 || row.normalized_foreign_call_fixup.is_some()
                 || row.image_address_fixup.is_some();
@@ -673,6 +697,11 @@ fn emit_function_from_selected_impl(
                                         .checked_add(u64::from(field))
                                         .ok_or(ResolvedFragmentEmissionError::OffsetOverflow)
                                 };
+                                let translate_call = |field: u16| {
+                                    translate(field)?
+                                        .checked_add(foreign_bl_shift)
+                                        .ok_or(ResolvedFragmentEmissionError::OffsetOverflow)
+                                };
                                 let callbacks = fixup
                                     .callbacks
                                     .iter()
@@ -708,9 +737,13 @@ fn emit_function_from_selected_impl(
                                         state: fragment_call_state(fixup.state),
                                         boundary,
                                         ordinal,
-                                        opcode_function_offset: translate(fixup.opcode_row_offset)?,
-                                        patch_function_offset: translate(fixup.patch_row_offset)?,
-                                        reference_function_offset: translate(
+                                        opcode_function_offset: translate_call(
+                                            fixup.opcode_row_offset,
+                                        )?,
+                                        patch_function_offset: translate_call(
+                                            fixup.patch_row_offset,
+                                        )?,
+                                        reference_function_offset: translate_call(
                                             fixup.reference_row_offset,
                                         )?,
                                         patch_byte_width: fixup.patch_byte_width,
@@ -750,12 +783,20 @@ fn emit_function_from_selected_impl(
             let (row_bytes, row_branch) = if let Some(resolved_mut) = taking.as_deref_mut() {
                 let row_mut = &mut resolved_mut.blocks[block_index].instructions[index];
                 (
-                    std::mem::replace(&mut row_mut.bytes, machine_code::InstructionBytes::empty()),
+                    wrapped_foreign_bytes.unwrap_or_else(|| {
+                        std::mem::replace(
+                            &mut row_mut.bytes,
+                            machine_code::InstructionBytes::empty(),
+                        )
+                    }),
                     row_mut.branch.take(),
                 )
             } else if let Some(resolved_ref) = borrowed {
                 let row_ref = &resolved_ref.blocks[block_index].instructions[index];
-                (row_ref.bytes.clone(), row_ref.branch.clone())
+                (
+                    wrapped_foreign_bytes.unwrap_or_else(|| row_ref.bytes.clone()),
+                    row_ref.branch.clone(),
+                )
             } else {
                 unreachable!()
             };

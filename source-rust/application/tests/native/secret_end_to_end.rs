@@ -1121,3 +1121,213 @@ public machine main()
         "runtime-guarded AArch64 secret build must never emit `msr DIT, #0`"
     );
 }
+
+#[test]
+fn aarch64_automatic_dit_wraps_opaque_foreign_call_and_secret_tail_call() {
+    let contains_word =
+        |bytes: &[u8], word: u32| -> bool { bytes.windows(4).any(|w| w == word.to_le_bytes()) };
+
+    // 1. Positive: secret AArch64 machine calling an opaque AAPCS64/Darwin foreign
+    //    import (`bl #0`) plus a secret tail-call helper builds cleanly under
+    //    `--every-validator` (including final AArch64 DIT CFG verification),
+    //    wrapping the foreign call with restore-before-bl and fresh re-enter-after-bl.
+    let foreign_and_tail_source = r#"use {omega}/language/core/secret.omg as secret;
+use {system}/calling/calling.omg as abi;
+use {system}/calling/platforms/darwin/arm64/calling.omg as c_abi;
+
+boundary trait ForeignClock: |abi|::Calling<|c_abi|::MacosArm64CCalling> {
+    machine sample_public_nonce(seed: u32) -> u32
+        reaches none;
+}
+
+machine secret_tail_step(
+    left: |secret|::Secret<u32>,
+    right: |secret|::Secret<u32>,
+    rounds: u32
+) -> |secret|::Secret<u32>
+    reaches none
+    terminates by rounds
+{
+    transition rounds == 0u32 {
+        true -> finish(left ^ right),
+        false -> secret_tail_step(left +% right, right ^ (7u32 as |secret|::Secret<u32>), rounds - 1u32)
+    }
+
+    machine finish(value: |secret|::Secret<u32>) -> |secret|::Secret<u32>
+        reaches none
+    {
+        value
+    }
+}
+
+machine secret_with_foreign_and_tail(
+    pub_seed: u32,
+    raw_key: u32
+) -> u32
+    reaches ForeignClock, |secret|::Declassification
+{
+    let key: |secret|::Secret<u32> = raw_key as |secret|::Secret<u32>;
+    let nonce: u32 = ForeignClock::sample_public_nonce(pub_seed);
+    let mixed: |secret|::Secret<u32> = secret_tail_step(key, nonce as |secret|::Secret<u32>, 3u32);
+    |secret|::declassify(mixed)
+}
+
+public machine main()
+    reaches ForeignClock, |secret|::Declassification
+{
+    _ = secret_with_foreign_and_tail(17u32, 0x1234_5678u32);
+}
+"#;
+    let foreign_build = r#"use {omega}/build/dependency.omg;
+use {omega}/language/core/hardware/aarch64.omg as arm;
+use {omega}/language/core/process/external_binding.omg as native;
+use main.omg as app;
+
+machine build(plan: @mutable BuildPlan) {
+    plan.product = BuildProduct::Application { name: "dit_foreign_tail" };
+    let _system: DependencyRegistration = Build::dependency(
+        plan,
+        |dependency|::from_source(Source::Bundled { name: "system" }),
+    );
+    plan.cpu_features.macos_arm64[0] = CpuFeatureSetting::<|arm|::Feature>::Set {
+        feature: |arm|::Feature::Dit,
+        policy: CpuFeaturePolicy::Guaranteed,
+    };
+    plan.cpu_features.macos_arm64[1] = CpuFeatureSetting::<|arm|::Feature>::Set {
+        feature: |arm|::Feature::Sb,
+        policy: CpuFeaturePolicy::Guaranteed,
+    };
+    Build::bind(plan, macos_arm64::ProgramEntry, |app|::main);
+    Build::bind_native::<|app|::ForeignClock::sample_public_nonce>(
+        plan,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_getpid",
+            },
+        },
+    );
+}
+"#;
+    let dir = project::stage(
+        "aarch64-dit-foreign-and-tail",
+        &[
+            ("main.omg", foreign_and_tail_source),
+            ("build.omg", foreign_build),
+        ],
+    );
+    let build_out = run_omega_with_lib(
+        dir.path(),
+        &[
+            "build",
+            "--offline",
+            "--every-validator",
+            "--target",
+            "macos_arm64",
+            "--build-dir",
+            "out_macos_arm64",
+            "build.omg",
+        ],
+    );
+    assert!(
+        build_out.status.success(),
+        "AArch64 secret machine with opaque foreign call + secret tail call failed:\n{}",
+        project::combined_output(&build_out)
+    );
+    let bytes = fs::read(dir.path().join("out_macos_arm64/dit_foreign_tail")).unwrap();
+    // Must contain `msr DIT, x9` (0xd51b_42a9) immediately followed by a `bl`
+    // instruction (`word & 0xfc00_0000 == 0x9400_0000`) immediately followed by
+    // `mrs x9, DIT` (0xd53b_42a9) for the wrapped foreign call.
+    let saw_wrapped_bl = bytes.windows(12).any(|window| {
+        let w0 = u32::from_le_bytes(window[0..4].try_into().unwrap());
+        let w1 = u32::from_le_bytes(window[4..8].try_into().unwrap());
+        let w2 = u32::from_le_bytes(window[8..12].try_into().unwrap());
+        w0 == 0xd51b_42a9 && (w1 & 0xfc00_0000) == 0x9400_0000 && w2 == 0xd53b_42a9
+    });
+    assert!(
+        saw_wrapped_bl,
+        "expected wrapped `msr DIT, x9; bl ...; mrs x9, DIT` sequence around foreign call in AArch64 binary"
+    );
+    assert!(
+        contains_word(&bytes, 0xd503_415f) && contains_word(&bytes, 0xd503_30ff),
+        "expected `msr DIT, #1` and `sb` in emitted AArch64 binary"
+    );
+    assert!(
+        !contains_word(&bytes, 0xd503_405f),
+        "emitted AArch64 binary must never contain `msr DIT, #0`"
+    );
+
+    // 2. Saved-Psi negative control: a `.psi` published with `Dit = Disabled`
+    //    must still fail closed when compiled without source for `macos_arm64`.
+    let disabled_source = r#"use {omega}/language/core/secret.omg as secret;
+
+public machine main()
+    reaches |secret|::Declassification
+{
+    let a: |secret|::Secret<u32> = 11u32 as |secret|::Secret<u32>;
+    let b: |secret|::Secret<u32> = 22u32 as |secret|::Secret<u32>;
+    _ = |secret|::declassify(a ^ b);
+}
+"#;
+    let disabled_build = r#"use {omega}/language/core/hardware/aarch64.omg as arm;
+use main.omg as app;
+
+machine build(plan: @mutable BuildPlan) {
+    plan.product = BuildProduct::Application { name: "dit_disabled_psi" };
+    plan.cpu_features.macos_arm64[0] = CpuFeatureSetting::<|arm|::Feature>::Set {
+        feature: |arm|::Feature::Dit,
+        policy: CpuFeaturePolicy::Disabled,
+    };
+    plan.cpu_features.macos_arm64[1] = CpuFeatureSetting::<|arm|::Feature>::Set {
+        feature: |arm|::Feature::Sb,
+        policy: CpuFeaturePolicy::Guaranteed,
+    };
+    Build::bind(plan, macos_arm64::ProgramEntry, |app|::main);
+}
+"#;
+    let psi_dir = project::stage(
+        "aarch64-dit-disabled-saved-psi",
+        &[("main.omg", disabled_source), ("build.omg", disabled_build)],
+    );
+    let psi_out = run_omega_with_lib(
+        psi_dir.path(),
+        &[
+            "--emit-psi",
+            "saved_disabled.psi",
+            "--target",
+            "macos_arm64",
+            "build.omg",
+        ],
+    );
+    let psi_text = project::combined_output(&psi_out);
+    assert!(
+        psi_out.status.success(),
+        "emitting target-neutral saved Psi with Dit=Disabled failed:\n{psi_text}"
+    );
+    let manifest = psi_text
+        .lines()
+        .find_map(|line| line.strip_prefix("Psi manifest "))
+        .map(str::trim)
+        .expect("emit-psi should print Psi manifest digest")
+        .to_owned();
+    fs::remove_file(psi_dir.path().join("main.omg")).unwrap();
+    fs::remove_file(psi_dir.path().join("build.omg")).unwrap();
+    let native_disabled = project::omega(
+        psi_dir.path(),
+        &[
+            "--trusted-artifact",
+            &manifest,
+            "--target",
+            "macos_arm64",
+            "--build-dir",
+            "out_disabled",
+            "saved_disabled.psi",
+        ],
+    );
+    assert!(
+        !native_disabled.status.success(),
+        "compiling saved Psi with persisted `Dit=Disabled` for `macos_arm64` must fail closed:\n{}",
+        project::combined_output(&native_disabled)
+    );
+}

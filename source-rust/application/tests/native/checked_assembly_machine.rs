@@ -3976,3 +3976,198 @@ machine build(plan: @mutable BuildPlan) {
         project::combined_output(&psi_out)
     );
 }
+
+#[test]
+fn aarch64_verbatim_dit_exact_bytes_and_initially_on_dit_preservation() {
+    let build = r#"use {omega}/language/core/hardware/aarch64.omg as arm;
+use main.omg as app;
+
+machine build(plan: @mutable BuildPlan) {
+    plan.product = BuildProduct::Application { name: "dit_verbatim" };
+    plan.cpu_features.macos_arm64[0] = CpuFeatureSetting::<|arm|::Feature>::Set {
+        feature: |arm|::Feature::Dit,
+        policy: CpuFeaturePolicy::Guaranteed,
+    };
+    plan.cpu_features.macos_arm64[1] = CpuFeatureSetting::<|arm|::Feature>::Set {
+        feature: |arm|::Feature::Sb,
+        policy: CpuFeaturePolicy::Guaranteed,
+    };
+    plan.cpu_features.linux_arm64[0] = CpuFeatureSetting::<|arm|::Feature>::Set {
+        feature: |arm|::Feature::Dit,
+        policy: CpuFeaturePolicy::Guaranteed,
+    };
+    plan.cpu_features.linux_arm64[1] = CpuFeatureSetting::<|arm|::Feature>::Set {
+        feature: |arm|::Feature::Sb,
+        policy: CpuFeaturePolicy::Guaranteed,
+    };
+    Build::bind(plan, macos_arm64::ProgramEntry, |app|::main);
+    Build::bind(plan, linux_arm64::ProgramEntry, |app|::main);
+}
+"#;
+
+    // 1. Positive: `verbatim` AArch64 asm machine with authored DIT+SB+nop preserves
+    //    its exact machine words under `--every-validator`, and nested DIT
+    //    restores an already-ON caller `PSTATE.DIT = 1 << 24` in the interpreter.
+    let positive_source = r#"use {omega}/language/core/hardware/aarch64.omg as arm;
+
+asm machine verbatim_dit_barrier()
+    requires |arm|::cpu_supports(|arm|::Feature::Dit)
+    requires |arm|::cpu_supports(|arm|::Feature::Sb)
+    verbatim
+{
+    mrs x9, DIT;
+    msr DIT, #1;
+    sb;
+    nop;
+    msr DIT, x9;
+    ret;
+}
+
+asm machine nested_dit_preserves_caller_on() -> u64
+    requires |arm|::cpu_supports(|arm|::Feature::Dit)
+    requires |arm|::cpu_supports(|arm|::Feature::Sb)
+{
+    mrs x9, DIT;
+    msr DIT, #1;
+    sb;
+    mrs x10, DIT;
+    msr DIT, #1;
+    sb;
+    msr DIT, x10;
+    mrs x0, DIT;
+    msr DIT, x9;
+    ret;
+}
+
+public machine main()
+    crashes? Trap
+{
+    verbatim_dit_barrier();
+    let inner_dit: u64 = nested_dit_preserves_caller_on();
+    transition inner_dit == 16777216u64 {
+        true -> ok(),
+        false -> bad()
+    }
+    machine ok() {}
+    machine bad() crashes Trap { crash Trap; }
+}
+"#;
+
+    let dir = project::stage(
+        "aarch64-verbatim-dit-positive",
+        &[("main.omg", positive_source), ("build.omg", build)],
+    );
+    let (psi_out, _) = observations::run(&dir, &["run", "--target", "macos_arm64"], &["build.omg"]);
+    assert!(
+        psi_out.status.success(),
+        "Psi execution of verbatim DIT + nested initially-ON DIT failed:\n{}",
+        project::combined_output(&psi_out)
+    );
+    for target in ["macos_arm64", "linux_arm64"] {
+        let out_dir = format!("out_{target}");
+        let (build_out, _) = observations::run(
+            &dir,
+            &[
+                "build",
+                "--offline",
+                "--every-validator",
+                "--target",
+                target,
+                "--build-dir",
+                &out_dir,
+            ],
+            &["build.omg"],
+        );
+        assert!(
+            build_out.status.success(),
+            "verbatim DIT build failed for `{target}`:\n{}",
+            project::combined_output(&build_out)
+        );
+        let bytes = std::fs::read(dir.path().join(&out_dir).join("dit_verbatim")).unwrap();
+        let has_verbatim_sequence = bytes.windows(24).any(|window| {
+            let w0 = u32::from_le_bytes(window[0..4].try_into().unwrap());
+            let w1 = u32::from_le_bytes(window[4..8].try_into().unwrap());
+            let w2 = u32::from_le_bytes(window[8..12].try_into().unwrap());
+            let w3 = u32::from_le_bytes(window[12..16].try_into().unwrap());
+            let w4 = u32::from_le_bytes(window[16..20].try_into().unwrap());
+            let w5 = u32::from_le_bytes(window[20..24].try_into().unwrap());
+            let rt = w0 & 0x1f;
+            (w0 & 0xffff_ffe0) == 0xd53b_42a0
+                && w1 == 0xd503_415f
+                && w2 == 0xd503_30ff
+                && w3 == 0xd503_201f
+                && w4 == (0xd51b_42a0 | rt)
+                && w5 == 0xd65f_03c0
+        });
+        assert!(
+            has_verbatim_sequence,
+            "expected exact contiguous 24-byte verbatim DIT+SB+nop+restore+ret sequence in `{target}` binary"
+        );
+    }
+
+    // 2. Non-exact-control `verbatim` secret AArch64 asm machine:
+    //    Per `wiki/spec/language/assembly.md#verbatim-assembly`, a legal
+    //    surrounding compiler prologue/epilogue may establish DIT around the
+    //    untouched verbatim body when `Dit` + `Sb` are guaranteed, while
+    //    `Dit = Disabled` must fail closed.
+    let verbatim_secret_source = r#"use {omega}/language/core/secret.omg as secret;
+
+asm machine verbatim_secret_nop(
+    a: |secret|::Secret<u32>
+)
+    verbatim
+{
+    nop;
+    ret;
+}
+
+public machine main()
+{
+    verbatim_secret_nop(1u32 as |secret|::Secret<u32>);
+}
+"#;
+    let disabled_dit_build = r#"use {omega}/language/core/hardware/aarch64.omg as arm;
+use main.omg as app;
+
+machine build(plan: @mutable BuildPlan) {
+    plan.product = BuildProduct::Application { name: "dit_verbatim_neg" };
+    plan.cpu_features.macos_arm64[0] = CpuFeatureSetting::<|arm|::Feature>::Set {
+        feature: |arm|::Feature::Dit,
+        policy: CpuFeaturePolicy::Disabled,
+    };
+    plan.cpu_features.macos_arm64[1] = CpuFeatureSetting::<|arm|::Feature>::Set {
+        feature: |arm|::Feature::Sb,
+        policy: CpuFeaturePolicy::Guaranteed,
+    };
+    Build::bind(plan, macos_arm64::ProgramEntry, |app|::main);
+}
+"#;
+    let neg_dir = project::stage(
+        "aarch64-verbatim-dit-disabled-secret",
+        &[
+            ("main.omg", verbatim_secret_source),
+            ("build.omg", disabled_dit_build),
+        ],
+    );
+    let (neg_out, _) = observations::run(
+        &neg_dir,
+        &[
+            "build",
+            "--offline",
+            "--target",
+            "macos_arm64",
+            "--build-dir",
+            "out_neg",
+        ],
+        &["build.omg"],
+    );
+    let neg_text = project::combined_output(&neg_out);
+    assert!(
+        !neg_out.status.success(),
+        "verbatim secret AArch64 asm machine with Dit=Disabled must fail closed:\n{neg_text}"
+    );
+    assert!(
+        neg_text.contains("Feature::Dit") || neg_text.contains("DIT"),
+        "expected verbatim secret AArch64 asm machine with Dit=Disabled to fail on DIT policy, got:\n{neg_text}"
+    );
+}

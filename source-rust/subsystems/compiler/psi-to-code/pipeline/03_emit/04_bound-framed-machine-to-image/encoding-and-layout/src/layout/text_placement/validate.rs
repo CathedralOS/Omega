@@ -305,30 +305,77 @@ fn check_placed_functions(
                         }
                         group_cursor = checked_add(group_cursor, callback.code_byte_count)?;
                     }
-                    if group_cursor != fixup.opcode_function_offset {
-                        return Err(RelocationFreeTextSectionPlacementError::SourceShapeMismatch);
-                    }
-                    let call_byte_count = source_row
-                        .bytes
-                        .len()
-                        .checked_sub(opcode_relative as usize)
-                        .map(|count| count as u64)
-                        .ok_or(RelocationFreeTextSectionPlacementError::SourceShapeMismatch)?;
-                    if slice_bytes(
-                        &source.bytes,
-                        source_row.offset,
-                        source_row.bytes.len() as u64,
-                    )? != source_row.bytes
-                        || (fragments.target.architecture == Architecture::X86_64
-                            && (call_byte_count != 5
-                                || slice_bytes(&source_row.bytes, opcode_relative, 5)?
-                                    != [0xe8, 0, 0, 0, 0]))
-                        || (fragments.target.architecture == Architecture::Aarch64
-                            && (call_byte_count != 4
-                                || slice_bytes(&source_row.bytes, opcode_relative, 4)?
-                                    != 0x9400_0000_u32.to_le_bytes()))
-                    {
-                        return Err(RelocationFreeTextSectionPlacementError::SourceShapeMismatch);
+                    if fragments.target.architecture == Architecture::Aarch64 {
+                        let callback_end = group_cursor
+                            .checked_sub(source_row.offset)
+                            .ok_or(RelocationFreeTextSectionPlacementError::SourceShapeMismatch)?;
+                        let bl_bytes = 0x9400_0000_u32.to_le_bytes();
+                        let valid_unwrapped = group_cursor == fixup.opcode_function_offset
+                            && opcode_relative.checked_add(4)
+                                == Some(source_row.bytes.len() as u64)
+                            && slice_bytes(&source_row.bytes, opcode_relative, 4)? == bl_bytes;
+                        let valid_dit_wrapped =
+                            if !valid_unwrapped && fixup.opcode_function_offset > group_cursor {
+                                let cb_end = usize::try_from(callback_end).map_err(|_| {
+                                    RelocationFreeTextSectionPlacementError::OffsetOverflow
+                                })?;
+                                let bl_start = usize::try_from(opcode_relative).map_err(|_| {
+                                    RelocationFreeTextSectionPlacementError::OffsetOverflow
+                                })?;
+                                let bl_end = bl_start.checked_add(4).ok_or(
+                                    RelocationFreeTextSectionPlacementError::OffsetOverflow,
+                                )?;
+                                source_row.bytes.get(bl_start..bl_end) == Some(&bl_bytes[..])
+                                && source_row
+                                    .bytes
+                                    .get(cb_end..bl_start)
+                                    .zip(source_row.bytes.get(bl_end..))
+                                    .is_some_and(|(restore, reenter)| {
+                                        target_aarch64::inspection::timing_control_call_wrap_slot(
+                                            restore, reenter,
+                                        )
+                                        .is_some()
+                                    })
+                            } else {
+                                false
+                            };
+                        if slice_bytes(
+                            &source.bytes,
+                            source_row.offset,
+                            source_row.bytes.len() as u64,
+                        )? != source_row.bytes
+                            || (!valid_unwrapped && !valid_dit_wrapped)
+                        {
+                            return Err(
+                                RelocationFreeTextSectionPlacementError::SourceShapeMismatch,
+                            );
+                        }
+                    } else {
+                        if group_cursor != fixup.opcode_function_offset {
+                            return Err(
+                                RelocationFreeTextSectionPlacementError::SourceShapeMismatch,
+                            );
+                        }
+                        let call_byte_count = source_row
+                            .bytes
+                            .len()
+                            .checked_sub(opcode_relative as usize)
+                            .map(|count| count as u64)
+                            .ok_or(RelocationFreeTextSectionPlacementError::SourceShapeMismatch)?;
+                        if slice_bytes(
+                            &source.bytes,
+                            source_row.offset,
+                            source_row.bytes.len() as u64,
+                        )? != source_row.bytes
+                            || (fragments.target.architecture == Architecture::X86_64
+                                && (call_byte_count != 5
+                                    || slice_bytes(&source_row.bytes, opcode_relative, 5)?
+                                        != [0xe8, 0, 0, 0, 0]))
+                        {
+                            return Err(
+                                RelocationFreeTextSectionPlacementError::SourceShapeMismatch,
+                            );
+                        }
                     }
                     let FunctionFragmentControlProvenance::NormalizedForeignCall {
                         invocation_site,
@@ -687,14 +734,44 @@ pub(super) fn check_foreign_call(
             Architecture::Aarch64,
             SelectedFormNormalizedForeignCallFixupKind::Aarch64BranchLinkImmediate26FromInstructionToNormalizedForeignImportV1,
         ) => {
+            let bl_bytes = 0x9400_0000_u32.to_le_bytes();
+            let valid_unwrapped = opcode_relative.checked_add(4) == Some(call.bytes.len() as u64)
+                && slice_bytes(call.bytes, opcode_relative, 4)? == bl_bytes;
+            let valid_dit_wrapped = if !valid_unwrapped {
+                let cb_end = fixup.callbacks.iter().try_fold(0usize, |acc, callback| {
+                    acc.checked_add(
+                        usize::try_from(callback.code_byte_count)
+                            .map_err(|_| RelocationFreeTextSectionPlacementError::OffsetOverflow)?,
+                    )
+                    .ok_or(RelocationFreeTextSectionPlacementError::OffsetOverflow)
+                })?;
+                let bl_start = usize::try_from(opcode_relative)
+                    .map_err(|_| RelocationFreeTextSectionPlacementError::OffsetOverflow)?;
+                let bl_end = bl_start
+                    .checked_add(4)
+                    .ok_or(RelocationFreeTextSectionPlacementError::OffsetOverflow)?;
+                bl_start > cb_end
+                    && call.bytes.get(bl_start..bl_end) == Some(&bl_bytes[..])
+                    && call
+                        .bytes
+                        .get(cb_end..bl_start)
+                        .zip(call.bytes.get(bl_end..))
+                        .is_some_and(|(restore, reenter)| {
+                            target_aarch64::inspection::timing_control_call_wrap_slot(
+                                restore, reenter,
+                            )
+                            .is_some()
+                        })
+            } else {
+                false
+            };
             if fixup.patch_function_offset != fixup.opcode_function_offset
                 || fixup.reference_function_offset != fixup.opcode_function_offset
-                || opcode_relative.checked_add(4) != Some(call.bytes.len() as u64)
-                || slice_bytes(call.bytes, opcode_relative, 4)? != 0x9400_0000_u32.to_le_bytes()
+                || (!valid_unwrapped && !valid_dit_wrapped)
             {
                 return Err(RelocationFreeTextSectionPlacementError::SourceShapeMismatch);
             }
-            if field != 0x9400_0000_u32.to_le_bytes() {
+            if field != bl_bytes {
                 return Err(RelocationFreeTextSectionPlacementError::ArtifactMismatch);
             }
             SelectedFormNormalizedForeignCallFixupKind::Aarch64BranchLinkImmediate26FromInstructionToNormalizedForeignImportV1

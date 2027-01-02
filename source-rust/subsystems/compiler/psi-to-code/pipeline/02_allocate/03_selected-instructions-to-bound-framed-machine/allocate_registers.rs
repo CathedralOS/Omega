@@ -467,23 +467,62 @@ pub fn verify_selected_function_data_oblivious_with_context(
                     },
                 ));
             }
-            // Opaque calls lacking a timing-preservation contract cannot execute
-            // inside an open compiler-owned prologue/epilogue DIT interval.
+            // Opaque calls lacking a timing-preservation contract must close and
+            // re-establish the automatic AArch64 DIT interval around the call.
+            // Standard AAPCS64 import/fixed-activation `bl #0` calls clobber
+            // `x9`/`x16`, so `03_emit` automatically wraps them with
+            // `ldr x9, [sp, #slot]; msr DIT, x9` before `bl #0` and a fresh
+            // `mrs x9, DIT; str x9, [sp, #slot]; msr DIT, #1; sb` afterward
+            // (checked by `verify_final_aarch64_timing_state`). Direct `svc #0`
+            // syscalls (which do not clobber `x9`/`x16`) and table-dispatch
+            // calls remain refused fail-closed here.
             for block in &function.blocks {
                 for instruction in &block.instructions {
-                    let opaque_call = matches!(
-                        instruction.kind,
-                        selected_instructions::SelectedInstructionKind::NormalizedForeignCall { .. }
-                    );
-                    if opaque_call {
-                        return Err(RegisterAllocationError::Admission(
-                            AllocationAdmissionError::DataObliviousTimingViolation {
-                                machine: function.machine,
-                                instruction: Some(instruction.id),
-                                kind: target::SecretTimingViolationKind::UnrestoredTimingState,
-                                detail: "opaque foreign/runtime call cannot execute inside an open AArch64 DIT timing interval without closing and re-establishing protection",
-                            },
-                        ));
+                    if let selected_instructions::SelectedInstructionKind::NormalizedForeignCall {
+                        ordinal,
+                        ..
+                    } = instruction.kind
+                    {
+                        let wrapped_by_emit = function
+                            .normalized_foreign_calls
+                            .get(ordinal as usize)
+                            .is_some_and(|record| {
+                                if record.instruction != instruction.id
+                                    || record.call.binding.system_call().is_some()
+                                    || record.call.binding.table_dispatch().is_some()
+                                {
+                                    return false;
+                                }
+                                let call_plan = &record.call.binding.boundary_entry_plan.call;
+                                let scratch_x9 = calling_conventions::MachineRegister::Aarch64X(9);
+                                let scratch_x16 =
+                                    calling_conventions::MachineRegister::Aarch64X(16);
+                                let clobbers_scratch =
+                                    call_plan.ordinary_clobbers.contains(scratch_x9)
+                                        && call_plan.ordinary_clobbers.contains(scratch_x16);
+                                let touches_scratch =
+                                    |placement: &calling_conventions::ValuePlacement| {
+                                        placement.locations.iter().any(|location| {
+                                            matches!(
+                                                location.direct_register(),
+                                                Some(reg) if reg == scratch_x9 || reg == scratch_x16
+                                            )
+                                        })
+                                    };
+                                clobbers_scratch
+                                    && !call_plan.parameters.iter().any(touches_scratch)
+                                    && !call_plan.result.as_ref().is_some_and(touches_scratch)
+                            });
+                        if !wrapped_by_emit {
+                            return Err(RegisterAllocationError::Admission(
+                                AllocationAdmissionError::DataObliviousTimingViolation {
+                                    machine: function.machine,
+                                    instruction: Some(instruction.id),
+                                    kind: target::SecretTimingViolationKind::UnrestoredTimingState,
+                                    detail: "opaque foreign/runtime call cannot execute inside an open AArch64 DIT timing interval without closing and re-establishing protection",
+                                },
+                            ));
+                        }
                     }
                 }
             }

@@ -254,7 +254,7 @@ use validate::advance;
 #[cfg(test)]
 pub(crate) use validate::unique_protocol;
 pub(crate) use validate::{FrameProtocolValidationOptions, validate_frame_protocol_application};
-pub(crate) use writer::FrameWriter;
+pub(crate) use writer::{Aarch64DitForeignCallWrap, FrameWriter};
 use writer::{shift_fixup, shift_foreign_fixup, shift_row_fixups};
 
 #[cfg(test)]
