@@ -497,8 +497,41 @@ machine populate_identity_subst_bindings(
     let val_len: u64 = wave_span.value_len as u64;
     let scalar_len: u64 = arena.scalars.scalar_nodes.length;
     let subject_len: u64 = arena.cold.subjects.length;
+    let content_len: u64 = arena.cold.contents.length;
     step(program, lowered_machine, arena, val_start, val_len, 0u64, bindings) && bind_arena_fields_and_extents(arena, 0u64, scalar_len, bindings)
-        && bind_arena_case_subjects(@$arena, 0u64, subject_len, bindings)
+        && bind_arena_case_subjects(@$arena, 0u64, subject_len, bindings) && bind_arena_content_places(@$arena, 0u64, content_len, bindings)
+
+    machine bind_arena_content_places(
+        arena: @|sa|::SymbolicPropArena,
+        cursor: u64,
+        limit: u64,
+        bindings: @mutable |subst|::SubstBindings
+    ) -> bool8
+        requires cursor <= limit
+        reaches |virtual_memory|::OsPageMemory
+        terminates by limit - cursor
+    {
+        let ok: bool8 = match cursor == limit {
+            true -> true,
+            false -> {
+                let content_id: u32 = |prep|::u64_to_u32_clamped(cursor +| 1u64);
+                let clk: |sa|::ContentConservationLookup = |sa|::symbolic_arena_get_content(arena, content_id);
+                let left_ok: bool8 = match !clk.found || clk.row.left_place == 0u64 || clk.row.left_place == 2147483640u64 {
+                    true -> true,
+                    false -> |subst|::subst_bindings_add_whole_place(bindings, clk.row.left_place, clk.row.left_place)
+                };
+                let right_ok: bool8 = left_ok && match !clk.found || clk.row.right_place == 0u64 || clk.row.right_place == 2147483640u64 {
+                    true -> true,
+                    false -> |subst|::subst_bindings_add_whole_place(bindings, clk.row.right_place, clk.row.right_place)
+                };
+                match !right_ok {
+                    true -> false,
+                    false -> bind_arena_content_places(arena, cursor + 1u64, limit, bindings)
+                }
+            }
+        };
+        ok
+    }
 
     machine bind_arena_case_subjects(
         arena: @|sa|::SymbolicPropArena,
@@ -1023,11 +1056,13 @@ machine bind_return_edge_result(
             ret_term != |sa|::SYMBOLIC_NONE && |subst|::subst_bindings_add_value(bindings, res_val_id, sty, ret_term)
         }
     };
-    // RC-S4-03: Also remap `CONTRACT_RESULT_PLACE_ID` (`2147483640`) to the returned record's exact `PlaceId`.
+    // RC-S4-03: Also remap `CONTRACT_RESULT_PLACE_ID` (`2147483640`) to the returned record's exact `PlaceId`
+    // (or preserve the sentinel as identity when the returned SSA value has no dedicated `PlaceNode`, e.g.
+    // `OP_STRUCT_INIT` / `OP_CAST`, so `PROP_NODE_CONTENT` substitution succeeds for forwarding verification).
     let ret_place_id: u64 = resolve_return_place_id(program, wave_span, ret_val_id);
     let place_ok: bool8 = match ret_place_id != 0u64 {
         true -> |subst|::subst_bindings_add_whole_place(bindings, 2147483640u64, ret_place_id),
-        false -> true
+        false -> |subst|::subst_bindings_add_whole_place(bindings, 2147483640u64, 2147483640u64)
     };
     val_ok && place_ok
 }
@@ -3296,6 +3331,557 @@ machine try_prove_param_data_invariant_preservation(
             }
         };
         out
+    }
+}
+
+// 1:1 port of `terminal_semantics::content_transformations::forwarding::checked_returns_in`:
+// Proves a `PROP_NODE_CONTENT` normal-return guarantee when the machine body
+// performs ONLY read-only / structural-forwarding operations and the returned
+// value at `exit_edge_id`'s `TERM_RETURN` traces unchanged back to the exact
+// owned entry parameter `(entry_place, entry_path)`. Fails closed on any write,
+// call, `Case`/`Index` path segment, overwritten local, or mismatched origin.
+machine try_prove_content_forwarding_return(
+    program: @|lp_ir|::LoweredProgram,
+    lowered_machine: |lp_ir|::LoweredMachine,
+    wave_span: |sym_tables|::MachineWaveSpan,
+    work_arena: @|sa|::SymbolicPropArena,
+    exit_edge_id: u64,
+    goal_prop_id: u32
+) -> bool8
+    reaches none
+{
+    let prop_lookup: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(work_arena, goal_prop_id);
+    let proved: bool8 = match prop_lookup.found && prop_lookup.node.kind == |sa|::PROP_NODE_CONTENT {
+        false -> false,
+        true -> {
+            let content_lookup: |sa|::ContentConservationLookup = |sa|::symbolic_arena_get_content(work_arena, prop_lookup.node.a);
+            match content_lookup.found {
+                false -> false,
+                true -> {
+                    let row: |sa|::ContentConservationRow = content_lookup.row;
+                    let left_is_entry: bool8 = row.left_version == |st|::PLACE_VERSION_ENTRY && row.right_version == |st|::PLACE_VERSION_CURRENT;
+                    let right_is_entry: bool8 = row.right_version == |st|::PLACE_VERSION_ENTRY && row.left_version == |st|::PLACE_VERSION_CURRENT;
+                    match !left_is_entry && !right_is_entry {
+                        true -> false,
+                        false -> {
+                            let entry_place: u64 = match left_is_entry {
+                                true -> row.left_place,
+                                false -> row.right_place
+                            };
+                            let entry_path_start: u64 = match left_is_entry {
+                                true -> row.left_path_start as u64,
+                                false -> row.right_path_start as u64
+                            };
+                            let entry_path_len: u64 = match left_is_entry {
+                                true -> row.left_path_len as u64,
+                                false -> row.right_path_len as u64
+                            };
+                            let output_place: u64 = match left_is_entry {
+                                true -> row.right_place,
+                                false -> row.left_place
+                            };
+                            let output_path_start: u64 = match left_is_entry {
+                                true -> row.right_path_start as u64,
+                                false -> row.left_path_start as u64
+                            };
+                            let output_path_len: u64 = match left_is_entry {
+                                true -> row.right_path_len as u64,
+                                false -> row.left_path_len as u64
+                            };
+                            let segments: @[|sa|::PathSegmentRow] = |dynamic_buffer|::as_slice::<|sa|::PathSegmentRow>(@work_arena.scalars.path_segments);
+                            let paths_valid: bool8 = entry_path_start <= segments.length && entry_path_len <= segments.length - entry_path_start
+                                && output_path_start <= segments.length && output_path_len <= segments.length - output_path_start && all_field_segments(
+                                segments,
+                                entry_path_start,
+                                entry_path_len,
+                                0u64
+                            ) && all_field_segments(segments, output_path_start, output_path_len, 0u64);
+                            match !paths_valid {
+                                true -> false,
+                                false -> {
+                                    let edges: @[|lp_edges|::EdgeRow] = |dynamic_buffer|::as_slice::<|lp_edges|::EdgeRow>(@program.wave_tables.edges.edges);
+                                    let blocks: @[|lp_ir|::LoweredBlock] = |dynamic_buffer|::as_slice::<|lp_ir|::LoweredBlock>(@program.blocks);
+                                    let insts: @[|lp_ir|::LoweredInst] = |dynamic_buffer|::as_slice::<|lp_ir|::LoweredInst>(@program.insts);
+                                    let places: @[|lp_bind|::PlaceNode] = |dynamic_buffer|::as_slice::<|lp_bind|::PlaceNode>(@program.wave_tables.places.nodes);
+                                    let edge_valid: bool8 = exit_edge_id > 0u64 && (exit_edge_id - 1u64) < edges.length;
+                                    match !edge_valid {
+                                        true -> false,
+                                        false -> {
+                                            let edge_row: |lp_edges|::EdgeRow = edges[exit_edge_id - 1u64];
+                                            let ret_place_id: u64 = resolve_return_place_id(program, wave_span, edge_row.source_site);
+                                            let output_matches_return: bool8 = output_place == 2147483640u64 || (ret_place_id != 0u64 && output_place == ret_place_id);
+                                            let entry_local_id: u32 = resolve_entry_param_local(program, lowered_machine, places, entry_place);
+                                            let blk_start: u64 = lowered_machine.block_start as u64;
+                                            let blk_count: u64 = lowered_machine.block_count as u64;
+                                            let src_blk_u64: u64 = edge_row.source_block as u64;
+                                            let blk_in_machine: bool8 = blk_start <= blocks.length && blk_count <= blocks.length - blk_start && src_blk_u64 > 0u64
+                                                && src_blk_u64 > blk_start && (src_blk_u64 - 1u64) < blk_start + blk_count && (src_blk_u64 - 1u64) < blocks.length;
+                                            match !output_matches_return || entry_local_id == 0u32 || !blk_in_machine || edge_row.destination.kind != |lp_edges|::DEST_RETURN {
+                                                true -> false,
+                                                false -> {
+                                                    let ret_block: |lp_ir|::LoweredBlock = blocks[src_blk_u64 - 1u64];
+                                                    let ret_inst_id: u32 = ret_block.term_val_a;
+                                                    let body_safe: bool8 = ret_block.terminator_kind == |lp_ir|::TERM_RETURN && ret_inst_id != 0u32
+                                                        && all_machine_blocks_forwarding_safe(blocks, insts, blk_start, blk_count, 0u64) && count_local_stores_in_machine(
+                                                        blocks,
+                                                        insts,
+                                                        blk_start,
+                                                        blk_count,
+                                                        entry_local_id,
+                                                        0u64,
+                                                        0u64
+                                                    ) == 0u64;
+                                                    match !body_safe {
+                                                        true -> false,
+                                                        false ->
+                                                            trace_forwarded_origin(
+                                                                program,
+                                                                blocks,
+                                                                insts,
+                                                                blk_start,
+                                                                blk_count,
+                                                                segments,
+                                                                entry_local_id,
+                                                                entry_path_start,
+                                                                entry_path_len,
+                                                                output_path_start,
+                                                                output_path_len,
+                                                                ret_inst_id,
+                                                                0u64,
+                                                                entry_path_len,
+                                                                64u64
+                                                            )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    proved
+
+    machine all_field_segments(
+        segments: @[|sa|::PathSegmentRow],
+        start: u64,
+        count: u64,
+        cursor: u64
+    ) -> bool8
+        requires start <= segments.length && count <= segments.length - start && cursor <= count
+        terminates by count - cursor
+        reaches none
+    {
+        let ok: bool8 = match cursor == count {
+            true -> true,
+            false ->
+                match segments[start + cursor].kind == |lp_bind|::SEG_FIELD {
+                    false -> false,
+                    true -> all_field_segments(segments, start, count, cursor + 1u64)
+                }
+        };
+        ok
+    }
+
+    machine resolve_entry_param_local(
+        prog: @|lp_ir|::LoweredProgram,
+        mach: |lp_ir|::LoweredMachine,
+        places: @[|lp_bind|::PlaceNode],
+        entry_place: u64
+    ) -> u32
+        reaches none
+    {
+        let root_local_u64: u64 = match entry_place > 0u64 && (entry_place - 1u64) < places.length {
+            true -> {
+                let pnode: |lp_bind|::PlaceNode = places[entry_place - 1u64];
+                match pnode.origin_kind == |lp_bind|::PLACE_ORIGIN_ROOT {
+                    true -> pnode.root_place_id,
+                    false -> 0u64
+                }
+            },
+            false -> 0u64
+        };
+        let p_start: u64 = mach.param_start as u64;
+        let p_end: u64 = p_start +| (mach.param_count as u64);
+        let candidate_local: u64 = match root_local_u64 > p_start && root_local_u64 <= p_end {
+            true -> root_local_u64,
+            false ->
+                match entry_place > p_start && entry_place <= p_end {
+                    true -> entry_place,
+                    false -> 0u64
+                }
+        };
+        let valid_local: u32 = match candidate_local > 0u64 && (candidate_local - 1u64) < prog.locals.length && candidate_local <= 4294967295u64
+                && |lp_ir|::locals_at(prog, candidate_local - 1u64).is_param {
+            true -> candidate_local as u32,
+            false -> 0u32
+        };
+        valid_local
+    }
+
+    machine is_content_forwarding_safe_op(
+        opcode: u8
+    ) -> bool8
+        reaches none
+    {
+        opcode == |lp_ir|::OP_PARAM || opcode == |lp_ir|::OP_LOAD_LOCAL || opcode == |lp_ir|::OP_STORE_LOCAL || opcode == |lp_ir|::OP_FIELD_READ
+            || opcode == |lp_ir|::OP_STRUCT_INIT || opcode == |lp_ir|::OP_CASE_INIT || opcode == |lp_ir|::OP_CASE_TEST || opcode == |lp_ir|::OP_ARRAY_INIT
+            || opcode == |lp_ir|::OP_DECOMPOSE || opcode == |lp_ir|::OP_CAST || opcode == |lp_ir|::OP_BORROW || opcode == |lp_ir|::OP_DEREF || opcode == |lp_ir|::OP_BLOCK_PARAM
+            || opcode == |lp_ir|::OP_CONST_UINT || opcode == |lp_ir|::OP_CONST_INT || opcode == |lp_ir|::OP_CONST_BOOL || opcode == |lp_ir|::OP_CONST_BYTES
+            || opcode == |lp_ir|::OP_CONST_INTEGER128 || opcode == |lp_ir|::OP_CONST_FLOAT || opcode == |lp_ir|::OP_SIZE_OF || opcode == |lp_ir|::OP_ALIGN_OF
+            || opcode == |lp_ir|::OP_COLLECTION_LENGTH || opcode == |lp_ir|::OP_STORAGE_ALIGNMENT || opcode == |lp_ir|::OP_STORAGE_ADDRESS || opcode == |lp_ir|::OP_EQ
+            || opcode == |lp_ir|::OP_NE || opcode == |lp_ir|::OP_LT || opcode == |lp_ir|::OP_LE || opcode == |lp_ir|::OP_GT || opcode == |lp_ir|::OP_GE
+            || opcode == |lp_ir|::OP_LOG_AND || opcode == |lp_ir|::OP_LOG_OR || opcode == |lp_ir|::OP_LOG_NOT
+    }
+
+    machine block_insts_forwarding_safe(
+        insts: @[|lp_ir|::LoweredInst],
+        inst_start: u64,
+        inst_count: u64,
+        cursor: u64
+    ) -> bool8
+        requires inst_start <= insts.length && inst_count <= insts.length - inst_start && cursor <= inst_count
+        terminates by inst_count - cursor
+        reaches none
+    {
+        let ok: bool8 = match cursor == inst_count {
+            true -> true,
+            false ->
+                match is_content_forwarding_safe_op(insts[inst_start + cursor].op) {
+                    false -> false,
+                    true -> block_insts_forwarding_safe(insts, inst_start, inst_count, cursor + 1u64)
+                }
+        };
+        ok
+    }
+
+    machine all_machine_blocks_forwarding_safe(
+        blocks: @[|lp_ir|::LoweredBlock],
+        insts: @[|lp_ir|::LoweredInst],
+        blk_start: u64,
+        blk_count: u64,
+        cursor: u64
+    ) -> bool8
+        requires blk_start <=
+        blocks.length && blk_count <=
+        blocks.length - blk_start && cursor <= blk_count
+        terminates by blk_count - cursor
+        reaches none
+    {
+        let ok: bool8 = match cursor == blk_count {
+            true -> true,
+            false -> {
+                let blk: |lp_ir|::LoweredBlock = blocks[blk_start + cursor];
+                let i_start: u64 = blk.inst_start as u64;
+                let i_count: u64 = blk.inst_count as u64;
+                let term_ok: bool8 = blk.terminator_kind == |lp_ir|::TERM_RETURN || blk.terminator_kind == |lp_ir|::TERM_JUMP || blk.terminator_kind == |lp_ir|::TERM_BRANCH
+                    || blk.terminator_kind == |lp_ir|::TERM_CRASH;
+                let insts_ok: bool8 = term_ok && i_start <= insts.length && i_count <= insts.length - i_start && block_insts_forwarding_safe(
+                    insts,
+                    i_start,
+                    i_count,
+                    0u64
+                );
+                match !insts_ok {
+                    true -> false,
+                    false -> all_machine_blocks_forwarding_safe(blocks, insts, blk_start, blk_count, cursor + 1u64)
+                }
+            }
+        };
+        ok
+    }
+
+    machine count_local_stores_in_block(
+        insts: @[|lp_ir|::LoweredInst],
+        inst_start: u64,
+        inst_count: u64,
+        target_local: u32,
+        cursor: u64,
+        acc: u64
+    ) -> u64
+        requires inst_start <= insts.length && inst_count <= insts.length - inst_start && cursor <= inst_count
+        terminates by inst_count - cursor
+        reaches none
+    {
+        let total: u64 = match cursor == inst_count {
+            true -> acc,
+            false -> {
+                let inst: |lp_ir|::LoweredInst = insts[inst_start + cursor];
+                let next_acc: u64 = match inst.op == |lp_ir|::OP_STORE_LOCAL && inst.arg_a == target_local {
+                    true -> acc +| 1u64,
+                    false -> acc
+                };
+                count_local_stores_in_block(insts, inst_start, inst_count, target_local, cursor + 1u64, next_acc)
+            }
+        };
+        total
+    }
+
+    machine count_local_stores_in_machine(
+        blocks: @[|lp_ir|::LoweredBlock],
+        insts: @[|lp_ir|::LoweredInst],
+        blk_start: u64,
+        blk_count: u64,
+        target_local: u32,
+        cursor: u64,
+        acc: u64
+    ) -> u64
+        requires blk_start <=
+        blocks.length && blk_count <=
+        blocks.length - blk_start && cursor <= blk_count
+        terminates by blk_count - cursor
+        reaches none
+    {
+        let total: u64 = match cursor == blk_count {
+            true -> acc,
+            false -> {
+                let blk: |lp_ir|::LoweredBlock = blocks[blk_start + cursor];
+                let i_start: u64 = blk.inst_start as u64;
+                let i_count: u64 = blk.inst_count as u64;
+                let next_acc: u64 = match i_start <= insts.length && i_count <= insts.length - i_start {
+                    true -> count_local_stores_in_block(insts, i_start, i_count, target_local, 0u64, acc),
+                    false -> acc +| 1u64
+                };
+                count_local_stores_in_machine(blocks, insts, blk_start, blk_count, target_local, cursor + 1u64, next_acc)
+            }
+        };
+        total
+    }
+
+    machine find_single_store_rhs_in_block(
+        insts: @[|lp_ir|::LoweredInst],
+        inst_start: u64,
+        inst_count: u64,
+        target_local: u32,
+        cursor: u64
+    ) -> u32
+        requires inst_start <= insts.length && inst_count <= insts.length - inst_start && cursor <= inst_count
+        terminates by inst_count - cursor
+        reaches none
+    {
+        let found: u32 = match cursor == inst_count {
+            true -> 0u32,
+            false -> {
+                let inst: |lp_ir|::LoweredInst = insts[inst_start + cursor];
+                match inst.op == |lp_ir|::OP_STORE_LOCAL && inst.arg_a == target_local {
+                    true -> inst.arg_b,
+                    false -> find_single_store_rhs_in_block(insts, inst_start, inst_count, target_local, cursor + 1u64)
+                }
+            }
+        };
+        found
+    }
+
+    machine find_single_store_rhs_in_machine(
+        blocks: @[|lp_ir|::LoweredBlock],
+        insts: @[|lp_ir|::LoweredInst],
+        blk_start: u64,
+        blk_count: u64,
+        target_local: u32,
+        cursor: u64
+    ) -> u32
+        requires blk_start <=
+        blocks.length && blk_count <=
+        blocks.length - blk_start && cursor <= blk_count
+        terminates by blk_count - cursor
+        reaches none
+    {
+        let found: u32 = match cursor == blk_count {
+            true -> 0u32,
+            false -> {
+                let blk: |lp_ir|::LoweredBlock = blocks[blk_start + cursor];
+                let i_start: u64 = blk.inst_start as u64;
+                let i_count: u64 = blk.inst_count as u64;
+                let hit: u32 = match i_start <= insts.length && i_count <= insts.length - i_start {
+                    true -> find_single_store_rhs_in_block(insts, i_start, i_count, target_local, 0u64),
+                    false -> 0u32
+                };
+                match hit != 0u32 {
+                    true -> hit,
+                    false -> find_single_store_rhs_in_machine(blocks, insts, blk_start, blk_count, target_local, cursor + 1u64)
+                }
+            }
+        };
+        found
+    }
+
+    machine find_struct_field_arg_ordinal(
+        prog: @|lp_ir|::LoweredProgram,
+        first_field: u64,
+        field_count: u64,
+        target_field_sym: u64,
+        cursor: u64
+    ) -> u64
+        requires cursor <= field_count
+        terminates by field_count - cursor
+        reaches none
+    {
+        let found: u64 = match cursor == field_count {
+            true -> field_count,
+            false -> {
+                let slot: u64 = first_field +| cursor;
+                let matched: bool8 = slot < prog.fields.length && (|lp_ir|::fields_at(prog, slot).symbol as u64) == target_field_sym;
+                match matched {
+                    true -> cursor,
+                    false -> find_struct_field_arg_ordinal(prog, first_field, field_count, target_field_sym, cursor + 1u64)
+                }
+            }
+        };
+        found
+    }
+
+    machine trace_forwarded_origin(
+        prog: @|lp_ir|::LoweredProgram,
+        blocks: @[|lp_ir|::LoweredBlock],
+        insts: @[|lp_ir|::LoweredInst],
+        blk_start: u64,
+        blk_count: u64,
+        segments: @[|sa|::PathSegmentRow],
+        entry_local_id: u32,
+        entry_path_start: u64,
+        entry_path_len: u64,
+        output_path_start: u64,
+        output_path_len: u64,
+        cur_inst_id: u32,
+        out_cursor: u64,
+        in_remaining: u64,
+        remaining_steps: u64
+    ) -> bool8
+        requires blk_start <=
+        blocks.length && blk_count <=
+        blocks.length - blk_start
+            && entry_path_start <= segments.length
+            && entry_path_len <= segments.length - entry_path_start
+            && output_path_start <= segments.length
+            && output_path_len <= segments.length - output_path_start
+            && out_cursor <= output_path_len
+            && in_remaining <= entry_path_len
+        terminates by remaining_steps
+        reaches none
+    {
+        let ok: bool8 = match remaining_steps == 0u64 || cur_inst_id == 0u32 || ((cur_inst_id - 1u32) as u64) >= insts.length {
+            true -> false,
+            false -> {
+                let inst: |lp_ir|::LoweredInst = insts[(cur_inst_id - 1u32) as u64];
+                match {
+                    inst.op == |lp_ir|::OP_PARAM -> inst.arg_a == entry_local_id && out_cursor == output_path_len && in_remaining == 0u64,
+                    inst.op == |lp_ir|::OP_CAST ->
+                        trace_forwarded_origin(
+                            prog,
+                            blocks,
+                            insts,
+                            blk_start,
+                            blk_count,
+                            segments,
+                            entry_local_id,
+                            entry_path_start,
+                            entry_path_len,
+                            output_path_start,
+                            output_path_len,
+                            inst.arg_a,
+                            out_cursor,
+                            in_remaining,
+                            remaining_steps - 1u64
+                        ),
+                    inst.op == |lp_ir|::OP_LOAD_LOCAL ->
+                        match inst.arg_a == entry_local_id && out_cursor == output_path_len && in_remaining == 0u64 {
+                            true -> true,
+                            false -> {
+                                let store_count: u64 = count_local_stores_in_machine(blocks, insts, blk_start, blk_count, inst.arg_a, 0u64, 0u64);
+                                match store_count != 1u64 {
+                                    true -> false,
+                                    false -> {
+                                        let rhs_inst: u32 = find_single_store_rhs_in_machine(blocks, insts, blk_start, blk_count, inst.arg_a, 0u64);
+                                        trace_forwarded_origin(
+                                            prog,
+                                            blocks,
+                                            insts,
+                                            blk_start,
+                                            blk_count,
+                                            segments,
+                                            entry_local_id,
+                                            entry_path_start,
+                                            entry_path_len,
+                                            output_path_start,
+                                            output_path_len,
+                                            rhs_inst,
+                                            out_cursor,
+                                            in_remaining,
+                                            remaining_steps - 1u64
+                                        )
+                                    }
+                                }
+                            }
+                        },
+                    inst.op == |lp_ir|::OP_STRUCT_INIT && out_cursor < output_path_len -> {
+                        let rec_sym: u32 = peel_ref_and_data_sym(@prog.types.pool, inst.type_id);
+                        match rec_sym == 0u32 {
+                            true -> false,
+                            false ->
+                                match |lp_ir|::record_for(prog, rec_sym) {
+                                    |lp_ir|::SourceRecord::Fields { first, count } -> {
+                                        let wanted_sym: u64 = segments[output_path_start + out_cursor].payload;
+                                        let field_ord: u64 = find_struct_field_arg_ordinal(prog, first as u64, count as u64, wanted_sym, 0u64);
+                                        let arg_slot: u64 = (inst.arg_a as u64) +| field_ord;
+                                        match field_ord < (count as u64) && field_ord < (inst.arg_b as u64) && arg_slot < prog.args.length {
+                                            false -> false,
+                                            true ->
+                                                trace_forwarded_origin(
+                                                    prog,
+                                                    blocks,
+                                                    insts,
+                                                    blk_start,
+                                                    blk_count,
+                                                    segments,
+                                                    entry_local_id,
+                                                    entry_path_start,
+                                                    entry_path_len,
+                                                    output_path_start,
+                                                    output_path_len,
+                                                    |lp_ir|::args_at(prog, arg_slot),
+                                                    out_cursor + 1u64,
+                                                    in_remaining,
+                                                    remaining_steps - 1u64
+                                                )
+                                        }
+                                    },
+                                    _ -> false
+                                }
+                        }
+                    },
+                    inst.op == |lp_ir|::OP_FIELD_READ && out_cursor == output_path_len && in_remaining > 0u64 -> {
+                        let expected_sym: u64 = segments[entry_path_start + (in_remaining - 1u64)].payload;
+                        match (inst.arg_b as u64) == expected_sym {
+                            false -> false,
+                            true ->
+                                trace_forwarded_origin(
+                                    prog,
+                                    blocks,
+                                    insts,
+                                    blk_start,
+                                    blk_count,
+                                    segments,
+                                    entry_local_id,
+                                    entry_path_start,
+                                    entry_path_len,
+                                    output_path_start,
+                                    output_path_len,
+                                    inst.arg_a,
+                                    out_cursor,
+                                    in_remaining - 1u64,
+                                    remaining_steps - 1u64
+                                )
+                        }
+                    },
+                    _ -> false
+                }
+            }
+        };
+        ok
     }
 }
 
@@ -7101,7 +7687,22 @@ machine discharge_block_obligations_single_path(
                                                         ),
                                                     false -> false
                                                 };
-                                                let strict_ok: bool8 = |goals|::discharge_status_is_proved(d_out.status) || rank_proved || param_inv_proved;
+                                                let content_forward_proved: bool8 = match !|goals|::discharge_status_is_proved(d_out.status) && !rank_proved
+                                                        && !param_inv_proved && obl_row.kind == |lp_obl|::OBL_NORMAL_GUARANTEE && obl_row.created_at.kind == |lp_obl|::PT_EDGE
+                                                        && built.goal_prop_id != |sa|::SYMBOLIC_NONE {
+                                                    true ->
+                                                        try_prove_content_forwarding_return(
+                                                            program,
+                                                            lowered_machine,
+                                                            wave_span,
+                                                            @$work_arena,
+                                                            obl_row.primary_id,
+                                                            built.goal_prop_id
+                                                        ),
+                                                    false -> false
+                                                };
+                                                let strict_ok: bool8 = |goals|::discharge_status_is_proved(d_out.status) || rank_proved || param_inv_proved
+                                                    || content_forward_proved;
                                                 let has_pres_fallback: bool8 = !strict_ok && obl_row.kind == |lp_obl|::OBL_RANK_COMPARISON && obl_row.aux_tag == 1u8
                                                     && obl_row.primary_id > 0u64 && obl_row.primary_id <= 4294967295u64;
                                                 let pres_goal_id: u32 = match has_pres_fallback {

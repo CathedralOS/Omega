@@ -91,8 +91,10 @@ public const DISCHARGE_STATUS_ERR_ALLOC_FAILED: u8 = 14u8;
 public const DISCHARGE_STATUS_ERR_UNKNOWN_MODE: u8 = 15u8;
 public const DISCHARGE_STATUS_PROVED_SEARCH: u8 = 16u8;
 public const DISCHARGE_STATUS_BEYOND_FLOOR: u8 = 17u8;
+public const DISCHARGE_STATUS_PROVED_CONTENT: u8 = 18u8;
 
-// Decision status codes for `decide_identity_symbolic` and `decide_case_goal_symbolic`.
+// Decision status codes for `decide_identity_symbolic`, `decide_case_goal_symbolic`,
+// and `decide_content_conservation_symbolic`.
 public const DECIDE_UNPROVED: u8 = 0u8;
 public const DECIDE_PROVED: u8 = 1u8;
 public const DECIDE_REFUSED_FOREIGN: u8 = 2u8;
@@ -104,6 +106,7 @@ public machine discharge_status_is_proved(
     reaches none
 {
     (status >= DISCHARGE_STATUS_PROVED_SEAL_REUSE && status <= DISCHARGE_STATUS_PROVED_BITS_KERNEL) || status == DISCHARGE_STATUS_PROVED_SEARCH
+        || status == DISCHARGE_STATUS_PROVED_CONTENT
 }
 
 // ---------------------------------------------------------------------------
@@ -2706,6 +2709,982 @@ public machine decide_identity_symbolic(
     }
 }
 
+data ContentEndpointView [copy] {
+    valid: bool8;
+    version: u8;
+    place: u64;
+    path_start: u32;
+    path_len: u32;
+}
+
+// Decides a `PROP_NODE_CONTENT` (`ContentConservation`) goal directly via:
+// 1. Exact reflexivity (`left` and `right` share version, root place, and path)
+// 2. Direct / symmetric match in dominating assumptions & axioms
+// 3. Bounded iterative BFS transitivity closure over dominating `PROP_NODE_CONTENT`
+//    premises (failing closed on any version, root-place, or path mismatch).
+public machine decide_content_conservation_symbolic(
+    arena: @|sa|::SymbolicPropArena,
+    goal_prop_id: u32,
+    assumptions: @[u32],
+    axioms: @[u32],
+    visited_work: @mutable |dynamic_buffer|::DynamicBuffer<u64>
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let goal_lookup: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, goal_prop_id);
+    let outcome: u8 = match goal_lookup.found && goal_lookup.node.kind == |sa|::PROP_NODE_CONTENT {
+        false -> DECIDE_REFUSED_FOREIGN,
+        true -> {
+            let content_lookup: |sa|::ContentConservationLookup = |sa|::symbolic_arena_get_content(arena, goal_lookup.node.a);
+            match content_lookup.found {
+                false -> DECIDE_REFUSED_FOREIGN,
+                true -> {
+                    let segments: @[|sa|::PathSegmentRow] = |dynamic_buffer|::as_slice::<|sa|::PathSegmentRow>(@arena.scalars.path_segments);
+                    let row: |sa|::ContentConservationRow = content_lookup.row;
+                    let left_endpoint: ContentEndpointView = ContentEndpointView {
+                        valid: true,
+                        version: row.left_version,
+                        place: row.left_place,
+                        path_start: row.left_path_start,
+                        path_len: row.left_path_len
+                    };
+                    let right_endpoint: ContentEndpointView = ContentEndpointView {
+                        valid: true,
+                        version: row.right_version,
+                        place: row.right_place,
+                        path_start: row.right_path_start,
+                        path_len: row.right_path_len
+                    };
+                    match content_endpoints_equal(segments, left_endpoint, right_endpoint) {
+                        true -> DECIDE_PROVED,
+                        false -> {
+                            let mark: u64 = visited_work.length;
+                            let start_token: u64 = (goal_prop_id as u64) << 1u64;
+                            let seeded: bool8 = |dynamic_buffer|::push_in_place::<u64>(visited_work, start_token);
+                            let decision: u8 = match seeded {
+                                false -> DECIDE_REFUSED_ALLOC,
+                                true -> bfs_step(arena, segments, assumptions, axioms, right_endpoint, visited_work, mark, mark, 64u64)
+                            };
+                            |dynamic_buffer|::truncate::<u64>(visited_work, mark);
+                            decision
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine path_segments_match(
+        segments: @[|sa|::PathSegmentRow],
+        left_start: u64,
+        right_start: u64,
+        segment_count: u64,
+        cursor: u64
+    ) -> bool8
+        requires cursor <= segment_count
+            && left_start <= segments.length
+            && segment_count <= segments.length - left_start
+            && right_start <= segments.length
+            && segment_count <= segments.length - right_start
+        terminates by segment_count - cursor
+        reaches none
+    {
+        let matched: bool8 = match cursor == segment_count {
+            true -> true,
+            false -> {
+                let left_seg: |sa|::PathSegmentRow = segments[left_start + cursor];
+                let right_seg: |sa|::PathSegmentRow = segments[right_start + cursor];
+                match left_seg.kind == right_seg.kind && left_seg.payload == right_seg.payload {
+                    false -> false,
+                    true -> path_segments_match(segments, left_start, right_start, segment_count, cursor + 1u64)
+                }
+            }
+        };
+        matched
+    }
+
+    machine content_endpoints_equal(
+        segments: @[|sa|::PathSegmentRow],
+        first: ContentEndpointView,
+        second: ContentEndpointView
+    ) -> bool8
+        reaches none
+    {
+        let left_start: u64 = first.path_start as u64;
+        let right_start: u64 = second.path_start as u64;
+        let seg_count: u64 = first.path_len as u64;
+        let bounds_ok: bool8 = first.valid && second.valid && first.version == second.version && first.place == second.place && first.path_len == second.path_len
+            && left_start <= segments.length && seg_count <= segments.length - left_start && right_start <= segments.length && seg_count <= segments.length - right_start;
+        let equal: bool8 = match bounds_ok {
+            false -> false,
+            true -> path_segments_match(segments, left_start, right_start, seg_count, 0u64)
+        };
+        equal
+    }
+
+    machine decode_endpoint_token(
+        p_arena: @|sa|::SymbolicPropArena,
+        token: u64
+    ) -> ContentEndpointView
+        reaches none
+    {
+        let prop_id: u32 = ((token >> 1u64) & 4294967295u64) as u32;
+        let is_right: bool8 = (token & 1u64) != 0u64;
+        let prop_lookup: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(p_arena, prop_id);
+        let endpoint: ContentEndpointView = match prop_lookup.found && prop_lookup.node.kind == |sa|::PROP_NODE_CONTENT {
+            false -> ContentEndpointView {
+                    valid: false,
+                    version: 0u8,
+                    place: 0u64,
+                    path_start: 0u32,
+                    path_len: 0u32
+                },
+            true -> {
+                let row_lookup: |sa|::ContentConservationLookup = |sa|::symbolic_arena_get_content(p_arena, prop_lookup.node.a);
+                match row_lookup.found {
+                    false -> ContentEndpointView {
+                            valid: false,
+                            version: 0u8,
+                            place: 0u64,
+                            path_start: 0u32,
+                            path_len: 0u32
+                        },
+                    true ->
+                        match is_right {
+                            true ->
+                                ContentEndpointView {
+                                    valid: true,
+                                    version: row_lookup.row.right_version,
+                                    place: row_lookup.row.right_place,
+                                    path_start: row_lookup.row.right_path_start,
+                                    path_len: row_lookup.row.right_path_len
+                                },
+                            false ->
+                                ContentEndpointView {
+                                    valid: true,
+                                    version: row_lookup.row.left_version,
+                                    place: row_lookup.row.left_place,
+                                    path_start: row_lookup.row.left_path_start,
+                                    path_len: row_lookup.row.left_path_len
+                                }
+                        }
+                }
+            }
+        };
+        endpoint
+    }
+
+    machine visited_contains_endpoint(
+        p_arena: @|sa|::SymbolicPropArena,
+        segments: @[|sa|::PathSegmentRow],
+        visited_slice: @[u64],
+        cursor: u64,
+        candidate: ContentEndpointView
+    ) -> bool8
+        requires cursor <= visited_slice.length
+        terminates by visited_slice.length - cursor
+        reaches none
+    {
+        let found: bool8 = match cursor == visited_slice.length {
+            true -> false,
+            false -> {
+                let existing: ContentEndpointView = decode_endpoint_token(p_arena, visited_slice[cursor]);
+                match content_endpoints_equal(segments, existing, candidate) {
+                    true -> true,
+                    false -> visited_contains_endpoint(p_arena, segments, visited_slice, cursor + 1u64, candidate)
+                }
+            }
+        };
+        found
+    }
+
+    machine expand_premises_step(
+        p_arena: @|sa|::SymbolicPropArena,
+        segments: @[|sa|::PathSegmentRow],
+        premises: @[u32],
+        premise_cursor: u64,
+        current_endpoint: ContentEndpointView,
+        target_endpoint: ContentEndpointView,
+        visited_work: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+        floor_mark: u64
+    ) -> u8
+        requires premise_cursor <= premises.length
+        terminates by premises.length - premise_cursor
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let status: u8 = match premise_cursor == premises.length {
+            true -> DECIDE_UNPROVED,
+            false -> {
+                let prem_id: u32 = premises[premise_cursor];
+                let prem_lookup: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(p_arena, prem_id);
+                let step_status: u8 = match prem_lookup.found && prem_lookup.node.kind == |sa|::PROP_NODE_CONTENT {
+                    false -> DECIDE_UNPROVED,
+                    true -> {
+                        let crow: |sa|::ContentConservationLookup = |sa|::symbolic_arena_get_content(p_arena, prem_lookup.node.a);
+                        match crow.found {
+                            false -> DECIDE_UNPROVED,
+                            true -> {
+                                let prem_left: ContentEndpointView = ContentEndpointView {
+                                    valid: true,
+                                    version: crow.row.left_version,
+                                    place: crow.row.left_place,
+                                    path_start: crow.row.left_path_start,
+                                    path_len: crow.row.left_path_len
+                                };
+                                let prem_right: ContentEndpointView = ContentEndpointView {
+                                    valid: true,
+                                    version: crow.row.right_version,
+                                    place: crow.row.right_place,
+                                    path_start: crow.row.right_path_start,
+                                    path_len: crow.row.right_path_len
+                                };
+                                let matches_left: bool8 = content_endpoints_equal(segments, current_endpoint, prem_left);
+                                let matches_right: bool8 = !matches_left && content_endpoints_equal(segments, current_endpoint, prem_right);
+                                match !matches_left && !matches_right {
+                                    true -> DECIDE_UNPROVED,
+                                    false -> {
+                                        let next_endpoint: ContentEndpointView = match matches_left {
+                                            true -> prem_right,
+                                            false -> prem_left
+                                        };
+                                        match content_endpoints_equal(segments, next_endpoint, target_endpoint) {
+                                            true -> DECIDE_PROVED,
+                                            false -> {
+                                                let visited_ro: @[u64] = |dynamic_buffer|::as_slice::<u64>(@$visited_work);
+                                                let active_len: u64 = visited_ro.length -| floor_mark;
+                                                let already_seen: bool8 = floor_mark <= visited_ro.length && visited_contains_endpoint(
+                                                    p_arena,
+                                                    segments,
+                                                    visited_ro,
+                                                    floor_mark,
+                                                    next_endpoint
+                                                );
+                                                match already_seen || active_len >= 64u64 {
+                                                    true -> DECIDE_UNPROVED,
+                                                    false -> {
+                                                        let next_token: u64 = ((prem_id as u64) << 1u64) | match matches_left {
+                                                            true -> 1u64,
+                                                            false -> 0u64
+                                                        };
+                                                        match |dynamic_buffer|::push_in_place::<u64>(visited_work, next_token) {
+                                                            true -> DECIDE_UNPROVED,
+                                                            false -> DECIDE_REFUSED_ALLOC
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                };
+                match step_status != DECIDE_UNPROVED {
+                    true -> step_status,
+                    false ->
+                        expand_premises_step(p_arena, segments, premises, premise_cursor + 1u64, current_endpoint, target_endpoint, visited_work, floor_mark)
+                }
+            }
+        };
+        status
+    }
+
+    machine bfs_step(
+        p_arena: @|sa|::SymbolicPropArena,
+        segments: @[|sa|::PathSegmentRow],
+        assumptions: @[u32],
+        axioms: @[u32],
+        target_endpoint: ContentEndpointView,
+        visited_work: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+        floor_mark: u64,
+        queue_head: u64,
+        remaining_budget: u64
+    ) -> u8
+        terminates by remaining_budget
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let queue_len: u64 = visited_work.length;
+        let decision: u8 = match remaining_budget == 0u64 || queue_head >= queue_len {
+            true -> DECIDE_UNPROVED,
+            false -> {
+                let current_token: u64 = |dynamic_buffer|::as_slice::<u64>(@$visited_work)[queue_head];
+                let current_endpoint: ContentEndpointView = decode_endpoint_token(p_arena, current_token);
+                let from_assm: u8 = match current_endpoint.valid {
+                    false -> DECIDE_UNPROVED,
+                    true -> expand_premises_step(p_arena, segments, assumptions, 0u64, current_endpoint, target_endpoint, visited_work, floor_mark)
+                };
+                match from_assm != DECIDE_UNPROVED {
+                    true -> from_assm,
+                    false -> {
+                        let from_ax: u8 = match current_endpoint.valid {
+                            false -> DECIDE_UNPROVED,
+                            true -> expand_premises_step(p_arena, segments, axioms, 0u64, current_endpoint, target_endpoint, visited_work, floor_mark)
+                        };
+                        match from_ax != DECIDE_UNPROVED {
+                            true -> from_ax,
+                            false ->
+                                bfs_step(
+                                    p_arena,
+                                    segments,
+                                    assumptions,
+                                    axioms,
+                                    target_endpoint,
+                                    visited_work,
+                                    floor_mark,
+                                    queue_head + 1u64,
+                                    remaining_budget - 1u64
+                                )
+                        }
+                    }
+                }
+            }
+        };
+        decision
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 5C-2. Exact 128-bit signed-magnitude interval bound decider (`decide_wide_math_bound_symbolic`)
+// ---------------------------------------------------------------------------
+// Decides `PROP_NODE_MATH_LESS_OR_EQUAL`, `PROP_NODE_MATH_LESS_THAN`, and
+// `PROP_NODE_MATH_EQUAL` goals whose bounds exceed the `u64` literal ceiling
+// of `proofs/known/evaluation.omg` (e.g. `(count as u128) * (stride as u128) <= u128::MAX`).
+// Every operation uses exact signed-magnitude `u128` arithmetic over
+// `[-(2^128 - 1), +(2^128 - 1)]` and fails closed on any overflow or unknown node.
+
+const WIDE_MAX_U128: u128 = 340282366920938463463374607431768211455u128;
+
+data WideInt128 [copy] {
+    valid: bool8;
+    negative: bool8;
+    magnitude: u128;
+}
+
+data WideInterval128 [copy] {
+    valid: bool8;
+    lower: WideInt128;
+    upper: WideInt128;
+}
+
+data WideMathFrame [copy] {
+    math_id: u32;
+    op_kind: u8;
+    stage: u8;
+    left_iv: WideInterval128;
+}
+
+public machine decide_wide_math_bound_symbolic(
+    arena: @|sa|::SymbolicPropArena,
+    goal_prop_id: u32,
+    assumptions: @[u32],
+    axioms: @[u32]
+) -> bool8
+    reaches none
+{
+    let prop_lk: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, goal_prop_id);
+    let outcome: bool8 = match !prop_lk.found {
+        true -> false,
+        false -> {
+            let kind: u8 = prop_lk.node.kind;
+            match kind == |sa|::PROP_NODE_MATH_LESS_OR_EQUAL || kind == |sa|::PROP_NODE_MATH_LESS_THAN || kind == |sa|::PROP_NODE_MATH_EQUAL {
+                false -> false,
+                true -> {
+                    let left_iv: WideInterval128 = eval_math_wide_interval(arena, assumptions, axioms, prop_lk.node.a, 16u64);
+                    let right_iv: WideInterval128 = eval_math_wide_interval(arena, assumptions, axioms, prop_lk.node.b, 16u64);
+                    match !left_iv.valid || !right_iv.valid {
+                        true -> false,
+                        false ->
+                            match {
+                                kind == |sa|::PROP_NODE_MATH_LESS_OR_EQUAL -> wide_le(left_iv.upper, right_iv.lower),
+                                kind == |sa|::PROP_NODE_MATH_LESS_THAN -> wide_lt(left_iv.upper, right_iv.lower),
+                                kind == |sa|::PROP_NODE_MATH_EQUAL ->
+                                    wide_eq(left_iv.lower, left_iv.upper) && wide_eq(right_iv.lower, right_iv.upper) && wide_eq(left_iv.lower, right_iv.lower),
+                                _ -> false
+                            }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine wide_norm(
+        negative: bool8,
+        magnitude: u128
+    ) -> WideInt128
+        reaches none
+    {
+        WideInt128 {
+            valid: true,
+            negative: negative && magnitude != 0u128,
+            magnitude: magnitude
+        }
+    }
+
+    machine wide_eq(
+        first: WideInt128,
+        second: WideInt128
+    ) -> bool8
+        reaches none
+    {
+        first.valid && second.valid && first.negative == second.negative && first.magnitude == second.magnitude
+    }
+
+    machine wide_lt(
+        first: WideInt128,
+        second: WideInt128
+    ) -> bool8
+        reaches none
+    {
+        first.valid && second.valid && match first.negative == second.negative {
+            false -> first.negative,
+            true ->
+                match first.negative {
+                    true -> first.magnitude > second.magnitude,
+                    false -> first.magnitude < second.magnitude
+                }
+        }
+    }
+
+    machine wide_le(
+        first: WideInt128,
+        second: WideInt128
+    ) -> bool8
+        reaches none
+    {
+        wide_lt(first, second) || wide_eq(first, second)
+    }
+
+    machine wide_min(
+        first: WideInt128,
+        second: WideInt128
+    ) -> WideInt128
+        reaches none
+    {
+        let out: WideInt128 = match !first.valid || !second.valid {
+            true -> WideInt128 { .. },
+            false ->
+                match wide_le(first, second) {
+                    true -> first,
+                    false -> second
+                }
+        };
+        out
+    }
+
+    machine wide_max(
+        first: WideInt128,
+        second: WideInt128
+    ) -> WideInt128
+        reaches none
+    {
+        let out: WideInt128 = match !first.valid || !second.valid {
+            true -> WideInt128 { .. },
+            false ->
+                match wide_le(first, second) {
+                    true -> second,
+                    false -> first
+                }
+        };
+        out
+    }
+
+    machine wide_neg(
+        value: WideInt128
+    ) -> WideInt128
+        reaches none
+    {
+        let out: WideInt128 = match !value.valid {
+            true -> WideInt128 { .. },
+            false -> wide_norm(!value.negative, value.magnitude)
+        };
+        out
+    }
+
+    machine wide_add(
+        first: WideInt128,
+        second: WideInt128
+    ) -> WideInt128
+        reaches none
+    {
+        let out: WideInt128 = match !first.valid || !second.valid {
+            true -> WideInt128 { .. },
+            false ->
+                match first.negative == second.negative {
+                    true ->
+                        match first.magnitude <= WIDE_MAX_U128 - second.magnitude {
+                            true -> wide_norm(first.negative, first.magnitude + second.magnitude),
+                            false -> WideInt128 { .. }
+                        },
+                    false ->
+                        match first.magnitude >= second.magnitude {
+                            true -> wide_norm(first.negative, first.magnitude - second.magnitude),
+                            false -> wide_norm(second.negative, second.magnitude - first.magnitude)
+                        }
+                }
+        };
+        out
+    }
+
+    machine wide_mul(
+        first: WideInt128,
+        second: WideInt128
+    ) -> WideInt128
+        reaches none
+    {
+        let out: WideInt128 = match !first.valid || !second.valid {
+            true -> WideInt128 { .. },
+            false ->
+                match second.magnitude == 0u128 {
+                    true -> wide_norm(false, 0u128),
+                    false ->
+                        match first.magnitude <= WIDE_MAX_U128 / second.magnitude {
+                            true -> wide_norm(first.negative != second.negative, first.magnitude *% second.magnitude),
+                            false -> WideInt128 { .. }
+                        }
+                }
+        };
+        out
+    }
+
+    machine wide_interval_intersect(
+        first: WideInterval128,
+        second: WideInterval128
+    ) -> WideInterval128
+        reaches none
+    {
+        let out: WideInterval128 = match {
+            !first.valid -> second,
+            !second.valid -> first,
+            _ -> {
+                let lo: WideInt128 = wide_max(first.lower, second.lower);
+                let hi: WideInt128 = wide_min(first.upper, second.upper);
+                match lo.valid && hi.valid && wide_le(lo, hi) {
+                    true -> WideInterval128 { valid: true, lower: lo, upper: hi },
+                    false -> WideInterval128 { .. }
+                }
+            }
+        };
+        out
+    }
+
+    machine decode_wide_limbs_u128(
+        p_arena: @|sa|::SymbolicPropArena,
+        is_negative: bool8,
+        limb_start_u32: u32,
+        limb_len_u32: u32
+    ) -> WideInt128
+        reaches none
+    {
+        let limbs: @[u64] = |dynamic_buffer|::as_slice::<u64>(@p_arena.scalars.wide_limbs);
+        let start: u64 = limb_start_u32 as u64;
+        let count: u64 = limb_len_u32 as u64;
+        let out: WideInt128 = match start <= limbs.length && count <= limbs.length - start {
+            false -> WideInt128 { .. },
+            true ->
+                match {
+                    count == 1u64 && start < limbs.length -> wide_norm(is_negative, limbs[start] as u128),
+                    count == 2u64 && start < limbs.length && start + 1u64 < limbs.length -> {
+                        let lo_u128: u128 = limbs[start] as u128;
+                        let hi_u128: u128 = limbs[start + 1u64] as u128;
+                        wide_norm(is_negative, lo_u128 | (hi_u128 <<% 64u128))
+                    },
+                    _ -> WideInt128 { .. }
+                }
+        };
+        out
+    }
+
+    machine wide_interval_for_int_spec(
+        carrier: u8,
+        sign: u8,
+        bits: u16
+    ) -> WideInterval128
+        reaches none
+    {
+        let out: WideInterval128 = match carrier == |lp_val|::INT_CARRIER_FIXED && bits >= 1u16 && bits <= 128u16 {
+            false -> WideInterval128 { .. },
+            true ->
+                match {
+                    sign == |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED -> {
+                        let hi_mag: u128 = match bits == 128u16 {
+                            true -> WIDE_MAX_U128,
+                            false -> (1u128 <<% (bits as u128)) -| 1u128
+                        };
+                        WideInterval128 {
+                            valid: true,
+                            lower: wide_norm(false, 0u128),
+                            upper: wide_norm(false, hi_mag)
+                        }
+                    },
+                    sign == |lp_val|::SYMBOLIC_INT_SIGN_SIGNED -> {
+                        let half_shift: u128 = (bits - 1u16) as u128;
+                        let min_mag: u128 = 1u128 <<% half_shift;
+                        WideInterval128 {
+                            valid: true,
+                            lower: wide_norm(true, min_mag),
+                            upper: wide_norm(false, min_mag -| 1u128)
+                        }
+                    },
+                    _ -> WideInterval128 { .. }
+                }
+        };
+        out
+    }
+
+    machine wide_interval_for_int_type_id(
+        p_arena: @|sa|::SymbolicPropArena,
+        int_type_id: u32
+    ) -> WideInterval128
+        reaches none
+    {
+        let it_lk: |sa|::IntTypeLookup = |sa|::symbolic_arena_get_int_type(p_arena, int_type_id);
+        let out: WideInterval128 = match it_lk.found {
+            false -> WideInterval128 { .. },
+            true -> wide_interval_for_int_spec(it_lk.row.carrier, it_lk.row.sign, it_lk.row.bits)
+        };
+        out
+    }
+
+    machine wide_interval_for_scalar_type_id(
+        p_arena: @|sa|::SymbolicPropArena,
+        scalar_type_id: u32
+    ) -> WideInterval128
+        reaches none
+    {
+        let st_lk: |sa|::ScalarTypeLookup = |sa|::symbolic_arena_get_scalar_type(p_arena, scalar_type_id);
+        let out: WideInterval128 = match st_lk.found && st_lk.row.kind == |lp_val|::SCALAR_TYPE_INTEGER {
+            false -> WideInterval128 { .. },
+            true -> wide_interval_for_int_spec(st_lk.row.int_carrier, st_lk.row.int_sign, st_lk.row.int_bits)
+        };
+        out
+    }
+
+    machine find_scalar_eq_alias_in_slice(
+        p_arena: @|sa|::SymbolicPropArena,
+        premises: @[u32],
+        target_scalar_id: u32,
+        cursor: u64
+    ) -> u32
+        requires cursor <= premises.length
+        terminates by premises.length - cursor
+        reaches none
+    {
+        let found: u32 = match cursor == premises.length {
+            true -> |sa|::SYMBOLIC_NONE,
+            false -> {
+                let p_lk: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(p_arena, premises[cursor]);
+                let candidate: u32 = match p_lk.found && p_lk.node.kind == |sa|::PROP_NODE_EQUAL {
+                    false -> |sa|::SYMBOLIC_NONE,
+                    true ->
+                        match {
+                            p_lk.node.a == target_scalar_id && p_lk.node.b != target_scalar_id -> p_lk.node.b,
+                            p_lk.node.b == target_scalar_id && p_lk.node.a != target_scalar_id -> p_lk.node.a,
+                            _ -> |sa|::SYMBOLIC_NONE
+                        }
+                };
+                let is_useful: bool8 = match candidate == |sa|::SYMBOLIC_NONE {
+                    true -> false,
+                    false -> {
+                        let c_lk: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(p_arena, candidate);
+                        c_lk.found && (c_lk.node.kind == |st|::SCALAR_KIND_INTEGER_WIDEN || c_lk.node.kind == |st|::SCALAR_KIND_INTEGER_EXACT_CAST
+                            || c_lk.node.kind == |st|::SCALAR_KIND_INTEGER || c_lk.node.kind == |st|::SCALAR_KIND_WIDE_INTEGER)
+                    }
+                };
+                match is_useful {
+                    true -> candidate,
+                    false -> find_scalar_eq_alias_in_slice(p_arena, premises, target_scalar_id, cursor + 1u64)
+                }
+            }
+        };
+        found
+    }
+
+    machine eval_scalar_wide_interval(
+        p_arena: @|sa|::SymbolicPropArena,
+        assms: @[u32],
+        axs: @[u32],
+        scalar_id: u32,
+        acc: WideInterval128,
+        depth: u64
+    ) -> WideInterval128
+        terminates by depth
+        reaches none
+    {
+        let s_lk: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(p_arena, scalar_id);
+        let node: |sa|::ScalarTermNode = s_lk.node;
+        let is_cast: bool8 = depth > 0u64 && s_lk.found && (node.kind == |st|::SCALAR_KIND_INTEGER_WIDEN || node.kind == |st|::SCALAR_KIND_INTEGER_EXACT_CAST);
+        let is_val: bool8 = depth > 0u64 && s_lk.found && node.kind == |st|::SCALAR_KIND_VALUE;
+        let val_alias_id: u32 = match is_val {
+            false -> |sa|::SYMBOLIC_NONE,
+            true -> {
+                let alias_a: u32 = find_scalar_eq_alias_in_slice(p_arena, axs, scalar_id, 0u64);
+                match alias_a != |sa|::SYMBOLIC_NONE {
+                    true -> alias_a,
+                    false -> find_scalar_eq_alias_in_slice(p_arena, assms, scalar_id, 0u64)
+                }
+            }
+        };
+        let next_acc_cast: WideInterval128 = match is_cast {
+            false -> acc,
+            true -> {
+                let src_iv: WideInterval128 = wide_interval_for_int_type_id(p_arena, node.b);
+                let dst_iv: WideInterval128 = wide_interval_for_int_type_id(p_arena, node.aux);
+                wide_interval_intersect(wide_interval_intersect(acc, src_iv), dst_iv)
+            }
+        };
+        let next_acc_val: WideInterval128 = match is_val {
+            false -> acc,
+            true -> wide_interval_intersect(acc, wide_interval_for_scalar_type_id(p_arena, node.b))
+        };
+        let leaf_iv: WideInterval128 = match depth == 0u64 || !s_lk.found || is_cast || (is_val && val_alias_id != |sa|::SYMBOLIC_NONE) {
+            true -> acc,
+            false ->
+                match {
+                    node.kind == |st|::SCALAR_KIND_INTEGER && node.flags <= 1u16 -> {
+                        let mag_u64: u64 = (node.b as u64) | ((node.aux as u64) << 32u64);
+                        let val: WideInt128 = wide_norm(node.flags != 0u16, mag_u64 as u128);
+                        wide_interval_intersect(acc, WideInterval128 { valid: true, lower: val, upper: val })
+                    },
+                    node.kind == |st|::SCALAR_KIND_WIDE_INTEGER -> {
+                        let cold_lk: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(p_arena, node.a);
+                        match cold_lk.found && cold_lk.row.kind == node.kind && cold_lk.row.sub_tag <= 1u8 {
+                            false -> WideInterval128 { .. },
+                            true -> {
+                                let val: WideInt128 = decode_wide_limbs_u128(p_arena, cold_lk.row.sub_tag != 0u8, cold_lk.row.span_start, cold_lk.row.span_len);
+                                match val.valid {
+                                    true -> wide_interval_intersect(acc, WideInterval128 { valid: true, lower: val, upper: val }),
+                                    false -> WideInterval128 { .. }
+                                }
+                            }
+                        }
+                    },
+                    is_val -> next_acc_val,
+                    node.kind == |st|::SCALAR_KIND_INTEGER_FIELD || node.kind == |st|::SCALAR_KIND_VIEW_EXTENT -> {
+                        let cold_lk: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(p_arena, node.a);
+                        match cold_lk.found {
+                            true -> wide_interval_intersect(acc, wide_interval_for_int_type_id(p_arena, cold_lk.row.secondary_id)),
+                            false -> WideInterval128 { .. }
+                        }
+                    },
+                    node.kind == |st|::SCALAR_KIND_STRUCTURAL_READ -> {
+                        let cold_lk: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(p_arena, node.a);
+                        match cold_lk.found {
+                            true -> wide_interval_intersect(acc, wide_interval_for_scalar_type_id(p_arena, cold_lk.row.secondary_id)),
+                            false -> WideInterval128 { .. }
+                        }
+                    },
+                    _ -> WideInterval128 { .. }
+                }
+        };
+        transition {
+            depth == 0u64 -> acc,
+            is_cast -> eval_scalar_wide_interval(p_arena, assms, axs, node.a, next_acc_cast, depth - 1u64),
+            is_val && val_alias_id != |sa|::SYMBOLIC_NONE -> eval_scalar_wide_interval(p_arena, assms, axs, val_alias_id, next_acc_val, depth - 1u64),
+            _ -> leaf_iv
+        }
+    }
+
+    machine combine_math_wide_intervals(
+        op_kind: u8,
+        l_iv: WideInterval128,
+        r_iv: WideInterval128
+    ) -> WideInterval128
+        reaches none
+    {
+        let out: WideInterval128 = match !l_iv.valid || !r_iv.valid {
+            true -> WideInterval128 { .. },
+            false ->
+                match {
+                    op_kind == |st|::MATH_KIND_ADD -> {
+                        let lo: WideInt128 = wide_add(l_iv.lower, r_iv.lower);
+                        let hi: WideInt128 = wide_add(l_iv.upper, r_iv.upper);
+                        match lo.valid && hi.valid {
+                            true -> WideInterval128 { valid: true, lower: lo, upper: hi },
+                            false -> WideInterval128 { .. }
+                        }
+                    },
+                    op_kind == |st|::MATH_KIND_SUBTRACT -> {
+                        let lo: WideInt128 = wide_add(l_iv.lower, wide_neg(r_iv.upper));
+                        let hi: WideInt128 = wide_add(l_iv.upper, wide_neg(r_iv.lower));
+                        match lo.valid && hi.valid {
+                            true -> WideInterval128 { valid: true, lower: lo, upper: hi },
+                            false -> WideInterval128 { .. }
+                        }
+                    },
+                    op_kind == |st|::MATH_KIND_MULTIPLY -> {
+                        let c1: WideInt128 = wide_mul(l_iv.lower, r_iv.lower);
+                        let c2: WideInt128 = wide_mul(l_iv.lower, r_iv.upper);
+                        let c3: WideInt128 = wide_mul(l_iv.upper, r_iv.lower);
+                        let c4: WideInt128 = wide_mul(l_iv.upper, r_iv.upper);
+                        let lo: WideInt128 = wide_min(wide_min(c1, c2), wide_min(c3, c4));
+                        let hi: WideInt128 = wide_max(wide_max(c1, c2), wide_max(c3, c4));
+                        match lo.valid && hi.valid {
+                            true -> WideInterval128 { valid: true, lower: lo, upper: hi },
+                            false -> WideInterval128 { .. }
+                        }
+                    },
+                    _ -> WideInterval128 { .. }
+                }
+        };
+        out
+    }
+
+    machine eval_math_wide_interval(
+        p_arena: @|sa|::SymbolicPropArena,
+        assms: @[u32],
+        axs: @[u32],
+        math_id: u32,
+        budget: u64
+    ) -> WideInterval128
+        reaches none
+    {
+        mutable stack: [WideMathFrame; 16] = [
+            WideMathFrame { .. },
+            WideMathFrame { .. },
+            WideMathFrame { .. },
+            WideMathFrame { .. },
+            WideMathFrame { .. },
+            WideMathFrame { .. },
+            WideMathFrame { .. },
+            WideMathFrame { .. },
+            WideMathFrame { .. },
+            WideMathFrame { .. },
+            WideMathFrame { .. },
+            WideMathFrame { .. },
+            WideMathFrame { .. },
+            WideMathFrame { .. },
+            WideMathFrame { .. },
+            WideMathFrame { .. }
+        ];
+        stack[0u64] = WideMathFrame {
+            math_id: math_id,
+            op_kind: 0u8,
+            stage: 0u8,
+            left_iv: WideInterval128 { .. }
+        };
+        eval_math_stack_step(p_arena, assms, axs, @mutable stack[..], 1u64, WideInterval128 { .. }, false, budget +| 48u64)
+
+        machine eval_math_stack_step(
+            arena_ro: @|sa|::SymbolicPropArena,
+            assms_ro: @[u32],
+            axs_ro: @[u32],
+            frames: @mutable [WideMathFrame],
+            height: u64,
+            child_iv: WideInterval128,
+            has_child: bool8,
+            fuel: u64
+        ) -> WideInterval128
+            requires height <= frames.length
+            terminates by fuel
+            reaches none
+        {
+            let done_empty: bool8 = height == 0u64 || fuel == 0u64;
+            let top_idx: u64 = match done_empty {
+                true -> 0u64,
+                false -> height - 1u64
+            };
+            let top_frame: WideMathFrame = match done_empty || top_idx >= frames.length {
+                true -> WideMathFrame { .. },
+                false -> frames[top_idx]
+            };
+            let m_lk: |sa|::MathNodeLookup = match done_empty || has_child {
+                true -> |sa|::MathNodeLookup { .. },
+                false -> |sa|::symbolic_arena_get_math(arena_ro, top_frame.math_id)
+            };
+            let is_binary_push: bool8 = !done_empty && !has_child && m_lk.found && height < frames.length && (m_lk.node.kind == |st|::MATH_KIND_ADD
+                || m_lk.node.kind == |st|::MATH_KIND_SUBTRACT || m_lk.node.kind == |st|::MATH_KIND_MULTIPLY);
+            let is_child_left: bool8 = !done_empty && has_child && top_frame.stage == 1u8 && child_iv.valid && height < frames.length;
+            let is_child_right: bool8 = !done_empty && has_child && top_frame.stage == 2u8 && child_iv.valid;
+            let leaf_iv: WideInterval128 = match done_empty || has_child || is_binary_push || !m_lk.found {
+                true -> WideInterval128 { .. },
+                false ->
+                    match {
+                        m_lk.node.kind == |st|::MATH_KIND_LITERAL && m_lk.node.sign_flag <= 1u8 ->
+                            match {
+                                m_lk.node.flags == |sa|::MATH_LIT_INLINE -> {
+                                    let mag_u64: u64 = (m_lk.node.a as u64) | ((m_lk.node.b as u64) << 32u64);
+                                    let val: WideInt128 = wide_norm(m_lk.node.sign_flag == 1u8, mag_u64 as u128);
+                                    WideInterval128 { valid: true, lower: val, upper: val }
+                                },
+                                m_lk.node.flags == |sa|::MATH_LIT_WIDE -> {
+                                    let w_lk: |sa|::WideIntLookup = |sa|::symbolic_arena_get_wide_int(arena_ro, m_lk.node.a);
+                                    match w_lk.found && w_lk.row.is_negative == (m_lk.node.sign_flag == 1u8) {
+                                        false -> WideInterval128 { .. },
+                                        true -> {
+                                            let val: WideInt128 = decode_wide_limbs_u128(arena_ro, w_lk.row.is_negative, w_lk.row.limb_start, w_lk.row.limb_len);
+                                            match val.valid {
+                                                true -> WideInterval128 { valid: true, lower: val, upper: val },
+                                                false -> WideInterval128 { .. }
+                                            }
+                                        }
+                                    }
+                                },
+                                _ -> WideInterval128 { .. }
+                            },
+                        m_lk.node.kind == |st|::MATH_KIND_EMBED ->
+                            eval_scalar_wide_interval(arena_ro, assms_ro, axs_ro, m_lk.node.a, WideInterval128 { .. }, 16u64),
+                        _ -> WideInterval128 { .. }
+                    }
+            };
+            let right_node_lk: |sa|::MathNodeLookup = match is_child_left {
+                true -> |sa|::symbolic_arena_get_math(arena_ro, top_frame.math_id),
+                false -> |sa|::MathNodeLookup { .. }
+            };
+            let can_push_right: bool8 = is_child_left && right_node_lk.found && height < frames.length;
+            let combined_iv: WideInterval128 = match is_child_right {
+                true -> combine_math_wide_intervals(top_frame.op_kind, top_frame.left_iv, child_iv),
+                false -> WideInterval128 { .. }
+            };
+            match {
+                is_binary_push && top_idx < frames.length && height < frames.length -> {
+                    frames[top_idx] = WideMathFrame {
+                        math_id: top_frame.math_id,
+                        op_kind: m_lk.node.kind,
+                        stage: 1u8,
+                        left_iv: WideInterval128 { .. }
+                    };
+                    frames[height] = WideMathFrame {
+                        math_id: m_lk.node.a,
+                        op_kind: 0u8,
+                        stage: 0u8,
+                        left_iv: WideInterval128 { .. }
+                    };
+                },
+                can_push_right && top_idx < frames.length && height < frames.length -> {
+                    frames[top_idx] = WideMathFrame {
+                        math_id: top_frame.math_id,
+                        op_kind: top_frame.op_kind,
+                        stage: 2u8,
+                        left_iv: child_iv
+                    };
+                    frames[height] = WideMathFrame {
+                        math_id: right_node_lk.node.b,
+                        op_kind: 0u8,
+                        stage: 0u8,
+                        left_iv: WideInterval128 { .. }
+                    };
+                },
+                _ -> {}
+            };
+            let final_iv: WideInterval128 = match has_child && height == 0u64 {
+                true -> child_iv,
+                false -> WideInterval128 { .. }
+            };
+            transition {
+                done_empty -> final_iv,
+                is_binary_push -> eval_math_stack_step(arena_ro, assms_ro, axs_ro, frames, height + 1u64, WideInterval128 { .. }, false, fuel - 1u64),
+                can_push_right -> eval_math_stack_step(arena_ro, assms_ro, axs_ro, frames, height + 1u64, WideInterval128 { .. }, false, fuel - 1u64),
+                is_child_right -> eval_math_stack_step(arena_ro, assms_ro, axs_ro, frames, top_idx, combined_iv, true, fuel - 1u64),
+                !has_child -> eval_math_stack_step(arena_ro, assms_ro, axs_ro, frames, top_idx, leaf_iv, true, fuel - 1u64),
+                _ -> WideInterval128 { .. }
+            }
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // 6. `W2-2` kernel escalations (Order graph, Float order, KnownBits128)
 // ---------------------------------------------------------------------------
@@ -4706,59 +5685,88 @@ public machine discharge_goal_symbolic(
                                     detail_id: 0u32
                                 },
                             false -> {
-                                // Step 6: Canonical `W2-7A` `try_direct_proof` -> compact -> independent kernel verify.
-                                |kid|::direct_proof_arena_clear(@mutable v_scratch.proof_arena);
-                                let direct_root: u32 = |kid|::try_direct_proof(
-                                    prop_arena,
-                                    @mutable v_scratch.proof_arena,
-                                    goal_target.goal_prop_id,
-                                    assumptions_slice,
-                                    axioms_slice
-                                );
-                                match direct_root != |kid|::DIRECT_PROOF_NONE {
-                                    true -> {
-                                        let compacted: bool8 = |verify|::compact_direct_proof_and_premises(
+                                // Step 5C: Specialized `PROP_NODE_CONTENT` (`ContentConservation`).
+                                let content_dec: u8 = match goal_lookup.found && goal_lookup.node.kind == |sa|::PROP_NODE_CONTENT {
+                                    true ->
+                                        decide_content_conservation_symbolic(
+                                            @$prop_arena,
+                                            goal_target.goal_prop_id,
+                                            assumptions_slice,
+                                            axioms_slice,
+                                            @mutable d_scratch.worklist_u64
+                                        ),
+                                    false -> DECIDE_UNPROVED
+                                };
+                                match content_dec == DECIDE_PROVED {
+                                    true -> DischargeOutcome {
+                                            status: DISCHARGE_STATUS_PROVED_CONTENT,
+                                            proof_root_id: 0u32,
+                                            detail_id: 0u32
+                                        },
+                                    false -> {
+                                        // Step 6: Canonical `W2-7A` `try_direct_proof` -> compact -> independent kernel verify.
+                                        |kid|::direct_proof_arena_clear(@mutable v_scratch.proof_arena);
+                                        let direct_root: u32 = |kid|::try_direct_proof(
+                                            prop_arena,
                                             @mutable v_scratch.proof_arena,
-                                            direct_root,
-                                            @mutable v_scratch.hypotheses,
-                                            @mutable v_scratch.compact_scratch
+                                            goal_target.goal_prop_id,
+                                            assumptions_slice,
+                                            axioms_slice
                                         );
-                                        match compacted {
-                                            false ->
-                                                DischargeOutcome {
-                                                    status: DISCHARGE_STATUS_ERR_KERNEL_REFUSED,
-                                                    proof_root_id: 0u32,
-                                                    detail_id: direct_root
-                                                },
+                                        match direct_root != |kid|::DIRECT_PROOF_NONE {
                                             true -> {
-                                                let verified: |verify|::VerifyOutcome = |verify|::verify_direct_proof_kernel(
-                                                    @$prop_arena,
-                                                    @v_scratch.proof_arena,
-                                                    goal_target.goal_prop_id,
-                                                    |dynamic_buffer|::as_slice::<u32>(@v_scratch.hypotheses.assumptions),
-                                                    |dynamic_buffer|::as_slice::<u32>(@v_scratch.hypotheses.axioms),
+                                                let compacted: bool8 = |verify|::compact_direct_proof_and_premises(
+                                                    @mutable v_scratch.proof_arena,
                                                     direct_root,
-                                                    @mutable v_scratch.verify_queue
+                                                    @mutable v_scratch.hypotheses,
+                                                    @mutable v_scratch.compact_scratch
                                                 );
-                                                match verified.status == |verify|::VERIFY_OK {
-                                                    true ->
-                                                        DischargeOutcome {
-                                                            status: DISCHARGE_STATUS_PROVED_DIRECT,
-                                                            proof_root_id: direct_root,
-                                                            detail_id: 0u32
-                                                        },
+                                                match compacted {
                                                     false ->
                                                         DischargeOutcome {
                                                             status: DISCHARGE_STATUS_ERR_KERNEL_REFUSED,
                                                             proof_root_id: 0u32,
-                                                            detail_id: verified.detail_id
+                                                            detail_id: direct_root
+                                                        },
+                                                    true -> {
+                                                        let verified: |verify|::VerifyOutcome = |verify|::verify_direct_proof_kernel(
+                                                            @$prop_arena,
+                                                            @v_scratch.proof_arena,
+                                                            goal_target.goal_prop_id,
+                                                            |dynamic_buffer|::as_slice::<u32>(@v_scratch.hypotheses.assumptions),
+                                                            |dynamic_buffer|::as_slice::<u32>(@v_scratch.hypotheses.axioms),
+                                                            direct_root,
+                                                            @mutable v_scratch.verify_queue
+                                                        );
+                                                        match verified.status == |verify|::VERIFY_OK {
+                                                            true ->
+                                                                DischargeOutcome {
+                                                                    status: DISCHARGE_STATUS_PROVED_DIRECT,
+                                                                    proof_root_id: direct_root,
+                                                                    detail_id: 0u32
+                                                                },
+                                                            false ->
+                                                                DischargeOutcome {
+                                                                    status: DISCHARGE_STATUS_ERR_KERNEL_REFUSED,
+                                                                    proof_root_id: 0u32,
+                                                                    detail_id: verified.detail_id
+                                                                }
                                                         }
+                                                    }
                                                 }
-                                            }
+                                            },
+                                            false ->
+                                                discharge_via_prover_and_kernels(
+                                                    goal_target,
+                                                    wave_values.length,
+                                                    prop_arena,
+                                                    sym_catalog,
+                                                    pool,
+                                                    v_scratch,
+                                                    d_scratch
+                                                )
                                         }
-                                    },
-                                    false ->
-                                        discharge_via_prover_and_kernels(goal_target, wave_values.length, prop_arena, sym_catalog, pool, v_scratch, d_scratch)
+                                    }
                                 }
                             }
                         }
@@ -5034,10 +6042,32 @@ public machine discharge_goal_symbolic(
                                     detail_id: 0u32
                                 }
                         },
-                    false -> DischargeOutcome {
-                            status: DISCHARGE_STATUS_UNPROVED,
-                            proof_root_id: 0u32,
-                            detail_id: 0u32
+                    false ->
+                        match sub_lookup.found && sub_lookup.node.kind == |sa|::PROP_NODE_CONTENT {
+                            true ->
+                                match decide_content_conservation_symbolic(
+                                        @$prop_arena,
+                                        goal_target.goal_prop_id,
+                                        assumptions_slice,
+                                        axioms_slice,
+                                        @mutable d_scratch.worklist_u64
+                                    ) == DECIDE_PROVED {
+                                    true -> DischargeOutcome {
+                                            status: DISCHARGE_STATUS_PROVED_CONTENT,
+                                            proof_root_id: 0u32,
+                                            detail_id: 0u32
+                                        },
+                                    false -> DischargeOutcome {
+                                            status: DISCHARGE_STATUS_UNPROVED,
+                                            proof_root_id: 0u32,
+                                            detail_id: 0u32
+                                        }
+                                },
+                            false -> DischargeOutcome {
+                                    status: DISCHARGE_STATUS_UNPROVED,
+                                    proof_root_id: 0u32,
+                                    detail_id: 0u32
+                                }
                         }
                 }
         };
@@ -5179,7 +6209,7 @@ public machine discharge_goal_symbolic(
                                                 goal_target.goal_prop_id,
                                                 assumptions_slice,
                                                 axioms_slice
-                                            )) {
+                                            ) || decide_wide_math_bound_symbolic(@$prop_arena, goal_target.goal_prop_id, assumptions_slice, axioms_slice)) {
                                             true -> DischargeOutcome {
                                                     status: DISCHARGE_STATUS_PROVED_ORDER_KERNEL,
                                                     proof_root_id: 0u32,
