@@ -16,6 +16,7 @@
 
 use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
 use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {lowered_program_names}/values/values.omg as lp_val;
 use {stage06_proof_ordering}/order.omg as ord;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
@@ -111,6 +112,7 @@ public data ArithDefinition [copy] {
     literal: u64;
     is_add: bool8;
     is_saturating: bool8;
+    is_wrapping: bool8;
     source: u32;
 }
 
@@ -213,12 +215,371 @@ public data TrailBoundsView [copy] {
 }
 
 // ---------------------------------------------------------------------------
+// O(touched) open-addressed `u32 -> u32` map (zero wave-sized dense arrays!).
+// ---------------------------------------------------------------------------
+
+public data TrailKeySlot [copy] {
+    key: u32;
+    val: u32;
+}
+
+public data TrailKeyMap [linear] {
+    buckets: |dynamic_buffer|::DynamicBuffer<TrailKeySlot>;
+    touched: |dynamic_buffer|::DynamicBuffer<u32>;
+    count: u64;
+}
+
+data TrailKeyMapOutcome {
+    case Ok(map: TrailKeyMap);
+    case Failed;
+}
+
+data TrailKeyProbe [copy] {
+    pos: u64;
+    found: bool8;
+    empty: bool8;
+}
+
+machine trail_key_map_hash(
+    key: u32
+) -> u64
+    reaches none
+{
+    let mixed: u64 = (key as u64) *| 2654435761u64;
+    mixed ^ (mixed >> 16u64)
+}
+
+machine trail_key_map_create(
+) -> TrailKeyMapOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: TrailKeyMapOutcome = match |dynamic_buffer|::allocate::<TrailKeySlot>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> TrailKeyMapOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as buckets } ->
+            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<TrailKeySlot>(move buckets);
+                    TrailKeyMapOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as touched } ->
+                    TrailKeyMapOutcome::Ok {
+                        map: TrailKeyMap { buckets: move buckets, touched: move touched, count: 0u64 }
+                    }
+            }
+    };
+    outcome
+}
+
+machine trail_key_map_release(
+    map: TrailKeyMap
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { buckets, touched, count as _ } = move map;
+    |dynamic_buffer|::release::<u32>(move touched);
+    |dynamic_buffer|::release::<TrailKeySlot>(move buckets);
+}
+
+machine trail_key_map_backing_bytes(
+    map: @TrailKeyMap
+) -> u64
+    reaches none
+{
+    (|dynamic_buffer|::capacity::<TrailKeySlot>(@map.buckets) *| size_of::<TrailKeySlot>()) +| (|dynamic_buffer|::capacity::<u32>(@map.touched) *| size_of::<u32>())
+}
+
+machine trail_key_map_clear(
+    map: @mutable TrailKeyMap
+)
+    reaches none
+{
+    let touched_len: u64 = |dynamic_buffer|::len::<u32>(@map.touched);
+    match touched_len == 0u64 && map.count == 0u64 {
+        true -> {},
+        false -> {
+            reset_touched(|dynamic_buffer|::as_mut_slice::<TrailKeySlot>(@mutable map.buckets), |dynamic_buffer|::as_slice::<u32>(@map.touched), 0u64);
+            |dynamic_buffer|::clear::<u32>(@mutable map.touched);
+            map.count = 0u64;
+        }
+    };
+
+    machine reset_touched(
+        buckets: @mutable [TrailKeySlot],
+        touched: @[u32],
+        cursor: u64
+    )
+        requires cursor <= touched.length
+        terminates by touched.length - cursor
+        reaches none
+    {
+        match cursor >= touched.length {
+            true -> {},
+            false -> {
+                let bidx: u64 = touched[cursor] as u64;
+                match bidx < buckets.length {
+                    true -> {
+                        buckets[bidx] = TrailKeySlot { key: 0u32, val: TRAIL_NONE };
+                    },
+                    false -> {}
+                };
+                reset_touched(buckets, touched, cursor + 1u64)
+            }
+        };
+    }
+}
+
+machine trail_key_map_trim_high_water(
+    map: @mutable TrailKeyMap
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    trail_key_map_clear(map);
+    let b_cap: u64 = |dynamic_buffer|::capacity::<TrailKeySlot>(@map.buckets);
+    let t_b: bool8 = match b_cap *| size_of::<TrailKeySlot>() > TRAIL_RETAINED_BYTES {
+        false -> false,
+        true ->
+            match |dynamic_buffer|::allocate::<TrailKeySlot>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> false,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as empty } -> {
+                    let old: |dynamic_buffer|::DynamicBuffer<TrailKeySlot> = move map.buckets;
+                    map.buckets = move empty;
+                    |dynamic_buffer|::release::<TrailKeySlot>(move old);
+                    true
+                }
+            }
+    };
+    let t_t: bool8 = trim_trail_buf::<u32>(@mutable map.touched);
+    t_b || t_t
+}
+
+machine trail_key_map_probe_ro(
+    buckets: @[TrailKeySlot],
+    key: u32
+) -> TrailKeyProbe
+    reaches none
+{
+    let outcome: TrailKeyProbe = match buckets.length == 0u64 {
+        true -> TrailKeyProbe { pos: 0u64, found: false, empty: false },
+        false -> {
+            let mask: u64 = buckets.length - 1u64;
+            scan(buckets, key, mask, trail_key_map_hash(key) & mask, buckets.length)
+        }
+    };
+    outcome
+
+    machine scan(
+        buckets: @[TrailKeySlot],
+        key: u32,
+        mask: u64,
+        pos: u64,
+        remaining: u64
+    ) -> TrailKeyProbe
+        requires pos < buckets.length
+        terminates by remaining
+        reaches none
+    {
+        let outcome: TrailKeyProbe = match remaining == 0u64 {
+            true -> TrailKeyProbe { pos: 0u64, found: false, empty: false },
+            false -> {
+                let slot: TrailKeySlot = buckets[pos];
+                match {
+                    slot.val == TRAIL_NONE -> TrailKeyProbe { pos: pos, found: false, empty: true },
+                    slot.key == key -> TrailKeyProbe { pos: pos, found: true, empty: false },
+                    _ -> {
+                        let next_pos: u64 = (pos +| 1u64) & mask;
+                        match next_pos < buckets.length {
+                            true -> scan(buckets, key, mask, next_pos, remaining - 1u64),
+                            false -> TrailKeyProbe { pos: 0u64, found: false, empty: false }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine trail_key_map_get(
+    map: @TrailKeyMap,
+    key: u32
+) -> u32
+    reaches none
+{
+    let buckets: @[TrailKeySlot] = |dynamic_buffer|::as_slice::<TrailKeySlot>(@map.buckets);
+    let hit: TrailKeyProbe = trail_key_map_probe_ro(buckets, key);
+    let outcome: u32 = match hit.found && hit.pos < buckets.length {
+        true -> buckets[hit.pos].val,
+        false -> TRAIL_NONE
+    };
+    outcome
+}
+
+machine trail_key_map_grow(
+    map: @mutable TrailKeyMap,
+    new_cap: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let empty_slot: TrailKeySlot = TrailKeySlot { key: 0u32, val: TRAIL_NONE };
+    let outcome: bool8 = match |dynamic_buffer|::allocate::<TrailKeySlot>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> false,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as mut_buckets } ->
+            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<TrailKeySlot>(move mut_buckets);
+                    false
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as mut_touched } -> {
+                    mutable nb: |dynamic_buffer|::DynamicBuffer<TrailKeySlot> = move mut_buckets;
+                    mutable nt: |dynamic_buffer|::DynamicBuffer<u32> = move mut_touched;
+                    let ok_alloc: bool8 = |dynamic_buffer|::resize_fill_in_place::<TrailKeySlot>(@mutable nb, new_cap, empty_slot);
+                    let ok_rehash: bool8 = ok_alloc && rehash_entries(
+                        |dynamic_buffer|::as_slice::<TrailKeySlot>(@map.buckets),
+                        |dynamic_buffer|::as_slice::<u32>(@map.touched),
+                        @mutable nb,
+                        @mutable nt,
+                        0u64
+                    );
+                    match !ok_rehash {
+                        true -> {
+                            |dynamic_buffer|::release::<u32>(move nt);
+                            |dynamic_buffer|::release::<TrailKeySlot>(move nb);
+                            false
+                        },
+                        false -> {
+                            let old_b: |dynamic_buffer|::DynamicBuffer<TrailKeySlot> = move map.buckets;
+                            let old_t: |dynamic_buffer|::DynamicBuffer<u32> = move map.touched;
+                            map.buckets = move nb;
+                            map.touched = move nt;
+                            |dynamic_buffer|::release::<u32>(move old_t);
+                            |dynamic_buffer|::release::<TrailKeySlot>(move old_b);
+                            true
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+
+    machine rehash_entries(
+        old_buckets: @[TrailKeySlot],
+        old_touched: @[u32],
+        new_buckets: @mutable |dynamic_buffer|::DynamicBuffer<TrailKeySlot>,
+        new_touched: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        cursor: u64
+    ) -> bool8
+        requires cursor <= old_touched.length
+        terminates by old_touched.length - cursor
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: bool8 = match cursor >= old_touched.length {
+            true -> true,
+            false -> {
+                let old_pos: u64 = old_touched[cursor] as u64;
+                let ok: bool8 = match old_pos < old_buckets.length && old_buckets[old_pos].val != TRAIL_NONE {
+                    false -> true,
+                    true -> {
+                        let entry: TrailKeySlot = old_buckets[old_pos];
+                        let probe: TrailKeyProbe = trail_key_map_probe_ro(|dynamic_buffer|::as_slice::<TrailKeySlot>(@$new_buckets), entry.key);
+                        match probe.empty {
+                            false -> false,
+                            true -> {
+                                let dst: @mutable [TrailKeySlot] = |dynamic_buffer|::as_mut_slice::<TrailKeySlot>(new_buckets);
+                                let wrote: bool8 = match probe.pos < dst.length {
+                                    true -> {
+                                        dst[probe.pos] = entry;
+                                        true
+                                    },
+                                    false -> false
+                                };
+                                wrote && |dynamic_buffer|::push_in_place::<u32>(new_touched, u64_to_u32_clamped(probe.pos))
+                            }
+                        }
+                    }
+                };
+                match !ok {
+                    true -> false,
+                    false -> rehash_entries(old_buckets, old_touched, new_buckets, new_touched, cursor + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine trail_key_map_set(
+    map: @mutable TrailKeyMap,
+    key: u32,
+    val: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match val == TRAIL_NONE {
+        true -> false,
+        false -> {
+            let cur_len: u64 = |dynamic_buffer|::len::<TrailKeySlot>(@map.buckets);
+            let need_grow: bool8 = cur_len == 0u64 || (map.count +| 1u64) *| 2u64 > cur_len;
+            let ready: bool8 = match !need_grow {
+                true -> true,
+                false -> {
+                    let next_cap: u64 = match cur_len < 64u64 {
+                        true -> 64u64,
+                        false -> cur_len *| 2u64
+                    };
+                    trail_key_map_grow(map, next_cap)
+                }
+            };
+            match !ready {
+                true -> false,
+                false -> {
+                    let probe: TrailKeyProbe = trail_key_map_probe_ro(|dynamic_buffer|::as_slice::<TrailKeySlot>(@map.buckets), key);
+                    match {
+                        probe.found -> write_key_slot(@mutable map.buckets, probe.pos, key, val),
+                        probe.empty -> {
+                            let wrote: bool8 = write_key_slot(@mutable map.buckets, probe.pos, key, val);
+                            let pushed: bool8 = wrote && |dynamic_buffer|::push_in_place::<u32>(@mutable map.touched, u64_to_u32_clamped(probe.pos));
+                            match pushed {
+                                true -> {
+                                    map.count = map.count +| 1u64;
+                                    true
+                                },
+                                false -> false
+                            }
+                        },
+                        _ -> false
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine write_key_slot(
+        buckets: @mutable |dynamic_buffer|::DynamicBuffer<TrailKeySlot>,
+        pos: u64,
+        key: u32,
+        val: u32
+    ) -> bool8
+        reaches none
+    {
+        let dst: @mutable [TrailKeySlot] = |dynamic_buffer|::as_mut_slice::<TrailKeySlot>(buckets);
+        let ok: bool8 = match pos < dst.length {
+            true -> {
+                dst[pos] = TrailKeySlot { key: key, val: val };
+                true
+            },
+            false -> false
+        };
+        ok
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Modular linear SoA sub-bundles for zero-leak ZII creation and release.
 // ---------------------------------------------------------------------------
 
 public data TrailSlotMeta [linear] {
-    offsets: |dynamic_buffer|::DynamicBuffer<u32>;
-    synthetic_offsets: |dynamic_buffer|::DynamicBuffer<u32>;
+    slot_map: TrailKeyMap;
     slot_value_ids: |dynamic_buffer|::DynamicBuffer<u32>;
     slot_int_types: |dynamic_buffer|::DynamicBuffer<|sa|::IntTypeRow>;
     slot_kind: |dynamic_buffer|::DynamicBuffer<u8>;
@@ -264,16 +625,18 @@ public data TrailArithSoA [linear] {
 }
 
 public data TrailLogicSoA [linear] {
+    bool_map: TrailKeyMap;
     bool_val: |dynamic_buffer|::DynamicBuffer<u8>;
     bool_source: |dynamic_buffer|::DynamicBuffer<u32>;
     bool_undo: |dynamic_buffer|::DynamicBuffer<BoolValUndo>;
     bool_heads: |dynamic_buffer|::DynamicBuffer<u32>;
     bool_defs: |dynamic_buffer|::DynamicBuffer<BoolDef>;
     guard_edges: |dynamic_buffer|::DynamicBuffer<GuardEdge>;
+    unequal_map: TrailKeyMap;
     unequal_heads: |dynamic_buffer|::DynamicBuffer<u32>;
     cast_defs: |dynamic_buffer|::DynamicBuffer<CastDef>;
+    case_map: TrailKeyMap;
     cases: |dynamic_buffer|::DynamicBuffer<CaseEntry>;
-    case_positions: |dynamic_buffer|::DynamicBuffer<u64>;
     contradictions: |dynamic_buffer|::DynamicBuffer<ContradictionMark>;
 }
 
@@ -294,7 +657,8 @@ public data TrailWatchSoA [linear] {
     watch_heads: |dynamic_buffer|::DynamicBuffer<u32>;
     watches: |dynamic_buffer|::DynamicBuffer<TrailWatch>;
     dirty: |dynamic_buffer|::DynamicBuffer<u32>;
-    prop_seen_bits: |dynamic_buffer|::DynamicBuffer<u64>;
+    prop_seen_map: TrailKeyMap;
+    prop_seen_active: |dynamic_buffer|::DynamicBuffer<u8>;
     prop_seen_origin: |dynamic_buffer|::DynamicBuffer<u32>;
     prop_seen_trail: |dynamic_buffer|::DynamicBuffer<u32>;
     origins: |dynamic_buffer|::DynamicBuffer<TrailOrigin>;
@@ -399,31 +763,40 @@ machine slot_meta_create(
 ) -> SlotMetaOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: SlotMetaOutcome = match alloc_quad::<u32, u32, u32, |sa|::IntTypeRow>() {
-        QuadBufOutcome::Failed -> SlotMetaOutcome::Failed,
-        QuadBufOutcome::Ok { quad } ->
-            match |dynamic_buffer|::allocate::<u8>(0u64) {
+    let outcome: SlotMetaOutcome = match trail_key_map_create() {
+        TrailKeyMapOutcome::Failed -> SlotMetaOutcome::Failed,
+        TrailKeyMapOutcome::Ok { map as slot_map } ->
+            match |dynamic_buffer|::allocate::<u32>(0u64) {
                 |dynamic_buffer|::CreateOutcome::Failed -> {
-                    release_quad::<u32, u32, u32, |sa|::IntTypeRow>(move quad);
+                    trail_key_map_release(move slot_map);
                     SlotMetaOutcome::Failed
                 },
-                |dynamic_buffer|::CreateOutcome::Ok { buffer as slot_kind } -> {
-                    let {
-                        first as offsets,
-                        second as synthetic_offsets,
-                        third as slot_value_ids,
-                        fourth as slot_int_types
-                    } = move quad;
-                    SlotMetaOutcome::Ok {
-                        val: TrailSlotMeta {
-                            offsets: move offsets,
-                            synthetic_offsets: move synthetic_offsets,
-                            slot_value_ids: move slot_value_ids,
-                            slot_int_types: move slot_int_types,
-                            slot_kind: move slot_kind
-                        }
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as slot_value_ids } ->
+                    match |dynamic_buffer|::allocate::<|sa|::IntTypeRow>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u32>(move slot_value_ids);
+                            trail_key_map_release(move slot_map);
+                            SlotMetaOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as slot_int_types } ->
+                            match |dynamic_buffer|::allocate::<u8>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<|sa|::IntTypeRow>(move slot_int_types);
+                                    |dynamic_buffer|::release::<u32>(move slot_value_ids);
+                                    trail_key_map_release(move slot_map);
+                                    SlotMetaOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as slot_kind } ->
+                                    SlotMetaOutcome::Ok {
+                                        val: TrailSlotMeta {
+                                            slot_map: move slot_map,
+                                            slot_value_ids: move slot_value_ids,
+                                            slot_int_types: move slot_int_types,
+                                            slot_kind: move slot_kind
+                                        }
+                                    }
+                            }
                     }
-                }
             }
     };
     outcome
@@ -434,18 +807,11 @@ machine slot_meta_release(
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    let {
-        offsets,
-        synthetic_offsets,
-        slot_value_ids,
-        slot_int_types,
-        slot_kind
-    } = move slots;
+    let { slot_map, slot_value_ids, slot_int_types, slot_kind } = move slots;
     |dynamic_buffer|::release::<u8>(move slot_kind);
     |dynamic_buffer|::release::<|sa|::IntTypeRow>(move slot_int_types);
     |dynamic_buffer|::release::<u32>(move slot_value_ids);
-    |dynamic_buffer|::release::<u32>(move synthetic_offsets);
-    |dynamic_buffer|::release::<u32>(move offsets);
+    trail_key_map_release(move slot_map);
 }
 
 data BoundSoAOutcome {
@@ -699,71 +1065,96 @@ machine logic_soa_create(
 ) -> LogicSoAOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: LogicSoAOutcome = match alloc_quad::<u8, u32, BoolValUndo, u32>() {
-        QuadBufOutcome::Failed -> LogicSoAOutcome::Failed,
-        QuadBufOutcome::Ok { quad as q1 } ->
-            match alloc_quad::<BoolDef,
-        GuardEdge, u32, CastDef>() {
-            QuadBufOutcome::Failed -> {
-                release_quad::<u8, u32, BoolValUndo, u32>(move q1);
-                LogicSoAOutcome::Failed
-            },
-            QuadBufOutcome::Ok { quad as q2 } -> match |dynamic_buffer|::allocate::<CaseEntry>(0u64) {
-                |dynamic_buffer|::CreateOutcome::Failed -> {
-                    release_quad::<BoolDef, GuardEdge, u32, CastDef>(move q2);
-                    release_quad::<u8, u32, BoolValUndo, u32>(move q1);
+    let outcome: LogicSoAOutcome = match trail_key_map_create() {
+        TrailKeyMapOutcome::Failed -> LogicSoAOutcome::Failed,
+        TrailKeyMapOutcome::Ok { map as bool_map } ->
+            match trail_key_map_create() {
+                TrailKeyMapOutcome::Failed -> {
+                    trail_key_map_release(move bool_map);
                     LogicSoAOutcome::Failed
                 },
-                |dynamic_buffer|::CreateOutcome::Ok { buffer as cases } ->
-                    match |dynamic_buffer|::allocate::<u64>(0u64) {
-                        |dynamic_buffer|::CreateOutcome::Failed -> {
-                            |dynamic_buffer|::release::<CaseEntry>(move cases);
-                            release_quad::<BoolDef, GuardEdge, u32, CastDef>(move q2);
-                            release_quad::<u8, u32, BoolValUndo, u32>(move q1);
+                TrailKeyMapOutcome::Ok { map as unequal_map } ->
+                    match trail_key_map_create() {
+                        TrailKeyMapOutcome::Failed -> {
+                            trail_key_map_release(move unequal_map);
+                            trail_key_map_release(move bool_map);
                             LogicSoAOutcome::Failed
                         },
-                        |dynamic_buffer|::CreateOutcome::Ok { buffer as case_positions } ->
-                            match |dynamic_buffer|::allocate::<ContradictionMark>(0u64) {
-                                |dynamic_buffer|::CreateOutcome::Failed -> {
-                                    |dynamic_buffer|::release::<u64>(move case_positions);
-                                    |dynamic_buffer|::release::<CaseEntry>(move cases);
-                                    release_quad::<BoolDef, GuardEdge, u32, CastDef>(move q2);
+                        TrailKeyMapOutcome::Ok { map as case_map } ->
+                            match alloc_quad::<u8,
+                        u32, BoolValUndo, u32>() {
+                            QuadBufOutcome::Failed -> {
+                                trail_key_map_release(move case_map);
+                                trail_key_map_release(move unequal_map);
+                                trail_key_map_release(move bool_map);
+                                LogicSoAOutcome::Failed
+                            },
+                            QuadBufOutcome::Ok { quad as q1 } -> match alloc_quad::<BoolDef, GuardEdge, u32, CastDef>() {
+                                QuadBufOutcome::Failed -> {
                                     release_quad::<u8, u32, BoolValUndo, u32>(move q1);
+                                    trail_key_map_release(move case_map);
+                                    trail_key_map_release(move unequal_map);
+                                    trail_key_map_release(move bool_map);
                                     LogicSoAOutcome::Failed
                                 },
-                                |dynamic_buffer|::CreateOutcome::Ok { buffer as contradictions } -> {
-                                    let {
-                                        first as bool_val,
-                                        second as bool_source,
-                                        third as bool_undo,
-                                        fourth as bool_heads
-                                    } = move q1;
-                                    let {
-                                        first as bool_defs,
-                                        second as guard_edges,
-                                        third as unequal_heads,
-                                        fourth as cast_defs
-                                    } = move q2;
-                                    LogicSoAOutcome::Ok {
-                                        val: TrailLogicSoA {
-                                            bool_val: move bool_val,
-                                            bool_source: move bool_source,
-                                            bool_undo: move bool_undo,
-                                            bool_heads: move bool_heads,
-                                            bool_defs: move bool_defs,
-                                            guard_edges: move guard_edges,
-                                            unequal_heads: move unequal_heads,
-                                            cast_defs: move cast_defs,
-                                            cases: move cases,
-                                            case_positions: move case_positions,
-                                            contradictions: move contradictions
-                                        }
+                                QuadBufOutcome::Ok { quad as q2 } ->
+                                    match |dynamic_buffer|::allocate::<CaseEntry>(0u64) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            release_quad::<BoolDef, GuardEdge, u32, CastDef>(move q2);
+                                            release_quad::<u8, u32, BoolValUndo, u32>(move q1);
+                                            trail_key_map_release(move case_map);
+                                            trail_key_map_release(move unequal_map);
+                                            trail_key_map_release(move bool_map);
+                                            LogicSoAOutcome::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as cases } ->
+                                            match |dynamic_buffer|::allocate::<ContradictionMark>(0u64) {
+                                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                    |dynamic_buffer|::release::<CaseEntry>(move cases);
+                                                    release_quad::<BoolDef, GuardEdge, u32, CastDef>(move q2);
+                                                    release_quad::<u8, u32, BoolValUndo, u32>(move q1);
+                                                    trail_key_map_release(move case_map);
+                                                    trail_key_map_release(move unequal_map);
+                                                    trail_key_map_release(move bool_map);
+                                                    LogicSoAOutcome::Failed
+                                                },
+                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as contradictions } -> {
+                                                    let {
+                                                        first as bool_val,
+                                                        second as bool_source,
+                                                        third as bool_undo,
+                                                        fourth as bool_heads
+                                                    } = move q1;
+                                                    let {
+                                                        first as bool_defs,
+                                                        second as guard_edges,
+                                                        third as unequal_heads,
+                                                        fourth as cast_defs
+                                                    } = move q2;
+                                                    LogicSoAOutcome::Ok {
+                                                        val: TrailLogicSoA {
+                                                            bool_map: move bool_map,
+                                                            bool_val: move bool_val,
+                                                            bool_source: move bool_source,
+                                                            bool_undo: move bool_undo,
+                                                            bool_heads: move bool_heads,
+                                                            bool_defs: move bool_defs,
+                                                            guard_edges: move guard_edges,
+                                                            unequal_map: move unequal_map,
+                                                            unequal_heads: move unequal_heads,
+                                                            cast_defs: move cast_defs,
+                                                            case_map: move case_map,
+                                                            cases: move cases,
+                                                            contradictions: move contradictions
+                                                        }
+                                                    }
+                                                }
+                                            }
                                     }
-                                }
                             }
+                        }
                     }
             }
-        }
     };
     outcome
 }
@@ -774,29 +1165,33 @@ machine logic_soa_release(
     reaches |virtual_memory|::OsPageMemory
 {
     let {
+        bool_map,
         bool_val,
         bool_source,
         bool_undo,
         bool_heads,
         bool_defs,
         guard_edges,
+        unequal_map,
         unequal_heads,
         cast_defs,
+        case_map,
         cases,
-        case_positions,
         contradictions
     } = move logic;
-    |dynamic_buffer|::release::<u64>(move case_positions);
     |dynamic_buffer|::release::<ContradictionMark>(move contradictions);
     |dynamic_buffer|::release::<CaseEntry>(move cases);
+    trail_key_map_release(move case_map);
     |dynamic_buffer|::release::<CastDef>(move cast_defs);
     |dynamic_buffer|::release::<u32>(move unequal_heads);
+    trail_key_map_release(move unequal_map);
     |dynamic_buffer|::release::<GuardEdge>(move guard_edges);
     |dynamic_buffer|::release::<BoolDef>(move bool_defs);
     |dynamic_buffer|::release::<u32>(move bool_heads);
     |dynamic_buffer|::release::<BoolValUndo>(move bool_undo);
     |dynamic_buffer|::release::<u32>(move bool_source);
     |dynamic_buffer|::release::<u8>(move bool_val);
+    trail_key_map_release(move bool_map);
 }
 
 data WatchSoAOutcome {
@@ -808,54 +1203,65 @@ machine watch_soa_create(
 ) -> WatchSoAOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: WatchSoAOutcome = match alloc_quad::<u32, TrailWatch, u32, u64>() {
-        QuadBufOutcome::Failed -> WatchSoAOutcome::Failed,
-        QuadBufOutcome::Ok { quad as q1 } ->
+    let outcome: WatchSoAOutcome = match trail_key_map_create() {
+        TrailKeyMapOutcome::Failed -> WatchSoAOutcome::Failed,
+        TrailKeyMapOutcome::Ok { map as prop_seen_map } ->
             match alloc_quad::<u32,
-        u32, TrailOrigin, FlattenWorkItem>() {
+        TrailWatch, u32, u8>() {
             QuadBufOutcome::Failed -> {
-                release_quad::<u32, TrailWatch, u32, u64>(move q1);
+                trail_key_map_release(move prop_seen_map);
                 WatchSoAOutcome::Failed
             },
-            QuadBufOutcome::Ok { quad as q2 } -> match alloc_quad::<TrailBfsNode, u8, PendingBoolObs, QueryGoalFrame>() {
+            QuadBufOutcome::Ok { quad as q1 } -> match alloc_quad::<u32, u32, TrailOrigin, FlattenWorkItem>() {
                 QuadBufOutcome::Failed -> {
-                    release_quad::<u32, u32, TrailOrigin, FlattenWorkItem>(move q2);
-                    release_quad::<u32, TrailWatch, u32, u64>(move q1);
+                    release_quad::<u32, TrailWatch, u32, u8>(move q1);
+                    trail_key_map_release(move prop_seen_map);
                     WatchSoAOutcome::Failed
                 },
-                QuadBufOutcome::Ok { quad as q3 } -> {
-                    let {
-                        first as watch_heads,
-                        second as watches,
-                        third as dirty,
-                        fourth as prop_seen_bits
-                    } = move q1;
-                    let {
-                        first as prop_seen_origin,
-                        second as prop_seen_trail,
-                        third as origins,
-                        fourth as flatten_stack
-                    } = move q2;
-                    let {
-                        first as bfs_queue,
-                        second as bfs_visited,
-                        third as bool_pending,
-                        fourth as query_stack
-                    } = move q3;
-                    WatchSoAOutcome::Ok {
-                        val: TrailWatchSoA {
-                            watch_heads: move watch_heads,
-                            watches: move watches,
-                            dirty: move dirty,
-                            prop_seen_bits: move prop_seen_bits,
-                            prop_seen_origin: move prop_seen_origin,
-                            prop_seen_trail: move prop_seen_trail,
-                            origins: move origins,
-                            flatten_stack: move flatten_stack,
-                            bfs_queue: move bfs_queue,
-                            bfs_visited: move bfs_visited,
-                            bool_pending: move bool_pending,
-                            query_stack: move query_stack
+                QuadBufOutcome::Ok { quad as q2 } ->
+                    match alloc_quad::<TrailBfsNode,
+                u8, PendingBoolObs, QueryGoalFrame>() {
+                    QuadBufOutcome::Failed -> {
+                        release_quad::<u32, u32, TrailOrigin, FlattenWorkItem>(move q2);
+                        release_quad::<u32, TrailWatch, u32, u8>(move q1);
+                        trail_key_map_release(move prop_seen_map);
+                        WatchSoAOutcome::Failed
+                    },
+                    QuadBufOutcome::Ok { quad as q3 } -> {
+                        let {
+                            first as watch_heads,
+                            second as watches,
+                            third as dirty,
+                            fourth as prop_seen_active
+                        } = move q1;
+                        let {
+                            first as prop_seen_origin,
+                            second as prop_seen_trail,
+                            third as origins,
+                            fourth as flatten_stack
+                        } = move q2;
+                        let {
+                            first as bfs_queue,
+                            second as bfs_visited,
+                            third as bool_pending,
+                            fourth as query_stack
+                        } = move q3;
+                        WatchSoAOutcome::Ok {
+                            val: TrailWatchSoA {
+                                watch_heads: move watch_heads,
+                                watches: move watches,
+                                dirty: move dirty,
+                                prop_seen_map: move prop_seen_map,
+                                prop_seen_active: move prop_seen_active,
+                                prop_seen_origin: move prop_seen_origin,
+                                prop_seen_trail: move prop_seen_trail,
+                                origins: move origins,
+                                flatten_stack: move flatten_stack,
+                                bfs_queue: move bfs_queue,
+                                bfs_visited: move bfs_visited,
+                                bool_pending: move bool_pending,
+                                query_stack: move query_stack
+                            }
                         }
                     }
                 }
@@ -874,7 +1280,8 @@ machine watch_soa_release(
         watch_heads,
         watches,
         dirty,
-        prop_seen_bits,
+        prop_seen_map,
+        prop_seen_active,
         prop_seen_origin,
         prop_seen_trail,
         origins,
@@ -892,7 +1299,8 @@ machine watch_soa_release(
     |dynamic_buffer|::release::<TrailOrigin>(move origins);
     |dynamic_buffer|::release::<u32>(move prop_seen_trail);
     |dynamic_buffer|::release::<u32>(move prop_seen_origin);
-    |dynamic_buffer|::release::<u64>(move prop_seen_bits);
+    |dynamic_buffer|::release::<u8>(move prop_seen_active);
+    trail_key_map_release(move prop_seen_map);
     |dynamic_buffer|::release::<u32>(move dirty);
     |dynamic_buffer|::release::<TrailWatch>(move watches);
     |dynamic_buffer|::release::<u32>(move watch_heads);
@@ -1041,12 +1449,12 @@ public machine trail_backing_bytes(
 ) -> u64
     reaches none
 {
-    let slots_bytes: u64 = (|dynamic_buffer|::capacity::<u32>(@state.slots.offsets) *| size_of::<u32>()) +| (|dynamic_buffer|::capacity::<u32>(@state.slots.synthetic_offsets) *| size_of::<u32>()) +| (|dynamic_buffer|::capacity::<u32>(@state.slots.slot_value_ids) *| size_of::<u32>()) +| (|dynamic_buffer|::capacity::<|sa|::IntTypeRow>(@state.slots.slot_int_types) *| size_of::<|sa|::IntTypeRow>()) +| (|dynamic_buffer|::capacity::<u8>(@state.slots.slot_kind) *| size_of::<u8>());
+    let slots_bytes: u64 = trail_key_map_backing_bytes(@state.slots.slot_map) +| (|dynamic_buffer|::capacity::<u32>(@state.slots.slot_value_ids) *| size_of::<u32>()) +| (|dynamic_buffer|::capacity::<|sa|::IntTypeRow>(@state.slots.slot_int_types) *| size_of::<|sa|::IntTypeRow>()) +| (|dynamic_buffer|::capacity::<u8>(@state.slots.slot_kind) *| size_of::<u8>());
     let bounds_bytes: u64 = (|dynamic_buffer|::capacity::<u64>(@state.bounds.u64_lo) *| size_of::<u64>()) +| (|dynamic_buffer|::capacity::<u64>(@state.bounds.u64_hi) *| size_of::<u64>()) +| (|dynamic_buffer|::capacity::<i64>(@state.bounds.i64_lo) *| size_of::<i64>()) +| (|dynamic_buffer|::capacity::<i64>(@state.bounds.i64_hi) *| size_of::<i64>()) +| (|dynamic_buffer|::capacity::<u32>(@state.bounds.best_lo) *| size_of::<u32>()) +| (|dynamic_buffer|::capacity::<u32>(@state.bounds.best_hi) *| size_of::<u32>()) +| (|dynamic_buffer|::capacity::<BoundStep>(@state.bounds.steps) *| size_of::<BoundStep>()) +| (|dynamic_buffer|::capacity::<BoundUndo>(@state.bounds.bound_undo) *| size_of::<BoundUndo>());
     let uf_bytes: u64 = (|dynamic_buffer|::capacity::<u32>(@state.uf.uf_parent) *| size_of::<u32>()) +| (|dynamic_buffer|::capacity::<TrailClassMember>(@state.uf.members) *| size_of::<TrailClassMember>()) +| (|dynamic_buffer|::capacity::<u32>(@state.uf.uf_edge_premise) *| size_of::<u32>()) +| (|dynamic_buffer|::capacity::<UfUndo>(@state.uf.uf_undo) *| size_of::<UfUndo>());
     let arith_bytes: u64 = rel_edges_backing_bytes(@state.arith.rel_u64) +| rel_edges_backing_bytes(@state.arith.rel_i64) +| (|dynamic_buffer|::capacity::<ArithDefinition>(@state.arith.arith_defs_u64) *| size_of::<ArithDefinition>()) +| (|dynamic_buffer|::capacity::<ArithDefinition>(@state.arith.arith_defs_i64) *| size_of::<ArithDefinition>()) +| (|dynamic_buffer|::capacity::<u32>(@state.arith.inc_defs) *| size_of::<u32>()) +| (|dynamic_buffer|::capacity::<u32>(@state.arith.nonval_eqs) *| size_of::<u32>());
-    let logic_bytes: u64 = (|dynamic_buffer|::capacity::<u8>(@state.logic.bool_val) *| size_of::<u8>()) +| (|dynamic_buffer|::capacity::<u32>(@state.logic.bool_source) *| size_of::<u32>()) +| (|dynamic_buffer|::capacity::<BoolValUndo>(@state.logic.bool_undo) *| size_of::<BoolValUndo>()) +| (|dynamic_buffer|::capacity::<u32>(@state.logic.bool_heads) *| size_of::<u32>()) +| (|dynamic_buffer|::capacity::<BoolDef>(@state.logic.bool_defs) *| size_of::<BoolDef>()) +| (|dynamic_buffer|::capacity::<GuardEdge>(@state.logic.guard_edges) *| size_of::<GuardEdge>()) +| (|dynamic_buffer|::capacity::<u32>(@state.logic.unequal_heads) *| size_of::<u32>()) +| (|dynamic_buffer|::capacity::<CastDef>(@state.logic.cast_defs) *| size_of::<CastDef>()) +| (|dynamic_buffer|::capacity::<CaseEntry>(@state.logic.cases) *| size_of::<CaseEntry>()) +| (|dynamic_buffer|::capacity::<u64>(@state.logic.case_positions) *| size_of::<u64>()) +| (|dynamic_buffer|::capacity::<ContradictionMark>(@state.logic.contradictions) *| size_of::<ContradictionMark>());
-    let watch_bytes: u64 = (|dynamic_buffer|::capacity::<u32>(@state.watch.watch_heads) *| size_of::<u32>()) +| (|dynamic_buffer|::capacity::<TrailWatch>(@state.watch.watches) *| size_of::<TrailWatch>()) +| (|dynamic_buffer|::capacity::<u32>(@state.watch.dirty) *| size_of::<u32>()) +| (|dynamic_buffer|::capacity::<u64>(@state.watch.prop_seen_bits) *| size_of::<u64>()) +| (|dynamic_buffer|::capacity::<u32>(@state.watch.prop_seen_origin) *| size_of::<u32>()) +| (|dynamic_buffer|::capacity::<u32>(@state.watch.prop_seen_trail) *| size_of::<u32>()) +| (|dynamic_buffer|::capacity::<TrailOrigin>(@state.watch.origins) *| size_of::<TrailOrigin>()) +| (|dynamic_buffer|::capacity::<FlattenWorkItem>(@state.watch.flatten_stack) *| size_of::<FlattenWorkItem>()) +| (|dynamic_buffer|::capacity::<TrailBfsNode>(@state.watch.bfs_queue) *| size_of::<TrailBfsNode>()) +| (|dynamic_buffer|::capacity::<u8>(@state.watch.bfs_visited) *| size_of::<u8>()) +| (|dynamic_buffer|::capacity::<PendingBoolObs>(@state.watch.bool_pending) *| size_of::<PendingBoolObs>()) +| (|dynamic_buffer|::capacity::<QueryGoalFrame>(@state.watch.query_stack) *| size_of::<QueryGoalFrame>());
+    let logic_bytes: u64 = trail_key_map_backing_bytes(@state.logic.bool_map) +| (|dynamic_buffer|::capacity::<u8>(@state.logic.bool_val) *| size_of::<u8>()) +| (|dynamic_buffer|::capacity::<u32>(@state.logic.bool_source) *| size_of::<u32>()) +| (|dynamic_buffer|::capacity::<BoolValUndo>(@state.logic.bool_undo) *| size_of::<BoolValUndo>()) +| (|dynamic_buffer|::capacity::<u32>(@state.logic.bool_heads) *| size_of::<u32>()) +| (|dynamic_buffer|::capacity::<BoolDef>(@state.logic.bool_defs) *| size_of::<BoolDef>()) +| (|dynamic_buffer|::capacity::<GuardEdge>(@state.logic.guard_edges) *| size_of::<GuardEdge>()) +| trail_key_map_backing_bytes(@state.logic.unequal_map) +| (|dynamic_buffer|::capacity::<u32>(@state.logic.unequal_heads) *| size_of::<u32>()) +| (|dynamic_buffer|::capacity::<CastDef>(@state.logic.cast_defs) *| size_of::<CastDef>()) +| trail_key_map_backing_bytes(@state.logic.case_map) +| (|dynamic_buffer|::capacity::<CaseEntry>(@state.logic.cases) *| size_of::<CaseEntry>()) +| (|dynamic_buffer|::capacity::<ContradictionMark>(@state.logic.contradictions) *| size_of::<ContradictionMark>());
+    let watch_bytes: u64 = (|dynamic_buffer|::capacity::<u32>(@state.watch.watch_heads) *| size_of::<u32>()) +| (|dynamic_buffer|::capacity::<TrailWatch>(@state.watch.watches) *| size_of::<TrailWatch>()) +| (|dynamic_buffer|::capacity::<u32>(@state.watch.dirty) *| size_of::<u32>()) +| trail_key_map_backing_bytes(@state.watch.prop_seen_map) +| (|dynamic_buffer|::capacity::<u8>(@state.watch.prop_seen_active) *| size_of::<u8>()) +| (|dynamic_buffer|::capacity::<u32>(@state.watch.prop_seen_origin) *| size_of::<u32>()) +| (|dynamic_buffer|::capacity::<u32>(@state.watch.prop_seen_trail) *| size_of::<u32>()) +| (|dynamic_buffer|::capacity::<TrailOrigin>(@state.watch.origins) *| size_of::<TrailOrigin>()) +| (|dynamic_buffer|::capacity::<FlattenWorkItem>(@state.watch.flatten_stack) *| size_of::<FlattenWorkItem>()) +| (|dynamic_buffer|::capacity::<TrailBfsNode>(@state.watch.bfs_queue) *| size_of::<TrailBfsNode>()) +| (|dynamic_buffer|::capacity::<u8>(@state.watch.bfs_visited) *| size_of::<u8>()) +| (|dynamic_buffer|::capacity::<PendingBoolObs>(@state.watch.bool_pending) *| size_of::<PendingBoolObs>()) +| (|dynamic_buffer|::capacity::<QueryGoalFrame>(@state.watch.query_stack) *| size_of::<QueryGoalFrame>());
     slots_bytes +| bounds_bytes +| uf_bytes +| arith_bytes +| logic_bytes +| watch_bytes
 }
 
@@ -1055,12 +1463,11 @@ public machine trail_trim_high_water(
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
-    let ts0: bool8 = trim_trail_buf::<u32>(@mutable state.slots.offsets);
-    let ts1: bool8 = trim_trail_buf::<u32>(@mutable state.slots.synthetic_offsets);
+    let ts0: bool8 = trail_key_map_trim_high_water(@mutable state.slots.slot_map);
     let ts2: bool8 = trim_trail_buf::<u32>(@mutable state.slots.slot_value_ids);
     let ts3: bool8 = trim_trail_buf::<|sa|::IntTypeRow>(@mutable state.slots.slot_int_types);
     let ts4: bool8 = trim_trail_buf::<u8>(@mutable state.slots.slot_kind);
-    let t_slots: bool8 = ts0 || ts1 || ts2 || ts3 || ts4;
+    let t_slots: bool8 = ts0 || ts2 || ts3 || ts4;
 
     let tb0: bool8 = trim_trail_buf::<u64>(@mutable state.bounds.u64_lo);
     let tb1: bool8 = trim_trail_buf::<u64>(@mutable state.bounds.u64_hi);
@@ -1086,23 +1493,26 @@ public machine trail_trim_high_water(
     let ta5: bool8 = trim_trail_buf::<u32>(@mutable state.arith.nonval_eqs);
     let t_arith: bool8 = ta0 || ta1 || ta2 || ta3 || ta4 || ta5;
 
+    let tlm0: bool8 = trail_key_map_trim_high_water(@mutable state.logic.bool_map);
     let tl0: bool8 = trim_trail_buf::<u8>(@mutable state.logic.bool_val);
     let tl1: bool8 = trim_trail_buf::<u32>(@mutable state.logic.bool_source);
     let tl2: bool8 = trim_trail_buf::<BoolValUndo>(@mutable state.logic.bool_undo);
     let tl3: bool8 = trim_trail_buf::<u32>(@mutable state.logic.bool_heads);
     let tl4: bool8 = trim_trail_buf::<BoolDef>(@mutable state.logic.bool_defs);
     let tl5: bool8 = trim_trail_buf::<GuardEdge>(@mutable state.logic.guard_edges);
+    let tlm1: bool8 = trail_key_map_trim_high_water(@mutable state.logic.unequal_map);
     let tl6: bool8 = trim_trail_buf::<u32>(@mutable state.logic.unequal_heads);
     let tl7: bool8 = trim_trail_buf::<CastDef>(@mutable state.logic.cast_defs);
+    let tlm2: bool8 = trail_key_map_trim_high_water(@mutable state.logic.case_map);
     let tl8: bool8 = trim_trail_buf::<CaseEntry>(@mutable state.logic.cases);
-    let tl9: bool8 = trim_trail_buf::<u64>(@mutable state.logic.case_positions);
     let tl10: bool8 = trim_trail_buf::<ContradictionMark>(@mutable state.logic.contradictions);
-    let t_logic: bool8 = tl0 || tl1 || tl2 || tl3 || tl4 || tl5 || tl6 || tl7 || tl8 || tl9 || tl10;
+    let t_logic: bool8 = tlm0 || tl0 || tl1 || tl2 || tl3 || tl4 || tl5 || tlm1 || tl6 || tl7 || tlm2 || tl8 || tl10;
 
     let tw0: bool8 = trim_trail_buf::<u32>(@mutable state.watch.watch_heads);
     let tw1: bool8 = trim_trail_buf::<TrailWatch>(@mutable state.watch.watches);
     let tw2: bool8 = trim_trail_buf::<u32>(@mutable state.watch.dirty);
-    let tw3: bool8 = trim_trail_buf::<u64>(@mutable state.watch.prop_seen_bits);
+    let twm0: bool8 = trail_key_map_trim_high_water(@mutable state.watch.prop_seen_map);
+    let tw3: bool8 = trim_trail_buf::<u8>(@mutable state.watch.prop_seen_active);
     let tw4: bool8 = trim_trail_buf::<u32>(@mutable state.watch.prop_seen_origin);
     let tw5: bool8 = trim_trail_buf::<u32>(@mutable state.watch.prop_seen_trail);
     let tw6: bool8 = trim_trail_buf::<TrailOrigin>(@mutable state.watch.origins);
@@ -1111,7 +1521,7 @@ public machine trail_trim_high_water(
     let tw9: bool8 = trim_trail_buf::<u8>(@mutable state.watch.bfs_visited);
     let tw10: bool8 = trim_trail_buf::<PendingBoolObs>(@mutable state.watch.bool_pending);
     let tw11: bool8 = trim_trail_buf::<QueryGoalFrame>(@mutable state.watch.query_stack);
-    let t_watch: bool8 = tw0 || tw1 || tw2 || tw3 || tw4 || tw5 || tw6 || tw7 || tw8 || tw9 || tw10 || tw11;
+    let t_watch: bool8 = tw0 || tw1 || tw2 || twm0 || tw3 || tw4 || tw5 || tw6 || tw7 || tw8 || tw9 || tw10 || tw11;
 
     state.relaxed_watches = 0u32;
     state.relaxed_bounds = 0u32;
@@ -1315,6 +1725,7 @@ machine arith_def_read(
                     literal: 0u64,
                     is_add: false,
                     is_saturating: false,
+                    is_wrapping: false,
                     source: 0u32
                 }
             }
@@ -1650,14 +2061,18 @@ public machine trail_pop_watermark(
                 let trail_s: @[u32] = |dynamic_buffer|::as_slice::<u32>(@state.watch.prop_seen_trail);
                 match cursor < trail_s.length {
                     true -> {
-                        let prop_idx: u64 = trail_s[cursor] as u64;
-                        let word_idx: u64 = prop_idx >> 6u64;
-                        let bit_pos: u64 = prop_idx & 63u64;
-                        let bits_s: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable state.watch.prop_seen_bits);
-                        match word_idx < bits_s.length {
+                        let prop_id: u32 = trail_s[cursor];
+                        let sidx: u32 = trail_key_map_get(@state.watch.prop_seen_map, prop_id);
+                        match sidx != TRAIL_NONE {
                             true -> {
-                                let bit_mask: u64 = 1u64 << bit_pos;
-                                bits_s[word_idx] = (bits_s[word_idx] | bit_mask) ^ bit_mask;
+                                let active_s: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable state.watch.prop_seen_active);
+                                let pos: u64 = sidx as u64;
+                                match pos < active_s.length {
+                                    true -> {
+                                        active_s[pos] = 0u8;
+                                    },
+                                    false -> {}
+                                };
                             },
                             false -> {}
                         };
@@ -1804,11 +2219,17 @@ public machine trail_pop_watermark(
                         let edge: GuardEdge = gs[idx];
                         match edge.bind_kind == GUARD_BIND_UNEQUAL {
                             true -> {
-                                let heads: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable state.logic.unequal_heads);
-                                let term_idx: u64 = edge.left_term as u64;
-                                match term_idx < heads.length {
+                                let uidx: u32 = trail_key_map_get(@state.logic.unequal_map, edge.left_term);
+                                match uidx != TRAIL_NONE {
                                     true -> {
-                                        heads[term_idx] = edge.prev_unequal;
+                                        let heads: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable state.logic.unequal_heads);
+                                        let pos: u64 = uidx as u64;
+                                        match pos < heads.length {
+                                            true -> {
+                                                heads[pos] = edge.prev_unequal;
+                                            },
+                                            false -> {}
+                                        };
                                     },
                                     false -> {}
                                 };
@@ -1832,18 +2253,15 @@ public machine trail_begin(
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
+    let _hint_sum: u64 = value_count +| prop_count +| term_count;
     trail_pop_watermark(state, trail_empty_watermark());
     state.relaxed_watches = 0u32;
     state.relaxed_bounds = 0u32;
     state.overflowed = false;
 
-    // P0 soundness (`RC-S1-10`): `resize_fill_in_place` / `resize_zeroed_in_place`
-    // only fill `[old_len..new_len]`. Always clear before resizing so prior
-    // obligation/machine slot offsets, bool states, guards, and seen bits can
-    // never leak into the new trail!
-    |dynamic_buffer|::clear::<u32>(@mutable state.slots.offsets);
-    let ok_off: bool8 = |dynamic_buffer|::resize_fill_in_place::<u32>(@mutable state.slots.offsets, value_count +| 1u64, TRAIL_NONE);
-    |dynamic_buffer|::clear::<u32>(@mutable state.slots.synthetic_offsets);
+    // P0 soundness (`RC-S1-10`) + O(touched) RSS: clear all open-addressed key maps
+    // and dense per-machine arrays without ever sizing to wave-wide term/prop counts!
+    trail_key_map_clear(@mutable state.slots.slot_map);
     |dynamic_buffer|::clear::<u32>(@mutable state.slots.slot_value_ids);
     |dynamic_buffer|::clear::<|sa|::IntTypeRow>(@mutable state.slots.slot_int_types);
     |dynamic_buffer|::clear::<u8>(@mutable state.slots.slot_kind);
@@ -1867,6 +2285,9 @@ public machine trail_begin(
     |dynamic_buffer|::clear::<u32>(@mutable state.watch.watch_heads);
     |dynamic_buffer|::clear::<TrailWatch>(@mutable state.watch.watches);
     |dynamic_buffer|::clear::<u32>(@mutable state.watch.dirty);
+    trail_key_map_clear(@mutable state.watch.prop_seen_map);
+    |dynamic_buffer|::clear::<u8>(@mutable state.watch.prop_seen_active);
+    |dynamic_buffer|::clear::<u32>(@mutable state.watch.prop_seen_origin);
     |dynamic_buffer|::clear::<u32>(@mutable state.watch.prop_seen_trail);
     |dynamic_buffer|::clear::<TrailOrigin>(@mutable state.watch.origins);
     |dynamic_buffer|::clear::<FlattenWorkItem>(@mutable state.watch.flatten_stack);
@@ -1875,29 +2296,21 @@ public machine trail_begin(
     |dynamic_buffer|::clear::<PendingBoolObs>(@mutable state.watch.bool_pending);
     |dynamic_buffer|::clear::<QueryGoalFrame>(@mutable state.watch.query_stack);
 
+    trail_key_map_clear(@mutable state.logic.bool_map);
     |dynamic_buffer|::clear::<u8>(@mutable state.logic.bool_val);
     |dynamic_buffer|::clear::<u32>(@mutable state.logic.bool_source);
     |dynamic_buffer|::clear::<u32>(@mutable state.logic.bool_heads);
-    let ok_bv: bool8 = ok_off && |dynamic_buffer|::resize_fill_in_place::<u8>(@mutable state.logic.bool_val, value_count +| 1u64, BOOL_STATE_UNKNOWN);
-    let ok_bs: bool8 = ok_bv && |dynamic_buffer|::resize_fill_in_place::<u32>(@mutable state.logic.bool_source, value_count +| 1u64, TRAIL_NONE);
-    let ok_bh: bool8 = ok_bs && |dynamic_buffer|::resize_fill_in_place::<u32>(@mutable state.logic.bool_heads, value_count +| 1u64, TRAIL_NONE);
     |dynamic_buffer|::clear::<BoolValUndo>(@mutable state.logic.bool_undo);
     |dynamic_buffer|::clear::<BoolDef>(@mutable state.logic.bool_defs);
     |dynamic_buffer|::clear::<GuardEdge>(@mutable state.logic.guard_edges);
     |dynamic_buffer|::clear::<CastDef>(@mutable state.logic.cast_defs);
-    |dynamic_buffer|::clear::<u64>(@mutable state.logic.case_positions);
+    trail_key_map_clear(@mutable state.logic.case_map);
     |dynamic_buffer|::clear::<CaseEntry>(@mutable state.logic.cases);
     |dynamic_buffer|::clear::<ContradictionMark>(@mutable state.logic.contradictions);
 
+    trail_key_map_clear(@mutable state.logic.unequal_map);
     |dynamic_buffer|::clear::<u32>(@mutable state.logic.unequal_heads);
-    let ok_uneq: bool8 = ok_bh && |dynamic_buffer|::resize_fill_in_place::<u32>(@mutable state.logic.unequal_heads, term_count +| 1u64, TRAIL_NONE);
-    let bit_words: u64 = ((prop_count +| 64u64) >> 6u64) +| 1u64;
-    |dynamic_buffer|::clear::<u64>(@mutable state.watch.prop_seen_bits);
-    let ok_bits: bool8 = ok_uneq && |dynamic_buffer|::resize_zeroed_in_place::<u64>(@mutable state.watch.prop_seen_bits, bit_words);
-    |dynamic_buffer|::clear::<u32>(@mutable state.watch.prop_seen_origin);
-    let ok_orig: bool8 = ok_bits && |dynamic_buffer|::resize_fill_in_place::<u32>(@mutable state.watch.prop_seen_origin, prop_count +| 1u64, TRAIL_NONE);
-    state.overflowed = !ok_orig;
-    ok_orig
+    true
 }
 
 // ---------------------------------------------------------------------------
@@ -1936,19 +2349,33 @@ public machine trail_contradiction_source(
     outcome
 }
 
+machine trail_fixed_carrier_interval(
+    row: |sa|::IntTypeRow
+) -> |ord|::CarrierInterval
+    reaches none
+{
+    transition row.carrier == |lp_val|::INT_CARRIER_FIXED {
+        true -> |ord|::int_type_carrier_interval(row),
+        false -> |ord|::CarrierInterval {
+                valid: false,
+                is_signed: false,
+                bits: 0u16,
+                lower: 0i128,
+                upper: 0i128
+            }
+    }
+}
+
 public machine trail_slot_for_value(
     state: @DominatorTrailState,
     value_id: u32
 ) -> u32
     reaches none
 {
-    let idx: u64 = value_id as u64;
-    let off_s: @[u32] = |dynamic_buffer|::as_slice::<u32>(@state.slots.offsets);
-    let outcome: u32 = match idx < off_s.length {
-        true -> off_s[idx],
+    transition value_id < 2147483648u32 {
+        true -> trail_key_map_get(@state.slots.slot_map, value_id),
         false -> TRAIL_NONE
-    };
-    outcome
+    }
 }
 
 public machine trail_register_term(
@@ -1969,15 +2396,19 @@ public machine trail_register_term(
             match !ty_lookup.found {
                 true -> TRAIL_NONE,
                 false -> {
-                    let ci: |ord|::CarrierInterval = |ord|::int_type_carrier_interval(ty_lookup.row);
+                    let ci: |ord|::CarrierInterval = trail_fixed_carrier_interval(ty_lookup.row);
                     match !ci.valid {
                         true -> TRAIL_NONE,
                         false ->
                             match is_value {
-                                true -> register_value_slot(state, looked.node.a, ty_lookup.row, ci),
+                                true ->
+                                    match looked.node.a < 2147483648u32 {
+                                        true -> register_tagged_slot(state, looked.node.a, ty_lookup.row, ci),
+                                        false -> TRAIL_NONE
+                                    },
                                 false ->
                                     match term_id != 0u32 && term_id < 2147483648u32 {
-                                        true -> register_synthetic_slot(state, 2147483648u32 | term_id, ty_lookup.row, ci),
+                                        true -> register_tagged_slot(state, 2147483648u32 | term_id, ty_lookup.row, ci),
                                         false -> TRAIL_NONE
                                     }
                             }
@@ -2048,87 +2479,33 @@ public machine trail_register_term(
         outcome
     }
 
-    machine register_value_slot(
+    machine register_tagged_slot(
         state: @mutable DominatorTrailState,
-        value_id: u32,
+        slot_tag: u32,
         int_ty: |sa|::IntTypeRow,
         ci: |ord|::CarrierInterval
     ) -> u32
         reaches |virtual_memory|::OsPageMemory
     {
-        let idx: u64 = value_id as u64;
-        let off_len: u64 = |dynamic_buffer|::len::<u32>(@state.slots.offsets);
-        let grew: bool8 = match idx < off_len {
-            true -> true,
-            false -> |dynamic_buffer|::resize_fill_in_place::<u32>(@mutable state.slots.offsets, idx +| 1u64, TRAIL_NONE)
-        };
-        let outcome: u32 = match !grew {
-            true -> {
-                state.overflowed = true;
-                TRAIL_NONE
-            },
+        let existing: u32 = trail_key_map_get(@state.slots.slot_map, slot_tag);
+        let outcome: u32 = match existing != TRAIL_NONE {
+            true -> existing,
             false -> {
-                let existing: u32 = slice_get_u32_or(|dynamic_buffer|::as_slice::<u32>(@state.slots.offsets), idx, TRAIL_NONE);
-                match existing != TRAIL_NONE {
-                    true -> existing,
-                    false -> {
-                        let new_slot: u32 = push_new_slot(state, value_id, int_ty, ci);
-                        match new_slot != TRAIL_NONE {
-                            true -> {
-                                let off_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable state.slots.offsets);
-                                match idx < off_mut.length {
-                                    true -> {
-                                        off_mut[idx] = new_slot;
-                                    },
-                                    false -> {}
-                                };
-                                new_slot
-                            },
-                            false -> TRAIL_NONE
+                let new_slot: u32 = push_new_slot(state, slot_tag, int_ty, ci);
+                match new_slot != TRAIL_NONE {
+                    false -> TRAIL_NONE,
+                    true ->
+                        match trail_key_map_set(@mutable state.slots.slot_map, slot_tag, new_slot) {
+                            true -> new_slot,
+                            false -> {
+                                state.overflowed = true;
+                                TRAIL_NONE
+                            }
                         }
-                    }
                 }
             }
         };
         outcome
-    }
-
-    machine register_synthetic_slot(
-        state: @mutable DominatorTrailState,
-        synthetic_id: u32,
-        int_ty: |sa|::IntTypeRow,
-        ci: |ord|::CarrierInterval
-    ) -> u32
-        reaches |virtual_memory|::OsPageMemory
-    {
-        let index: u64 = (synthetic_id & 2147483647u32) as u64;
-        let ready: bool8 = index < state.slots.synthetic_offsets.length || |dynamic_buffer|::resize_fill_in_place::<u32>(
-            @mutable state.slots.synthetic_offsets,
-            index +| 1u64,
-            TRAIL_NONE
-        );
-        let existing: u32 = slice_get_u32_or(|dynamic_buffer|::as_slice::<u32>(@state.slots.synthetic_offsets), index, TRAIL_NONE);
-        let result: u32 = match {
-            !ready -> {
-                state.overflowed = true;
-                TRAIL_NONE
-            },
-            existing != TRAIL_NONE -> existing,
-            _ -> {
-                let slot: u32 = push_new_slot(state, synthetic_id, int_ty, ci);
-                let offsets: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable state.slots.synthetic_offsets);
-                match index < offsets.length {
-                    true -> {
-                        offsets[index] = slot;
-                    },
-                    false -> {
-                        state.overflowed = true;
-                    }
-                };
-                slot
-            }
-        };
-        result
     }
 }
 
@@ -2441,16 +2818,69 @@ machine trail_add_watch(
 // Reversible boolean values, disequality guards, relational & arithmetic edges.
 // ---------------------------------------------------------------------------
 
+machine ensure_bool_slot(
+    state: @mutable DominatorTrailState,
+    value_id: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let existing: u32 = trail_key_map_get(@state.logic.bool_map, value_id);
+    let outcome: u32 = match existing != TRAIL_NONE {
+        true -> existing,
+        false -> {
+            let new_idx: u32 = u64_to_u32_clamped(|dynamic_buffer|::len::<u8>(@state.logic.bool_val));
+            let ok_push: bool8 = new_idx != TRAIL_NONE && |dynamic_buffer|::push_in_place::<u8>(@mutable state.logic.bool_val, BOOL_STATE_UNKNOWN)
+                && |dynamic_buffer|::push_in_place::<u32>(@mutable state.logic.bool_source, TRAIL_NONE) && |dynamic_buffer|::push_in_place::<u32>(
+                @mutable state.logic.bool_heads,
+                TRAIL_NONE
+            ) && trail_key_map_set(@mutable state.logic.bool_map, value_id, new_idx);
+            match ok_push {
+                true -> new_idx,
+                false -> {
+                    state.overflowed = true;
+                    TRAIL_NONE
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine ensure_unequal_slot(
+    state: @mutable DominatorTrailState,
+    left_term: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let existing: u32 = trail_key_map_get(@state.logic.unequal_map, left_term);
+    let outcome: u32 = match existing != TRAIL_NONE {
+        true -> existing,
+        false -> {
+            let new_idx: u32 = u64_to_u32_clamped(|dynamic_buffer|::len::<u32>(@state.logic.unequal_heads));
+            let ok_push: bool8 = new_idx != TRAIL_NONE && |dynamic_buffer|::push_in_place::<u32>(@mutable state.logic.unequal_heads, TRAIL_NONE)
+                && trail_key_map_set(@mutable state.logic.unequal_map, left_term, new_idx);
+            match ok_push {
+                true -> new_idx,
+                false -> {
+                    state.overflowed = true;
+                    TRAIL_NONE
+                }
+            }
+        }
+    };
+    outcome
+}
+
 machine trail_get_bool(
     state: @DominatorTrailState,
     value_id: u32
 ) -> u8
     reaches none
 {
-    let idx: u64 = value_id as u64;
+    let bidx: u32 = trail_key_map_get(@state.logic.bool_map, value_id);
     let bv: @[u8] = |dynamic_buffer|::as_slice::<u8>(@state.logic.bool_val);
-    let outcome: u8 = match idx < bv.length {
-        true -> bv[idx],
+    let outcome: u8 = match bidx != TRAIL_NONE && (bidx as u64) < bv.length {
+        true -> bv[bidx as u64],
         false -> BOOL_STATE_UNKNOWN
     };
     outcome
@@ -2462,10 +2892,10 @@ machine trail_get_bool_source(
 ) -> u32
     reaches none
 {
-    let idx: u64 = value_id as u64;
+    let bidx: u32 = trail_key_map_get(@state.logic.bool_map, value_id);
     let bs: @[u32] = |dynamic_buffer|::as_slice::<u32>(@state.logic.bool_source);
-    let outcome: u32 = match idx < bs.length {
-        true -> bs[idx],
+    let outcome: u32 = match bidx != TRAIL_NONE && (bidx as u64) < bs.length {
+        true -> bs[bidx as u64],
         false -> TRAIL_NONE
     };
     outcome
@@ -2480,17 +2910,11 @@ machine trail_add_unequal_guard(
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    let idx: u64 = left_term as u64;
-    let cur_len: u64 = |dynamic_buffer|::len::<u32>(@state.logic.unequal_heads);
-    let grew: bool8 = match idx < cur_len {
-        true -> true,
-        false -> |dynamic_buffer|::resize_fill_in_place::<u32>(@mutable state.logic.unequal_heads, idx +| 1u64, TRAIL_NONE)
-    };
-    match !grew {
-        true -> {
-            state.overflowed = true;
-        },
+    let uidx: u32 = ensure_unequal_slot(state, left_term);
+    match uidx == TRAIL_NONE {
+        true -> {},
         false -> {
+            let idx: u64 = uidx as u64;
             let prev: u32 = slice_get_u32_or(|dynamic_buffer|::as_slice::<u32>(@state.logic.unequal_heads), idx, TRAIL_NONE);
             let new_edge: u32 = u64_to_u32_clamped(|dynamic_buffer|::len::<GuardEdge>(@state.logic.guard_edges));
             let pushed: bool8 = |dynamic_buffer|::push_in_place::<GuardEdge>(
@@ -2544,11 +2968,11 @@ public machine trail_has_unequal_guard(
     ) -> u32
         reaches none
     {
+        let uidx: u32 = trail_key_map_get(@state.logic.unequal_map, key_term);
         let heads: @[u32] = |dynamic_buffer|::as_slice::<u32>(@state.logic.unequal_heads);
-        let idx: u64 = key_term as u64;
-        let outcome: u32 = match idx >= heads.length {
+        let outcome: u32 = match uidx == TRAIL_NONE || (uidx as u64) >= heads.length {
             true -> 0u32,
-            false -> walk(|dynamic_buffer|::as_slice::<GuardEdge>(@state.logic.guard_edges), heads[idx], other_term, TRAIL_SEARCH_STEP_BUDGET)
+            false -> walk(|dynamic_buffer|::as_slice::<GuardEdge>(@state.logic.guard_edges), heads[uidx as u64], other_term, TRAIL_SEARCH_STEP_BUDGET)
         };
         outcome
     }
@@ -2604,8 +3028,7 @@ machine trail_slot_for_term_ro(
         false ->
             match {
                 looked.node.kind == |st|::SCALAR_KIND_VALUE -> trail_slot_for_value(state, looked.node.a),
-                is_atomic_leaf && term_id != 0u32 && term_id < 2147483648u32 ->
-                    slice_get_u32_or(|dynamic_buffer|::as_slice::<u32>(@state.slots.synthetic_offsets), term_id as u64, TRAIL_NONE),
+                is_atomic_leaf && term_id != 0u32 && term_id < 2147483648u32 -> trail_key_map_get(@state.slots.slot_map, 2147483648u32 | term_id),
                 _ -> TRAIL_NONE
             }
     };
@@ -2905,8 +3328,8 @@ machine propagate_strict_edge_to_inc_defs(
                     true -> arith_def_read(@state.arith.arith_defs_i64, idx),
                     false -> arith_def_read(@state.arith.arith_defs_u64, idx)
                 };
-                match def_lk.found && def_lk.def.is_add && !def_lk.def.is_saturating && def_lk.def.right == TRAIL_NONE && def_lk.def.literal == 1u64
-                        && trail_uf_root(@$state, def_lk.def.left) == a_root {
+                match def_lk.found && def_lk.def.is_add && !def_lk.def.is_saturating && !def_lk.def.is_wrapping && def_lk.def.right == TRAIL_NONE
+                        && def_lk.def.literal == 1u64 && trail_uf_root(@$state, def_lk.def.left) == a_root {
                     true -> trail_push_rel_edge(state, def_lk.def.result, high_slot, is_signed, 0u64, source_id, false),
                     false -> {}
                 };
@@ -3108,7 +3531,12 @@ machine peel_exact_cast_term(
 {
     let looked: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, term_id);
     let is_exact_cast: bool8 = looked.found && (looked.node.kind == |st|::SCALAR_KIND_INTEGER_WIDEN || looked.node.kind == |st|::SCALAR_KIND_INTEGER_EXACT_CAST);
-    let valid_ty: bool8 = is_exact_cast && |ord|::scalar_int_type_row(arena, term_id).found;
+    let dst_ty: |sa|::IntTypeLookup = |ord|::scalar_int_type_row(arena, term_id);
+    let src_ty: |sa|::IntTypeLookup = match is_exact_cast && looked.node.a != 0u32 {
+        true -> |ord|::scalar_int_type_row(arena, looked.node.a),
+        false -> |sa|::IntTypeLookup { found: false, row: |sa|::IntTypeRow { .. } }
+    };
+    let valid_ty: bool8 = is_exact_cast && dst_ty.found && dst_ty.row.carrier == |lp_val|::INT_CARRIER_FIXED && src_ty.found && src_ty.row.carrier == |lp_val|::INT_CARRIER_FIXED;
     let outcome: u32 = match hops == 0u32 || !valid_ty || looked.node.a == 0u32 || looked.node.a == term_id {
         true -> term_id,
         false -> peel_exact_cast_term(arena, looked.node.a, hops - 1u32)
@@ -3837,22 +4265,11 @@ machine apply_one_bool(
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    let idx: u64 = obs.value_id as u64;
-    let cur_len: u64 = |dynamic_buffer|::len::<u8>(@state.logic.bool_val);
-    let grew: bool8 = match idx < cur_len {
-        true -> true,
-        false ->
-            |dynamic_buffer|::resize_fill_in_place::<u8>(@mutable state.logic.bool_val, idx +| 1u64, BOOL_STATE_UNKNOWN) && |dynamic_buffer|::resize_fill_in_place::<u32>(
-                @mutable state.logic.bool_source,
-                idx +| 1u64,
-                TRAIL_NONE
-            ) && |dynamic_buffer|::resize_fill_in_place::<u32>(@mutable state.logic.bool_heads, idx +| 1u64, TRAIL_NONE)
-    };
-    match !grew {
-        true -> {
-            state.overflowed = true;
-        },
+    let bidx: u32 = ensure_bool_slot(state, obs.value_id);
+    match bidx == TRAIL_NONE {
+        true -> {},
         false -> {
+            let idx: u64 = bidx as u64;
             let want_state: u8 = match obs.truth {
                 true -> BOOL_STATE_TRUE,
                 false -> BOOL_STATE_FALSE
@@ -3865,11 +4282,7 @@ machine apply_one_bool(
                 _ -> {
                     let logged: bool8 = |dynamic_buffer|::push_in_place::<BoolValUndo>(
                         @mutable state.logic.bool_undo,
-                        BoolValUndo {
-                            value_slot: obs.value_id,
-                            old_val: prev_state,
-                            old_source: prev_src
-                        }
+                        BoolValUndo { value_slot: bidx, old_val: prev_state, old_source: prev_src }
                     );
                     match !logged {
                         true -> {
@@ -3972,28 +4385,17 @@ machine trail_watch_bool(
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    let idx: u64 = bool_value_id as u64;
-    let cur_len: u64 = |dynamic_buffer|::len::<u32>(@state.logic.bool_heads);
-    let grew: bool8 = match idx < cur_len {
-        true -> true,
-        false ->
-            |dynamic_buffer|::resize_fill_in_place::<u8>(@mutable state.logic.bool_val, idx +| 1u64, BOOL_STATE_UNKNOWN) && |dynamic_buffer|::resize_fill_in_place::<u32>(
-                @mutable state.logic.bool_source,
-                idx +| 1u64,
-                TRAIL_NONE
-            ) && |dynamic_buffer|::resize_fill_in_place::<u32>(@mutable state.logic.bool_heads, idx +| 1u64, TRAIL_NONE)
-    };
-    match !grew {
-        true -> {
-            state.overflowed = true;
-        },
+    let bidx: u32 = ensure_bool_slot(state, bool_value_id);
+    match bidx == TRAIL_NONE {
+        true -> {},
         false -> {
+            let idx: u64 = bidx as u64;
             let prev: u32 = slice_get_u32_or(|dynamic_buffer|::as_slice::<u32>(@state.logic.bool_heads), idx, TRAIL_NONE);
             let new_idx: u32 = u64_to_u32_clamped(|dynamic_buffer|::len::<BoolDef>(@state.logic.bool_defs));
             let ok: bool8 = |dynamic_buffer|::push_in_place::<BoolDef>(
                 @mutable state.logic.bool_defs,
                 BoolDef {
-                    bool_slot: bool_value_id,
+                    bool_slot: bidx,
                     previous: prev,
                     rule_kind: rule_kind,
                     rhs_term: rhs_term,
@@ -4066,6 +4468,7 @@ machine ingest_arith_definition(
                                         literal: lit_bits,
                                         is_add: is_add,
                                         is_saturating: is_sat,
+                                        is_wrapping: false,
                                         source: source_id
                                     };
                                     let def_idx: u32 = match res_bv.is_signed {
@@ -4174,10 +4577,9 @@ machine ingest_arith_definition(
                                             match base_slot == TRAIL_NONE {
                                                 true -> false,
                                                 false -> {
-                                                    let base_bv: TrailBoundsView = trail_slot_bounds(@$state, base_slot);
                                                     let res_ty_slice: @[|sa|::IntTypeRow] = |dynamic_buffer|::as_slice::<|sa|::IntTypeRow>(@state.slots.slot_int_types);
                                                     let ci: |ord|::CarrierInterval = match (res_slot as u64) < res_ty_slice.length {
-                                                        true -> |ord|::int_type_carrier_interval(res_ty_slice[res_slot as u64]),
+                                                        true -> trail_fixed_carrier_interval(res_ty_slice[res_slot as u64]),
                                                         false ->
                                                             |ord|::CarrierInterval {
                                                                 valid: false,
@@ -4187,8 +4589,10 @@ machine ingest_arith_definition(
                                                                 upper: 0i128
                                                             }
                                                     };
-                                                    let proved_nowrap: bool8 = slot_has_strict_upper_edge(@$state, base_slot, false) || (base_bv.valid
-                                                        && ci.valid && base_bv.upper < ci.upper);
+                                                    // Require a strict upper relational edge (`i < n`, `RC-S4-04` / `W3A-P4`)
+                                                    // rather than a literal upper bound alone so wrapping `+% 1` does not bridge
+                                                    // to exact `+ 1` (`policy-binary-wrap-vs-exact-mismatch-refused`).
+                                                    let proved_nowrap: bool8 = slot_has_strict_upper_edge(@$state, base_slot, false) && ci.valid;
                                                     match proved_nowrap {
                                                         false -> false,
                                                         true -> {
@@ -4199,6 +4603,7 @@ machine ingest_arith_definition(
                                                                 literal: 1u64,
                                                                 is_add: true,
                                                                 is_saturating: false,
+                                                                is_wrapping: true,
                                                                 source: source_id
                                                             };
                                                             let def_idx: u32 = u64_to_u32_clamped(|dynamic_buffer|::len::<ArithDefinition>(@state.arith.arith_defs_u64));
@@ -4212,18 +4617,8 @@ machine ingest_arith_definition(
                                                                 },
                                                                 false -> {}
                                                             };
-                                                            match (res_slot as u64) < |dynamic_buffer|::len::<u32>(@state.arith.inc_defs) {
-                                                                true -> {
-                                                                    let incs: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable state.arith.inc_defs);
-                                                                    match (res_slot as u64) < incs.length && incs[res_slot as u64] == TRAIL_NONE {
-                                                                        true -> {
-                                                                            incs[res_slot as u64] = def_idx;
-                                                                        },
-                                                                        false -> {}
-                                                                    };
-                                                                },
-                                                                false -> {}
-                                                            };
+                                                            // Do NOT register wrapping `+ 1` into `inc_defs` so wrapping
+                                                            // arithmetic can never be equated with exact `+ 1` or saturating `+| 1`.
                                                             trail_add_watch(state, base_slot, DEP_ARITHMETIC, def_idx, res_slot, 0u64, source_id);
                                                             trail_record_relation(state, arena, base_term, result_term, source_id, true);
                                                             propagate_existing_strict_upper_to_inc(state, base_slot, res_slot, false, source_id);
@@ -4662,13 +5057,11 @@ public machine trail_seen_origin(
 ) -> u32
     reaches none
 {
-    let idx: u64 = prop_id as u64;
-    let word: u64 = idx >> 6u64;
-    let bit: u64 = idx & 63u64;
-    let bits_s: @[u64] = |dynamic_buffer|::as_slice::<u64>(@state.watch.prop_seen_bits);
+    let sidx: u32 = trail_key_map_get(@state.watch.prop_seen_map, prop_id);
+    let act_s: @[u8] = |dynamic_buffer|::as_slice::<u8>(@state.watch.prop_seen_active);
     let orig_s: @[u32] = |dynamic_buffer|::as_slice::<u32>(@state.watch.prop_seen_origin);
-    let outcome: u32 = match word < bits_s.length && idx < orig_s.length && (bits_s[word] & (1u64 << bit)) != 0u64 {
-        true -> orig_s[idx],
+    let outcome: u32 = match sidx != TRAIL_NONE && (sidx as u64) < act_s.length && (sidx as u64) < orig_s.length && act_s[sidx as u64] != 0u8 {
+        true -> orig_s[sidx as u64],
         false -> TRAIL_NONE
     };
     outcome
@@ -4688,48 +5081,56 @@ machine mark_prop_seen(
     let outcome: u32 = match existing != TRAIL_NONE {
         true -> TRAIL_NONE,
         false -> {
-            let idx: u64 = prop_id as u64;
-            let word: u64 = idx >> 6u64;
-            let bit: u64 = idx & 63u64;
-            let ok_bits: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable state.watch.prop_seen_bits, word +| 1u64);
-            let orig_len: u64 = |dynamic_buffer|::len::<u32>(@state.watch.prop_seen_origin);
-            let ok_orig: bool8 = ok_bits && match idx < orig_len {
-                true -> true,
-                false -> |dynamic_buffer|::resize_fill_in_place::<u32>(@mutable state.watch.prop_seen_origin, idx +| 1u64, TRAIL_NONE)
-            };
-            match !ok_orig {
+            let origin_id: u32 = u64_to_u32_clamped(|dynamic_buffer|::len::<TrailOrigin>(@state.watch.origins));
+            let pushed: bool8 = |dynamic_buffer|::push_in_place::<TrailOrigin>(
+                @mutable state.watch.origins,
+                TrailOrigin {
+                    row: row_id,
+                    parent: parent_origin,
+                    evidence_kind: evid_kind,
+                    evidence_payload: evid_payload,
+                    prop_id: prop_id
+                }
+            ) && |dynamic_buffer|::push_in_place::<u32>(@mutable state.watch.prop_seen_trail, prop_id);
+            match !pushed {
                 true -> {
                     state.overflowed = true;
                     TRAIL_NONE
                 },
                 false -> {
-                    let origin_id: u32 = u64_to_u32_clamped(|dynamic_buffer|::len::<TrailOrigin>(@state.watch.origins));
-                    let pushed: bool8 = |dynamic_buffer|::push_in_place::<TrailOrigin>(
-                        @mutable state.watch.origins,
-                        TrailOrigin {
-                            row: row_id,
-                            parent: parent_origin,
-                            evidence_kind: evid_kind,
-                            evidence_payload: evid_payload,
-                            prop_id: prop_id
-                        }
-                    ) && |dynamic_buffer|::push_in_place::<u32>(@mutable state.watch.prop_seen_trail, prop_id);
-                    match !pushed {
+                    let sidx: u32 = trail_key_map_get(@state.watch.prop_seen_map, prop_id);
+                    match sidx != TRAIL_NONE {
                         true -> {
-                            state.overflowed = true;
-                            TRAIL_NONE
+                            let act_m: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable state.watch.prop_seen_active);
+                            let orig_m: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable state.watch.prop_seen_origin);
+                            let pos: u64 = sidx as u64;
+                            match pos < act_m.length && pos < orig_m.length {
+                                true -> {
+                                    act_m[pos] = 1u8;
+                                    orig_m[pos] = origin_id;
+                                    origin_id
+                                },
+                                false -> {
+                                    state.overflowed = true;
+                                    TRAIL_NONE
+                                }
+                            }
                         },
                         false -> {
-                            let bits_m: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable state.watch.prop_seen_bits);
-                            let orig_m: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable state.watch.prop_seen_origin);
-                            match word < bits_m.length && idx < orig_m.length {
-                                true -> {
-                                    bits_m[word] = bits_m[word] | (1u64 << bit);
-                                    orig_m[idx] = origin_id;
-                                },
-                                false -> {}
-                            };
-                            origin_id
+                            let new_sidx: u32 = u64_to_u32_clamped(|dynamic_buffer|::len::<u8>(@state.watch.prop_seen_active));
+                            let ok_new: bool8 = new_sidx != TRAIL_NONE && |dynamic_buffer|::push_in_place::<u8>(@mutable state.watch.prop_seen_active, 1u8)
+                                && |dynamic_buffer|::push_in_place::<u32>(@mutable state.watch.prop_seen_origin, origin_id) && trail_key_map_set(
+                                @mutable state.watch.prop_seen_map,
+                                prop_id,
+                                new_sidx
+                            );
+                            match ok_new {
+                                true -> origin_id,
+                                false -> {
+                                    state.overflowed = true;
+                                    TRAIL_NONE
+                                }
+                            }
                         }
                     }
                 }
@@ -4880,31 +5281,20 @@ machine ingest_case_entry(
         existing.found && existing.case_id == case_id -> {},
         existing.found -> record_contradiction(state, source_id),
         _ -> {
-            let index: u64 = subject_id as u64;
-            let position: u64 = state.logic.cases.length;
-            let ready: bool8 = index < state.logic.case_positions.length || |dynamic_buffer|::resize_fill_in_place::<u64>(
-                @mutable state.logic.case_positions,
-                index +| 1u64,
-                U64_CASE_NONE
-            );
-            let positions: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable state.logic.case_positions);
-            match ready && index < positions.length && |dynamic_buffer|::push_in_place::<CaseEntry>(
-                    @mutable state.logic.cases,
-                    CaseEntry { subject_id: subject_id, case_id: case_id, source: source_id }
-                ) {
+            let position: u32 = u64_to_u32_clamped(state.logic.cases.length);
+            let pushed: bool8 = position != TRAIL_NONE && |dynamic_buffer|::push_in_place::<CaseEntry>(
+                @mutable state.logic.cases,
+                CaseEntry { subject_id: subject_id, case_id: case_id, source: source_id }
+            ) && trail_key_map_set(@mutable state.logic.case_map, subject_id, position);
+            match pushed {
                 false -> {
                     state.overflowed = true;
                 },
-                true -> {
-                    positions[index] = position;
-                    propagate_seen_disjunctions(state, arena, source_id);
-                }
+                true -> propagate_seen_disjunctions(state, arena, source_id)
             };
         }
     };
 }
-
-const U64_CASE_NONE: u64 = 18446744073709551615u64;
 
 public data CaseLookup [copy] {
     found: bool8;
@@ -4920,14 +5310,10 @@ machine lookup_case(
 ) -> CaseLookup
     reaches none
 {
-    let positions: @[u64] = |dynamic_buffer|::as_slice::<u64>(@logic.case_positions);
     let rows: @[CaseEntry] = |dynamic_buffer|::as_slice::<CaseEntry>(@logic.cases);
-    let index: u64 = subject_id as u64;
-    let position: u64 = match index < positions.length {
-        true -> positions[index],
-        false -> U64_CASE_NONE
-    };
-    let result: CaseLookup = match position < rows.length && rows[position].subject_id == subject_id {
+    let pos_u32: u32 = trail_key_map_get(@logic.case_map, subject_id);
+    let position: u64 = pos_u32 as u64;
+    let result: CaseLookup = match pos_u32 != TRAIL_NONE && position < rows.length && rows[position].subject_id == subject_id {
         true -> CaseLookup {
                 found: true,
                 case_id: rows[position].case_id,
@@ -5546,7 +5932,7 @@ machine propagate_watch(
                                 true -> {
                                     let res_ty_slice: @[|sa|::IntTypeRow] = |dynamic_buffer|::as_slice::<|sa|::IntTypeRow>(@state.slots.slot_int_types);
                                     let ci: |ord|::CarrierInterval = match (def_row.result as u64) < res_ty_slice.length {
-                                        true -> |ord|::int_type_carrier_interval(res_ty_slice[def_row.result as u64]),
+                                        true -> trail_fixed_carrier_interval(res_ty_slice[def_row.result as u64]),
                                         false -> |ord|::CarrierInterval {
                                                 valid: false,
                                                 is_signed: false,
@@ -5912,7 +6298,7 @@ public machine term_bounds_view(
                                         upper_step: TRAIL_NONE
                                     },
                                 false -> {
-                                    let ci: |ord|::CarrierInterval = |ord|::int_type_carrier_interval(ty_l.row);
+                                    let ci: |ord|::CarrierInterval = trail_fixed_carrier_interval(ty_l.row);
                                     TrailBoundsView {
                                         valid: ci.valid,
                                         is_signed: ci.is_signed,
@@ -6490,7 +6876,7 @@ machine trail_difference_transport(
                     false -> arith_def_read(@state.arith.arith_defs_u64, sub_idx)
                 };
                 let sub_def: ArithDefinition = sub_lk.def;
-                let cand: bool8 = !sub_def.is_add && !sub_def.is_saturating && sub_def.left == second_slot && sub_def.right != TRAIL_NONE;
+                let cand: bool8 = !sub_def.is_add && !sub_def.is_saturating && !sub_def.is_wrapping && sub_def.left == second_slot && sub_def.right != TRAIL_NONE;
                 let other_slot: u32 = match {
                     cand && sub_def.right == add_def.left -> add_def.right,
                     cand && sub_def.right == add_def.right -> add_def.left,
@@ -6533,7 +6919,7 @@ machine trail_difference_transport(
                     false -> arith_def_read(@state.arith.arith_defs_u64, add_idx)
                 };
                 let add_def: ArithDefinition = add_lk.def;
-                let hit: bool8 = match add_def.is_add && !add_def.is_saturating && add_def.result == first_slot && add_def.right != TRAIL_NONE {
+                let hit: bool8 = match add_def.is_add && !add_def.is_saturating && !add_def.is_wrapping && add_def.result == first_slot && add_def.right != TRAIL_NONE {
                     true -> scan_subs(state, add_def, second_slot, is_signed, 0u64, defs_len),
                     false -> false
                 };
@@ -6983,7 +7369,7 @@ machine query_atomic_goal(
                                                     upper_step: TRAIL_NONE
                                                 },
                                             false -> {
-                                                let ci: |ord|::CarrierInterval = |ord|::int_type_carrier_interval(tyl.row);
+                                                let ci: |ord|::CarrierInterval = trail_fixed_carrier_interval(tyl.row);
                                                 TrailBoundsView {
                                                     valid: ci.valid,
                                                     is_signed: ci.is_signed,
@@ -7155,7 +7541,7 @@ machine query_atomic_goal(
                                                     upper_step: TRAIL_NONE
                                                 },
                                             false -> {
-                                                let ci: |ord|::CarrierInterval = |ord|::int_type_carrier_interval(tyl.row);
+                                                let ci: |ord|::CarrierInterval = trail_fixed_carrier_interval(tyl.row);
                                                 TrailBoundsView {
                                                     valid: ci.valid,
                                                     is_signed: ci.is_signed,
@@ -7372,7 +7758,7 @@ machine query_atomic_goal(
                 true -> false,
                 false -> {
                     let d: ArithDefinition = arith_def_read(@state.arith.arith_defs_u64, idx).def;
-                    let hit: bool8 = match d.is_add && !d.is_saturating && d.left == base_slot && d.right == TRAIL_NONE && d.literal == lit_u64 {
+                    let hit: bool8 = match d.is_add && !d.is_saturating && !d.is_wrapping && d.left == base_slot && d.right == TRAIL_NONE && d.literal == lit_u64 {
                         false -> false,
                         true -> {
                             let r_bv: TrailBoundsView = trail_slot_bounds(@$state, d.result);
@@ -7458,7 +7844,7 @@ machine query_atomic_goal(
                 true -> false,
                 false -> {
                     let d: ArithDefinition = arith_def_read(@state.arith.arith_defs_u64, idx).def;
-                    let amt_ok: bool8 = !d.is_add && !d.is_saturating && match b_is_u_slot {
+                    let amt_ok: bool8 = !d.is_add && !d.is_saturating && !d.is_wrapping && match b_is_u_slot {
                         true -> d.right == b_slot,
                         false -> d.right == TRAIL_NONE && d.literal == b_lit_u
                     };
@@ -8111,7 +8497,7 @@ public machine trail_check_operation_safety(
                 secondary_source: 0u32
             },
         false -> {
-            let ci: |ord|::CarrierInterval = |ord|::int_type_carrier_interval(lty.row);
+            let ci: |ord|::CarrierInterval = trail_fixed_carrier_interval(lty.row);
             let l_bv: TrailBoundsView = term_bounds_view(@$state, arena, left_term);
             let r_bv: TrailBoundsView = term_bounds_view(@$state, arena, right_term);
             match !ci.valid || !l_bv.valid || !r_bv.valid {

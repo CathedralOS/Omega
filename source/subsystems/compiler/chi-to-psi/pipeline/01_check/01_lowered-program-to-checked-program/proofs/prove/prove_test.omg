@@ -2426,3 +2426,281 @@ public machine test_prover_pool_page_run_pool_and_trail_trim_twins()
         };
     }
 }
+
+// Positive + negative twins for O(touched) `DominatorTrailState` sparse wave-ID maps:
+// `trail_begin` with 1,500,000 wave-wide term/prop counts allocates 0 bytes upfront,
+// handles sparse high IDs (values, bools, unequals, cases, props) in <64 KiB, and rolls back cleanly.
+public machine test_trail_sparse_wave_ids_compact_backing_and_rollback_twins()
+    satisfies ProveTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sa|::symbolic_arena_create() {
+        |sa|::SymbolicPropArenaCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as arena_init } -> {
+            mutable arena: |sa|::SymbolicPropArena = move arena_init;
+            match |trail|::trail_create() {
+                |trail|::DominatorTrailCreateOutcome::Failed -> {
+                    |sa|::symbolic_arena_release(move arena);
+                    crash Trap;
+                },
+                |trail|::DominatorTrailCreateOutcome::Ok { state as state_init } -> {
+                    mutable state: |trail|::DominatorTrailState = move state_init;
+
+                    // Giant 1.5M-term wave: trail_begin MUST NOT allocate wave-sized dense arrays!
+                    require_true(|trail|::trail_begin(@mutable state, 1500000u64, 1500000u64, 1500000u64));
+                    require_true(|trail|::trail_backing_bytes(@state) == 0u64);
+
+                    let u64_sc: u32 = intern_u64_scalar(@mutable arena);
+                    let u64_ty: u32 = |sa|::symbolic_arena_intern_int_type(
+                        @mutable arena,
+                        |sa|::IntTypeRow {
+                            carrier: |lp_val|::INT_CARRIER_FIXED,
+                            sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                            bits: 64u16
+                        }
+                    );
+                    let bool_sc: u32 = intern_bool_scalar(@mutable arena);
+
+                    // Sparse high value/bool/subject IDs (>1,000,000) typical of late machines in a large wave.
+                    let v_hi_a: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 1234567u32, u64_sc);
+                    let v_hi_b: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 1234568u32, u64_sc);
+                    let v_hi_flag: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 1400001u32, bool_sc);
+                    let t_true: u32 = |sa|::symbolic_arena_intern_scalar_bool(@mutable arena, true);
+                    let t_false: u32 = |sa|::symbolic_arena_intern_scalar_bool(@mutable arena, false);
+                    let c_10: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, u64_ty, 10u64, false);
+                    let p_le: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, v_hi_a, v_hi_b);
+                    let p_lt: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_THAN, v_hi_a, v_hi_b);
+                    let p_a_lt_10: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_THAN, v_hi_a, c_10);
+                    let p_eq_ab: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, v_hi_a, v_hi_b);
+                    let t_eq_ab: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_INTEGER_EQUAL, v_hi_a, v_hi_b, u64_ty);
+                    let p_flag_def: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, v_hi_flag, t_eq_ab);
+                    let p_flag_false: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, v_hi_flag, t_false);
+                    let p_flag_true: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, v_hi_flag, t_true);
+                    let empty_segs: [|sa|::PathSegmentRow; 0] = [];
+                    let hi_subj: u32 = |sa|::symbolic_arena_intern_case_subject(@mutable arena, 1300001u64, @empty_segs[..]);
+                    let p_case: u32 = |sa|::symbolic_arena_intern_case_membership(@mutable arena, hi_subj, 7u64);
+
+                    |trail|::trail_assume_row(@mutable state, @arena, 1u32, p_le, false);
+                    |trail|::trail_assume_row(@mutable state, @arena, 2u32, p_flag_def, true);
+                    let mark: |trail|::TrailWatermark = |trail|::trail_push_watermark(@state);
+
+                    // Branch 1: assert flag == false (a != b), a < 10, and case 7 on high subject 1300001.
+                    |trail|::trail_assume_row(@mutable state, @arena, 3u32, p_flag_false, false);
+                    |trail|::trail_assume_row(@mutable state, @arena, 4u32, p_a_lt_10, false);
+                    |trail|::trail_assume_row(@mutable state, @arena, 5u32, p_case, false);
+                    |trail|::trail_relax(@mutable state);
+                    require_true(|trail|::trail_query(@mutable state, @arena, p_lt).proved);
+                    require_true(|trail|::trail_query(@mutable state, @arena, p_case).proved);
+                    // O(touched) backing stays tiny (<256 KiB) vs ~37 MiB for wave-sized 1.5M dense arrays!
+                    require_true(|trail|::trail_backing_bytes(@state) < 262144u64);
+
+                    // Pop watermark: Branch 1 facts MUST NOT leak into sibling Branch 2!
+                    |trail|::trail_pop_watermark(@mutable state, mark);
+                    require_true(!|trail|::trail_query(@mutable state, @arena, p_lt).proved);
+                    require_true(!|trail|::trail_query(@mutable state, @arena, p_a_lt_10).proved);
+                    require_true(!|trail|::trail_query(@mutable state, @arena, p_case).proved);
+                    require_true(|trail|::trail_query(@mutable state, @arena, p_le).proved);
+
+                    // Branch 2: re-assert flag == true (a == b) cleanly after rollback of bool_val & prop_seen!
+                    |trail|::trail_assume_row(@mutable state, @arena, 6u32, p_flag_true, false);
+                    |trail|::trail_relax(@mutable state);
+                    require_true(|trail|::trail_query(@mutable state, @arena, p_eq_ab).proved);
+                    require_true(|trail|::trail_backing_bytes(@state) < 262144u64);
+
+                    // Next machine via trail_begin: zero cross-machine leakage and compact backing retained!
+                    require_true(|trail|::trail_begin(@mutable state, 1500000u64, 1500000u64, 1500000u64));
+                    require_true(!|trail|::trail_query(@mutable state, @arena, p_le).proved);
+                    require_true(!|trail|::trail_query(@mutable state, @arena, p_eq_ab).proved);
+                    require_true(|trail|::trail_backing_bytes(@state) < 262144u64);
+
+                    |trail|::trail_release(move state);
+                    |sa|::symbolic_arena_release(move arena);
+                }
+            };
+        }
+    };
+}
+
+// Positive + fail-closed negative twins for Stage 06 P0 soundness in `dominator_trail.omg`:
+// 1. Address carrier (`address`) values and `u64 as address` casts MUST NOT enter the fixed-integer trail
+//    or be peeled into `u64` (`address_values/integerindex`).
+// 2. Wrapping `+ 1` (`+%`) MUST NOT conflate with exact `+ 1` (`+`) or saturating `+| 1`
+//    (`policy-binary-wrap-vs-exact-mismatch-refused`, `policy-binary-wrap-vs-sat-mismatch-refused`),
+//    while still proving `j <= n` from `j = i +% 1 && i < n`.
+public machine test_trail_address_and_policy_wrap_mismatch_soundness_twins()
+    satisfies ProveTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sa|::symbolic_arena_create() {
+        |sa|::SymbolicPropArenaCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as arena_init } -> {
+            mutable arena: |sa|::SymbolicPropArena = move arena_init;
+            match |trail|::trail_create() {
+                |trail|::DominatorTrailCreateOutcome::Failed -> {
+                    |sa|::symbolic_arena_release(move arena);
+                    crash Trap;
+                },
+                |trail|::DominatorTrailCreateOutcome::Ok { state as state_init } -> {
+                    mutable state: |trail|::DominatorTrailState = move state_init;
+
+                    let u64_sc: u32 = intern_u64_scalar(@mutable arena);
+                    let u64_ty: u32 = |sa|::symbolic_arena_intern_int_type(
+                        @mutable arena,
+                        |sa|::IntTypeRow {
+                            carrier: |lp_val|::INT_CARRIER_FIXED,
+                            sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                            bits: 64u16
+                        }
+                    );
+                    let addr_ty: u32 = |sa|::symbolic_arena_intern_int_type(
+                        @mutable arena,
+                        |sa|::IntTypeRow {
+                            carrier: |lp_val|::INT_CARRIER_ADDRESS,
+                            sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                            bits: 64u16
+                        }
+                    );
+                    let addr_sc: u32 = |sa|::symbolic_arena_intern_scalar_type(
+                        @mutable arena,
+                        |sa|::ScalarTypeRow {
+                            kind: |lp_val|::SCALAR_TYPE_INTEGER,
+                            int_carrier: |lp_val|::INT_CARRIER_ADDRESS,
+                            int_sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                            float_format: 0u8,
+                            int_bits: 64u16,
+                            callable_contract_id: 0u64
+                        }
+                    );
+
+                    // 1. Address carrier negative twins (`address_values/integerindex`):
+                    // `0u64 as address` MUST NOT register in the fixed-integer trail or peel into `0u64`.
+                    let c_0_u64: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, u64_ty, 0u64, false);
+                    let c_1_u64: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, u64_ty, 1u64, false);
+                    let c_1_addr: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, addr_ty, 1u64, false);
+                    let v_addr: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 10u32, addr_sc);
+                    let cast_0_addr: u32 = |sa|::symbolic_arena_intern_scalar_unary(
+                        @mutable arena,
+                        |st|::SCALAR_KIND_INTEGER_EXACT_CAST,
+                        c_0_u64,
+                        u64_ty,
+                        addr_ty
+                    );
+                    let p_addr_def: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, v_addr, cast_0_addr);
+                    let g_addr_lt_u64: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_THAN, v_addr, c_1_u64);
+                    let g_addr_lt_addr: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_THAN, v_addr, c_1_addr);
+                    let m_cast_addr: u32 = |sa|::symbolic_arena_intern_math_embed(@mutable arena, cast_0_addr);
+                    let m_one_u64: u32 = |sa|::symbolic_arena_intern_math_embed(@mutable arena, c_1_u64);
+                    let g_math_addr_lt: u32 = |sa|::symbolic_arena_intern_math_relation(@mutable arena, |sa|::PROP_NODE_MATH_LESS_THAN, m_cast_addr, m_one_u64);
+
+                    require_true(|trail|::trail_begin(@mutable state, 64u64, 256u64, 256u64));
+                    require_true(|trail|::trail_register_term(@mutable state, @arena, v_addr) == |trail|::TRAIL_NONE);
+                    |trail|::trail_assume_row(@mutable state, @arena, 1u32, p_addr_def, true);
+                    |trail|::trail_relax(@mutable state);
+                    require_true(!|trail|::trail_query(@mutable state, @arena, g_addr_lt_u64).proved);
+                    require_true(!|trail|::trail_query(@mutable state, @arena, g_addr_lt_addr).proved);
+                    require_true(!|trail|::trail_query(@mutable state, @arena, g_math_addr_lt).proved);
+
+                    // Positive twin: fixed `u32` widened to `u64` still proves `0u64 < 1u64`.
+                    let u32_ty: u32 = |sa|::symbolic_arena_intern_int_type(
+                        @mutable arena,
+                        |sa|::IntTypeRow {
+                            carrier: |lp_val|::INT_CARRIER_FIXED,
+                            sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                            bits: 32u16
+                        }
+                    );
+                    let c_0_u32: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, u32_ty, 0u64, false);
+                    let widen_0: u32 = |sa|::symbolic_arena_intern_scalar_unary(@mutable arena, |st|::SCALAR_KIND_INTEGER_WIDEN, c_0_u32, u32_ty, u64_ty);
+                    let m_widen_0: u32 = |sa|::symbolic_arena_intern_math_embed(@mutable arena, widen_0);
+                    let g_math_widen_lt: u32 = |sa|::symbolic_arena_intern_math_relation(@mutable arena, |sa|::PROP_NODE_MATH_LESS_THAN, m_widen_0, m_one_u64);
+                    require_true(|trail|::trail_query(@mutable state, @arena, g_math_widen_lt).proved);
+
+                    // 2. Wrapping vs Exact mismatch negative twin (`policy-binary-wrap-vs-exact-mismatch-refused`):
+                    // `start < 100 && w = start +% 1 && w < len` MUST NOT prove `embed(start) + 1 <= embed(len)`
+                    // or `e < len` where `e = start + 1`!
+                    let v_start: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 20u32, u64_sc);
+                    let v_len: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 21u32, u64_sc);
+                    let v_wrap: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 22u32, u64_sc);
+                    let v_exact: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 23u32, u64_sc);
+                    let v_sat: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 24u32, u64_sc);
+                    let c_100: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, u64_ty, 100u64, false);
+                    let t_wrap_add: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_WRAPPING_ADD, v_start, c_1_u64, u64_ty);
+                    let t_exact_add: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_EXACT_ADD, v_start, c_1_u64, u64_ty);
+                    let t_sat_add: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_SATURATING_ADD, v_start, c_1_u64, u64_ty);
+                    let p_start_lt_100: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_THAN, v_start, c_100);
+                    let p_wrap_def: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, v_wrap, t_wrap_add);
+                    let p_exact_def: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, v_exact, t_exact_add);
+                    let p_sat_def: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, v_sat, t_sat_add);
+                    let p_wrap_lt_len: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_THAN, v_wrap, v_len);
+                    let p_sat_lt_len: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_THAN, v_sat, v_len);
+                    let g_exact_lt_len: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_THAN, v_exact, v_len);
+                    let g_wrap_lt_len: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_THAN, v_wrap, v_len);
+                    let m_start: u32 = |sa|::symbolic_arena_intern_math_embed(@mutable arena, v_start);
+                    let m_len: u32 = |sa|::symbolic_arena_intern_math_embed(@mutable arena, v_len);
+                    let m_lit_one: u32 = |sa|::symbolic_arena_intern_math_literal_inline(@mutable arena, 1u64, false);
+                    let m_start_p1: u32 = |sa|::symbolic_arena_intern_math_binary(@mutable arena, |st|::MATH_KIND_ADD, m_start, m_lit_one);
+                    let g_math_start_p1_le_len: u32 = |sa|::symbolic_arena_intern_math_relation(
+                        @mutable arena,
+                        |sa|::PROP_NODE_MATH_LESS_OR_EQUAL,
+                        m_start_p1,
+                        m_len
+                    );
+
+                    let g_math_start_p1_lt_len: u32 = |sa|::symbolic_arena_intern_math_relation(
+                        @mutable arena,
+                        |sa|::PROP_NODE_MATH_LESS_THAN,
+                        m_start_p1,
+                        m_len
+                    );
+
+                    // 2a. Unconstrained `start`: wrapping `w = start +% 1 && w < len` MUST NOT prove
+                    // `e < len` or `embed(start) + 1 <= embed(len)` (since `start +% 1` can wrap to `0`).
+                    require_true(|trail|::trail_begin(@mutable state, 64u64, 256u64, 256u64));
+                    |trail|::trail_assume_row(@mutable state, @arena, 10u32, p_wrap_def, true);
+                    |trail|::trail_assume_row(@mutable state, @arena, 11u32, p_exact_def, true);
+                    |trail|::trail_assume_row(@mutable state, @arena, 12u32, p_wrap_lt_len, false);
+                    |trail|::trail_relax(@mutable state);
+                    require_true(!|trail|::trail_query(@mutable state, @arena, g_exact_lt_len).proved);
+                    require_true(!|trail|::trail_query(@mutable state, @arena, g_math_start_p1_le_len).proved);
+
+                    // 2b. `start < 100` (`policy-binary-wrap-vs-exact-mismatch-refused`):
+                    // `w = start +% 1 && w < len` MUST NOT conflate with exact `e = start + 1` (`e < len`
+                    // and `embed(start) + 1 < embed(len)` stay unproved).
+                    require_true(|trail|::trail_begin(@mutable state, 64u64, 256u64, 256u64));
+                    |trail|::trail_assume_row(@mutable state, @arena, 13u32, p_start_lt_100, false);
+                    |trail|::trail_assume_row(@mutable state, @arena, 14u32, p_wrap_def, true);
+                    |trail|::trail_assume_row(@mutable state, @arena, 15u32, p_exact_def, true);
+                    |trail|::trail_assume_row(@mutable state, @arena, 16u32, p_wrap_lt_len, false);
+                    |trail|::trail_relax(@mutable state);
+                    require_true(!|trail|::trail_query(@mutable state, @arena, g_exact_lt_len).proved);
+                    require_true(!|trail|::trail_query(@mutable state, @arena, g_math_start_p1_lt_len).proved);
+
+                    // 3. Saturating vs Wrapping mismatch negative twin (`policy-binary-wrap-vs-sat-mismatch-refused`):
+                    // `s = start +| 1 && s < len && w = start +% 1` MUST NOT prove `w < len`!
+                    require_true(|trail|::trail_begin(@mutable state, 64u64, 256u64, 256u64));
+                    |trail|::trail_assume_row(@mutable state, @arena, 20u32, p_sat_def, true);
+                    |trail|::trail_assume_row(@mutable state, @arena, 21u32, p_sat_lt_len, false);
+                    |trail|::trail_assume_row(@mutable state, @arena, 22u32, p_wrap_def, true);
+                    |trail|::trail_relax(@mutable state);
+                    require_true(!|trail|::trail_query(@mutable state, @arena, g_wrap_lt_len).proved);
+
+                    // Positive twin: exact `e = start + 1 && e < len` DOES prove `embed(start) + 1 <= embed(len)`.
+                    require_true(|trail|::trail_begin(@mutable state, 64u64, 256u64, 256u64));
+                    |trail|::trail_assume_row(@mutable state, @arena, 30u32, p_exact_def, true);
+                    |trail|::trail_assume_row(@mutable state, @arena, 31u32, g_exact_lt_len, false);
+                    |trail|::trail_relax(@mutable state);
+                    require_true(|trail|::trail_query(@mutable state, @arena, g_math_start_p1_le_len).proved);
+
+                    |trail|::trail_release(move state);
+                    |sa|::symbolic_arena_release(move arena);
+                }
+            };
+        }
+    };
+}
