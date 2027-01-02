@@ -796,3 +796,136 @@ asm machine drain(
 ";
     assert_formats_to(input, expected);
 }
+
+#[test]
+fn trims_trailing_horizontal_whitespace_in_line_comments_without_mismatch() {
+    let input = "// lead  \t\nmachine f() { // after brace   \n    // note \n    let x: u8 = 1; // trailing\t \r\n}\n// eof   \n";
+    let expected = "// lead\nmachine f() { // after brace\n    // note\n    let x: u8 = 1; // trailing\n}\n// eof\n";
+    assert_formats_to(input, expected);
+
+    // Block comments preserve their internal whitespace untouched.
+    let block_input = "machine f() {\n    let x: u8 = /* keep   spaces */ 1;\n}\n";
+    assert_formats_to(block_input, block_input);
+}
+
+#[test]
+fn preserves_singleton_positional_pattern_comma_in_bindings_and_contract_matches() {
+    let binding_input = "machine f(p: P, pair: Pair) -> u8 {\n    let (x,) = p;\n    let (a, b,) = pair;\n    let z: u8 = (x);\n    let sum: u8 = add(a, b,);\n    z + sum\n}\n";
+    let binding_expected = "machine f(\n    p: P,\n    pair: Pair\n) -> u8 {\n    let (x,) = p;\n    let (a, b) = pair;\n    let z: u8 = (x);\n    let sum: u8 = add(a, b);\n    z + sum\n}\n";
+    assert_formats_to(binding_input, binding_expected);
+
+    fn normalize_syntax_debug(debug: String) -> String {
+        let mut normalized = String::with_capacity(debug.len());
+        let bytes = debug.as_bytes();
+        let mut index = 0usize;
+        while index < bytes.len() {
+            if debug[index..].starts_with("Span { start: ")
+                || debug[index..].starts_with("CompactSourceSpan { start: ")
+            {
+                let brace_end = debug[index..].find('}').map(|offset| index + offset + 1);
+                if let Some(end) = brace_end {
+                    normalized.push_str("Span { .. }");
+                    index = end;
+                    continue;
+                }
+            }
+            if debug[index..].starts_with("generation: ") {
+                normalized.push_str("generation: _");
+                index += "generation: ".len();
+                while index < bytes.len() && bytes[index].is_ascii_digit() {
+                    index += 1;
+                }
+                continue;
+            }
+            let ch = debug[index..].chars().next().unwrap();
+            normalized.push(ch);
+            index += ch.len_utf8();
+        }
+        normalized
+    }
+
+    let binding_before = source_syntax::parse_text(binding_input).expect("binding input parses");
+    let binding_after =
+        source_syntax::parse_text(binding_expected).expect("formatted binding parses");
+    let binding_before_debug = normalize_syntax_debug(format!("{:?}", binding_before.syntax));
+    let binding_after_debug = normalize_syntax_debug(format!("{:?}", binding_after.syntax));
+    assert!(
+        binding_after_debug.contains("role: RecordPattern")
+            && binding_after_debug.contains("selector: Position(0)")
+            && binding_after_debug.contains("selector: Position(1)"),
+        "expected positional record patterns in binding AST"
+    );
+    assert_eq!(
+        binding_before_debug, binding_after_debug,
+        "formatting must preserve positional binding pattern structure"
+    );
+
+    let contract_input = "machine f(p: P) ensures match p { (x,) -> x } { }\n";
+    let contract_expected = "\
+machine f(
+    p: P
+)
+    ensures match p { (x,) -> x }
+{
+}
+";
+    assert_formats_to(contract_input, contract_expected);
+
+    let contract_before = source_syntax::parse_text(contract_input).expect("contract input parses");
+    let contract_after =
+        source_syntax::parse_text(contract_expected).expect("formatted contract parses");
+    let contract_before_debug = normalize_syntax_debug(format!("{:?}", contract_before.syntax));
+    let contract_after_debug = normalize_syntax_debug(format!("{:?}", contract_after.syntax));
+    assert!(
+        contract_after_debug.contains("Destructure(TableDestructurePattern")
+            && contract_after_debug.contains("selector: Position(0)"),
+        "expected positional destructure pattern in ensures match arm"
+    );
+    assert_eq!(
+        contract_before_debug, contract_after_debug,
+        "formatting must preserve contract match pattern structure"
+    );
+
+    // Multiline singleton positional pattern with internal comment also keeps its comma.
+    let multiline_pattern_input = "machine f(\n    p: P\n) -> u8 {\n    let (\n        // field\n        x,\n    ) = p;\n    x\n}\n";
+    assert_formats_to(multiline_pattern_input, multiline_pattern_input);
+}
+
+#[test]
+fn formats_block_comments_at_block_boundaries_idempotently_on_first_pass() {
+    let before_first_stmt = "machine f() {/* c */ x = 1;}\n";
+    let before_first_stmt_expected = "\
+machine f() {
+    /* c */
+    x = 1;
+}
+";
+    assert_formats_to(before_first_stmt, before_first_stmt_expected);
+
+    let before_close_brace = "machine f() { x = 1; /* c */ }\n";
+    let before_close_brace_expected = "\
+machine f() {
+    x = 1;
+    /* c */
+}
+";
+    assert_formats_to(before_close_brace, before_close_brace_expected);
+
+    let between_statements = "machine f() { x = 1; /* c */ y = 2; }\n";
+    let between_statements_expected = "\
+machine f() {
+    x = 1;
+    /* c */
+    y = 2;
+}
+";
+    assert_formats_to(between_statements, between_statements_expected);
+
+    let empty_body_comment = "machine f() { /* c */ }\n";
+    let empty_body_comment_expected = "\
+machine f() {
+    /* c */
+}
+";
+    assert_formats_to(empty_body_comment, empty_body_comment_expected);
+}

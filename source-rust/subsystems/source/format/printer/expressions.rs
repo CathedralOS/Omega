@@ -115,13 +115,7 @@ impl<'a> Printer<'a> {
                 indent + self.rules.indent_width,
             );
         }
-        self.emit_leading_comments_and_blank_lines(
-            close_brace_index,
-            indent + self.rules.indent_width,
-            false,
-        );
-        self.start_line(indent);
-        self.emit_token_text(close_brace_index);
+        self.emit_closing_delimiter(close_brace_index, indent + self.rules.indent_width, indent);
         // Caller owns `close_brace_index.trailing_comment`.
         close_brace_index + 1
     }
@@ -241,6 +235,7 @@ impl<'a> Printer<'a> {
                 arm_limit_token_index,
                 following_comma_token_index,
                 is_last_arm,
+                false,
                 indent,
             );
             self.push_newline();
@@ -278,13 +273,7 @@ impl<'a> Printer<'a> {
                 BlockKind::MachineBody,
             );
         }
-        self.emit_leading_comments_and_blank_lines(
-            close_brace_index,
-            indent + self.rules.indent_width,
-            false,
-        );
-        self.start_line(indent);
-        self.emit_token_text(close_brace_index);
+        self.emit_closing_delimiter(close_brace_index, indent + self.rules.indent_width, indent);
     }
 
     // Assembly instructions include their semicolon when present. A final
@@ -664,13 +653,12 @@ impl<'a> Printer<'a> {
                 item_end_token_index,
                 following_comma_token_index,
                 is_last_item,
+                false,
                 item_indent,
             );
             self.push_newline();
         }
-        self.emit_leading_comments_and_blank_lines(close_bracket_index, item_indent, false);
-        self.start_line(indent);
-        self.emit_token_text(close_bracket_index);
+        self.emit_closing_delimiter(close_bracket_index, item_indent, indent);
         self.scratch_item_token_ranges
             .truncate(first_item_range_index);
     }
@@ -831,13 +819,12 @@ impl<'a> Printer<'a> {
                 item_end_token_index,
                 following_comma_token_index,
                 is_last_item,
+                false,
                 item_indent,
             );
             self.push_newline();
         }
-        self.emit_leading_comments_and_blank_lines(close_brace_index, item_indent, false);
-        self.start_line(indent);
-        self.emit_token_text(close_brace_index);
+        self.emit_closing_delimiter(close_brace_index, item_indent, indent);
         self.scratch_item_token_ranges
             .truncate(first_item_range_index);
     }
@@ -851,6 +838,7 @@ impl<'a> Printer<'a> {
         let first_item_range_index = self.scratch_item_token_ranges.len();
         self.collect_comma_separated_item_ranges(open_paren_index + 1, close_paren_index);
         let item_range_limit_index = self.scratch_item_token_ranges.len();
+        let preserve_singleton_comma = item_range_limit_index - first_item_range_index == 1;
         let inline_width_bytes =
             self.measure_inline_byte_width(open_paren_index, close_paren_index + 1);
         let has_internal_comments =
@@ -871,6 +859,7 @@ impl<'a> Printer<'a> {
                 self.format_inline_tokens(item_start_token_index, item_end_token_index, indent);
                 if let Some(comma_index) = following_comma_token_index
                     && (item_range_index + 1 < item_range_limit_index
+                        || preserve_singleton_comma
                         || !matches!(self.rules.trailing_comma, TrailingComma::Never))
                 {
                     self.emit_token_text(comma_index);
@@ -920,13 +909,12 @@ impl<'a> Printer<'a> {
                 item_end_token_index,
                 following_comma_token_index,
                 is_last_item,
+                preserve_singleton_comma,
                 item_indent,
             );
             self.push_newline();
         }
-        self.emit_leading_comments_and_blank_lines(close_paren_index, item_indent, false);
-        self.start_line(indent);
-        self.emit_token_text(close_paren_index);
+        self.emit_closing_delimiter(close_paren_index, item_indent, indent);
         self.scratch_item_token_ranges
             .truncate(first_item_range_index);
     }

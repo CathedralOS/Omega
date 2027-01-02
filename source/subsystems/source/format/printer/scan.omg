@@ -1290,21 +1290,45 @@ public machine has_top_level_ident(
 
 // Returns `idx + 1` (1-based) of first top-level `{` or `;` in `start..end`, else `0`.
 public machine find_decl_body_or_semi(
+    source: @[u8],
     tokens: @[|stream|::CodeToken],
     delim_match: @[u32],
     start: u64,
     end: u64
 ) -> u64 {
     transition start < end {
-        true -> scan_flat(tokens, delim_match, start, end),
+        true -> scan_flat(source, tokens, delim_match, start, start, end, false),
         _ -> 0
     }
 
+    machine is_header_clause_brace_continuation(
+        source: @[u8],
+        tokens: @[|stream|::CodeToken],
+        token_index: u64
+    ) -> bool8 {
+        let outcome: bool8 = match token_index < tokens.length {
+            true -> {
+                let kind: u8 = tokens[token_index].kind;
+                let kw_in: [u8; 2] = "in";
+                kind == |stream|::FK_SEMI || kind == |stream|::FK_COMMA || kind == |stream|::FK_DOT || kind == |stream|::FK_LBRACKET || kind == |stream|::FK_EQ2
+                    || kind == |stream|::FK_NEQ || kind == |stream|::FK_LT || kind == |stream|::FK_LE || kind == |stream|::FK_GT || kind == |stream|::FK_GE
+                    || kind == |stream|::FK_AMP2 || kind == |stream|::FK_PIPE2 || kind == |stream|::FK_PLUS || kind == |stream|::FK_MINUS || kind == |stream|::FK_STAR
+                    || kind == |stream|::FK_SLASH || kind == |stream|::FK_PERCENT || kind == |stream|::FK_AMP || kind == |stream|::FK_PIPE || kind == |stream|::FK_CARET
+                    || kind == |stream|::FK_KW_AS || (kind == |stream|::FK_IDENT && is_ident(source, tokens, token_index, @kw_in[..]))
+            },
+            _ -> false
+        };
+        outcome
+    }
+
     machine scan_flat(
+        source: @[u8],
         tokens: @[|stream|::CodeToken],
         delim_match: @[u32],
+        decl_start: u64,
         token_index: u64,
-        end: u64
+        end: u64,
+        pending_control_brace: bool8
     ) -> u64
         requires token_index <= end
         terminates by end - token_index
@@ -1313,15 +1337,34 @@ public machine find_decl_body_or_semi(
             true -> {
                 let kind: u8 = tokens[token_index].kind;
                 match {
-                    (kind == |stream|::FK_LBRACE || kind == |stream|::FK_SEMI) && token_index < 4294967294u64 -> token_index + 1,
+                    kind == |stream|::FK_SEMI && token_index < 4294967294u64 -> token_index + 1,
+                    kind == |stream|::FK_LBRACE && token_index < 4294967294u64 -> {
+                        let matched_end: u64 = find_matching_delim(delim_match, token_index, end);
+                        let preceded_by_arrow: bool8 = token_index > decl_start && tok_kind(tokens, token_index - 1) == |stream|::FK_ARROW;
+                        let followed_by_cont: bool8 = matched_end > token_index && matched_end < end && is_header_clause_brace_continuation(
+                            source,
+                            tokens,
+                            matched_end
+                        );
+                        let skip_brace: bool8 = matched_end > token_index && matched_end <= end && end - matched_end < end - token_index && (pending_control_brace
+                            || preceded_by_arrow || followed_by_cont);
+                        match skip_brace {
+                            true -> scan_flat(source, tokens, delim_match, decl_start, matched_end, end, false),
+                            _ -> token_index + 1
+                        }
+                    },
+                    kind == |stream|::FK_KW_MATCH || kind == |stream|::FK_KW_TRANSITION ->
+                        scan_flat(source, tokens, delim_match, decl_start, token_index + 1, end, true),
                     kind == |stream|::FK_LPAREN || kind == |stream|::FK_LBRACKET -> {
                         let matched_end: u64 = find_matching_delim(delim_match, token_index, end);
                         match matched_end > token_index && matched_end <= end && end - matched_end < end - token_index {
-                            true -> scan_flat(tokens, delim_match, matched_end, end),
+                            true -> scan_flat(source, tokens, delim_match, decl_start, matched_end, end, pending_control_brace),
                             _ ->
                                 scan_decl_body_or_semi(
+                                    source,
                                     tokens,
                                     delim_match,
+                                    decl_start,
                                     token_index + 1,
                                     end,
                                     match kind == |stream|::FK_LPAREN {
@@ -1332,13 +1375,14 @@ public machine find_decl_body_or_semi(
                                         true -> 1,
                                         _ -> 0
                                     },
-                                    0
+                                    0,
+                                    pending_control_brace
                                 )
                         }
                     },
                     kind == |stream|::FK_RPAREN || kind == |stream|::FK_RBRACKET || kind == |stream|::FK_RBRACE ->
-                        scan_flat(tokens, delim_match, token_index + 1, end),
-                    _ -> scan_flat(tokens, delim_match, token_index + 1, end)
+                        scan_flat(source, tokens, delim_match, decl_start, token_index + 1, end, pending_control_brace),
+                    _ -> scan_flat(source, tokens, delim_match, decl_start, token_index + 1, end, pending_control_brace)
                 }
             },
             _ -> 0
@@ -1347,13 +1391,16 @@ public machine find_decl_body_or_semi(
     }
 
     machine scan_decl_body_or_semi(
+        source: @[u8],
         tokens: @[|stream|::CodeToken],
         delim_match: @[u32],
+        decl_start: u64,
         token_index: u64,
         end: u64,
         paren: u64,
         bracket: u64,
-        brace: u64
+        brace: u64,
+        pending_control_brace: bool8
     ) -> u64
         requires token_index <= end
         terminates by end - token_index
@@ -1362,98 +1409,150 @@ public machine find_decl_body_or_semi(
             true -> {
                 let kind: u8 = tokens[token_index].kind;
                 let flat: bool8 = paren == 0 && bracket == 0 && brace == 0;
-                match flat && (kind == |stream|::FK_LBRACE || kind == |stream|::FK_SEMI) && token_index < 4294967294u64 {
+                match flat && kind == |stream|::FK_SEMI && token_index < 4294967294u64 {
                     true -> (token_index + 1),
-                    _ -> {
-                        let is_open: bool8 = kind == |stream|::FK_LPAREN || kind == |stream|::FK_LBRACKET;
-                        let matched_end: u64 = match is_open && flat {
-                            true -> find_matching_delim(delim_match, token_index, end),
-                            _ -> 0
-                        };
-                        match {
-                            matched_end > token_index && matched_end <= end && end - matched_end < end - token_index ->
-                                scan_flat(tokens, delim_match, matched_end, end),
-                            kind == |stream|::FK_LPAREN ->
-                                scan_decl_body_or_semi(
+                    _ ->
+                        match flat && kind == |stream|::FK_LBRACE && token_index < 4294967294u64 {
+                            true -> {
+                                let matched_end: u64 = find_matching_delim(delim_match, token_index, end);
+                                let preceded_by_arrow: bool8 = token_index > decl_start && tok_kind(tokens, token_index - 1) == |stream|::FK_ARROW;
+                                let followed_by_cont: bool8 = matched_end > token_index && matched_end < end && is_header_clause_brace_continuation(
+                                    source,
                                     tokens,
-                                    delim_match,
-                                    token_index + 1,
-                                    end,
-                                    match paren < 1024 {
-                                        true -> paren + 1,
-                                        _ -> paren
-                                    },
-                                    bracket,
-                                    brace
-                                ),
-                            kind == |stream|::FK_RPAREN ->
-                                scan_decl_body_or_semi(
-                                    tokens,
-                                    delim_match,
-                                    token_index + 1,
-                                    end,
-                                    match paren > 0 {
-                                        true -> paren - 1,
-                                        _ -> 0
-                                    },
-                                    bracket,
-                                    brace
-                                ),
-                            kind == |stream|::FK_LBRACKET ->
-                                scan_decl_body_or_semi(
-                                    tokens,
-                                    delim_match,
-                                    token_index + 1,
-                                    end,
-                                    paren,
-                                    match bracket < 1024 {
-                                        true -> bracket + 1,
-                                        _ -> bracket
-                                    },
-                                    brace
-                                ),
-                            kind == |stream|::FK_RBRACKET ->
-                                scan_decl_body_or_semi(
-                                    tokens,
-                                    delim_match,
-                                    token_index + 1,
-                                    end,
-                                    paren,
-                                    match bracket > 0 {
-                                        true -> bracket - 1,
-                                        _ -> 0
-                                    },
-                                    brace
-                                ),
-                            kind == |stream|::FK_LBRACE ->
-                                scan_decl_body_or_semi(
-                                    tokens,
-                                    delim_match,
-                                    token_index + 1,
-                                    end,
-                                    paren,
-                                    bracket,
-                                    match brace < 1024 {
-                                        true -> brace + 1,
-                                        _ -> brace
-                                    }
-                                ),
-                            kind == |stream|::FK_RBRACE ->
-                                scan_decl_body_or_semi(
-                                    tokens,
-                                    delim_match,
-                                    token_index + 1,
-                                    end,
-                                    paren,
-                                    bracket,
-                                    match brace > 0 {
-                                        true -> brace - 1,
-                                        _ -> 0
-                                    }
-                                ),
-                            _ -> scan_decl_body_or_semi(tokens, delim_match, token_index + 1, end, paren, bracket, brace)
+                                    matched_end
+                                );
+                                let skip_brace: bool8 = matched_end > token_index && matched_end <= end && end - matched_end < end - token_index
+                                    && (pending_control_brace || preceded_by_arrow || followed_by_cont);
+                                match skip_brace {
+                                    true -> scan_flat(source, tokens, delim_match, decl_start, matched_end, end, false),
+                                    _ -> (token_index + 1)
+                                }
+                            },
+                            _ -> {
+                                let next_pending: bool8 = match flat && (kind == |stream|::FK_KW_MATCH || kind == |stream|::FK_KW_TRANSITION) {
+                                    true -> true,
+                                    _ -> pending_control_brace
+                                };
+                                let is_open: bool8 = kind == |stream|::FK_LPAREN || kind == |stream|::FK_LBRACKET;
+                                let matched_end: u64 = match is_open && flat {
+                                    true -> find_matching_delim(delim_match, token_index, end),
+                                    _ -> 0
+                                };
+                                match {
+                                    matched_end > token_index && matched_end <= end && end - matched_end < end - token_index ->
+                                        scan_flat(source, tokens, delim_match, decl_start, matched_end, end, next_pending),
+                                    kind == |stream|::FK_LPAREN ->
+                                        scan_decl_body_or_semi(
+                                            source,
+                                            tokens,
+                                            delim_match,
+                                            decl_start,
+                                            token_index + 1,
+                                            end,
+                                            match paren < 1024 {
+                                                true -> paren + 1,
+                                                _ -> paren
+                                            },
+                                            bracket,
+                                            brace,
+                                            next_pending
+                                        ),
+                                    kind == |stream|::FK_RPAREN ->
+                                        scan_decl_body_or_semi(
+                                            source,
+                                            tokens,
+                                            delim_match,
+                                            decl_start,
+                                            token_index + 1,
+                                            end,
+                                            match paren > 0 {
+                                                true -> paren - 1,
+                                                _ -> 0
+                                            },
+                                            bracket,
+                                            brace,
+                                            next_pending
+                                        ),
+                                    kind == |stream|::FK_LBRACKET ->
+                                        scan_decl_body_or_semi(
+                                            source,
+                                            tokens,
+                                            delim_match,
+                                            decl_start,
+                                            token_index + 1,
+                                            end,
+                                            paren,
+                                            match bracket < 1024 {
+                                                true -> bracket + 1,
+                                                _ -> bracket
+                                            },
+                                            brace,
+                                            next_pending
+                                        ),
+                                    kind == |stream|::FK_RBRACKET ->
+                                        scan_decl_body_or_semi(
+                                            source,
+                                            tokens,
+                                            delim_match,
+                                            decl_start,
+                                            token_index + 1,
+                                            end,
+                                            paren,
+                                            match bracket > 0 {
+                                                true -> bracket - 1,
+                                                _ -> 0
+                                            },
+                                            brace,
+                                            next_pending
+                                        ),
+                                    kind == |stream|::FK_LBRACE ->
+                                        scan_decl_body_or_semi(
+                                            source,
+                                            tokens,
+                                            delim_match,
+                                            decl_start,
+                                            token_index + 1,
+                                            end,
+                                            paren,
+                                            bracket,
+                                            match brace < 1024 {
+                                                true -> brace + 1,
+                                                _ -> brace
+                                            },
+                                            next_pending
+                                        ),
+                                    kind == |stream|::FK_RBRACE ->
+                                        scan_decl_body_or_semi(
+                                            source,
+                                            tokens,
+                                            delim_match,
+                                            decl_start,
+                                            token_index + 1,
+                                            end,
+                                            paren,
+                                            bracket,
+                                            match brace > 0 {
+                                                true -> brace - 1,
+                                                _ -> 0
+                                            },
+                                            next_pending
+                                        ),
+                                    _ ->
+                                        scan_decl_body_or_semi(
+                                            source,
+                                            tokens,
+                                            delim_match,
+                                            decl_start,
+                                            token_index + 1,
+                                            end,
+                                            paren,
+                                            bracket,
+                                            brace,
+                                            next_pending
+                                        )
+                                }
+                            }
                         }
-                    }
                 }
             },
             _ -> 0
@@ -1528,7 +1627,7 @@ public machine is_decl_with_block(
                 after_boundary,
                 @kw_lemma[..]
             );
-            let delim_position: u64 = find_decl_body_or_semi(tokens, delim_match, position, end);
+            let delim_position: u64 = find_decl_body_or_semi(source, tokens, delim_match, position, end);
             let opens_brace: bool8 = delim_position > 0 && tok_kind(tokens, delim_position - 1) == |stream|::FK_LBRACE;
             match {
                 !opens_brace -> false,
@@ -2079,12 +2178,19 @@ public machine split_header_clauses(
                 let flat: bool8 = paren == 0 && bracket == 0 && brace == 0 && angle == 0;
                 let kw_satisfies: [u8; 9] = "satisfies";
                 let kw_terminates: [u8; 10] = "terminates";
+                let kw_ensures: [u8; 7] = "ensures";
                 let is_sat_after_ident: bool8 = |stream|::span_eq_bytes(source, token.start as u64, token.len as u64, @kw_satisfies[..]) && token_index > start
                     && token_index - 1 < tokens.length && tok_kind(tokens, token_index - 1) == |stream|::FK_IDENT;
                 let starts_clause: bool8 = flat && ((kind == |stream|::FK_IDENT && is_machine_clause_keyword(source, token.start as u64, token.len as u64)
                     && !is_sat_after_ident) || kind == |stream|::FK_ARROW);
                 let in_term: bool8 = clause_start < tokens.length && kind == |stream|::FK_ARROW && is_ident(source, tokens, clause_start, @kw_terminates[..]);
-                let do_split: bool8 = starts_clause && !in_term;
+                let in_outcome_ensures: bool8 = clause_start < tokens.length && kind == |stream|::FK_ARROW && is_ident(
+                    source,
+                    tokens,
+                    clause_start,
+                    @kw_ensures[..]
+                ) && token_index + 1 < end && tok_kind(tokens, token_index + 1) == |stream|::FK_LBRACE;
+                let do_split: bool8 = starts_clause && !in_term && !in_outcome_ensures;
                 let push_ok: bool8 = match do_split {
                     true -> push_item(scratch, top, clause_start, token_index, 0),
                     _ -> true
