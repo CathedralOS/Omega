@@ -1,4 +1,4 @@
-use {canonical_native_pipeline}/canonical_native_pipeline.omg as pipeline;
+use {compiler_psi_to_code}/driver/strip_driver.omg as pipeline;
 use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
 use {native_machine_forms}/entry.omg as publication;
 use {system}/virtual_memory/dynamic_buffer.omg;

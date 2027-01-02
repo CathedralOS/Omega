@@ -299,7 +299,7 @@ public machine metadata_memory(
             let relative: @[u8] = @file[root.length..];
             let manifest: bool8 = |support|::pipe_contains("|artifact/publication/build.omg|artifact/codec/build.omg|verify/build.omg|", relative);
             let storage: bool8 = |support|::pipe_contains(
-                "|artifact/publication/metadata_arena.omg|artifact/publication/metadata_fixture_test.omg|artifact/publication/publication_test.omg|artifact/codec/publication/test_publish_storage.omg|verify/verify_arena.omg|",
+                "|artifact/publication/metadata_arena.omg|artifact/publication/metadata_arena_test.omg|artifact/publication/metadata_fixture_test.omg|artifact/publication/publication_test.omg|artifact/codec/publication/test_publish_storage.omg|verify/verify_arena.omg|verify/verify_arena_test.omg|",
                 relative
             );
             let harness: bool8 = |support|::pipe_contains(
@@ -310,6 +310,7 @@ public machine metadata_memory(
                 !has_imported -> manifest,
                 |byte_buffer|::bytes_equal(imported, "virtual_memory/virtual_memory.omg") -> manifest || storage || harness,
                 |byte_buffer|::bytes_equal(imported, "virtual_memory/dynamic_buffer.omg") -> storage,
+                |byte_buffer|::bytes_equal(imported, "virtual_memory/page_run_pool.omg") -> storage,
                 _ -> false
             }
         }

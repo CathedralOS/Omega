@@ -9,9 +9,18 @@ machine build(
     let vm_reach: [BoundaryServiceReference; 1] = [Build::service::<|vm|::OsPageMemory>(builder)];
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../psi/artifact/codec" }), @vm_reach[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psi/artifact/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../foundation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "representations/abstract-operations" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "representations/machine-forms" }));
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "verification/native-pcc-verifier" }), @vm_reach[..]);
     _ = |dependency|::add(
         builder,
         |dependency|::from_source(Source::Path { location: "pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations" }),
+        @vm_reach[..]
+    );
+    _ = |dependency|::add(
+        builder,
+        |dependency|::from_source(Source::Path { location: "pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/admit_pipeline" }),
         @vm_reach[..]
     );
     let system_dep: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });

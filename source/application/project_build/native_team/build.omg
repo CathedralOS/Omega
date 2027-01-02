@@ -18,21 +18,10 @@ public machine build(
 
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @services[..]);
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../hosted/strip-pool" }), @services[..]);
-    _ = |dependency|::add(
-        builder,
-        |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/psi-to-code/driver/canonical_native_pipeline" }),
-        @memory_services[..]
-    );
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/psi-to-code" }), @memory_services[..]);
     _ = |dependency|::add(
         builder,
         |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/psi-to-code/driver/psiart_to_admitted_input" }),
-        @memory_services[..]
-    );
-    _ = |dependency|::add(
-        builder,
-        |dependency|::from_source(Source::Path {
-            location: "../../../subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/admit_pipeline"
-        }),
         @memory_services[..]
     );
     _ = |dependency|::add(

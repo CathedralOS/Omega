@@ -1,0 +1,653 @@
+// Public strip-compilation and multi-core merge driver surface for
+// `compiler_psi_to_code`. Re-exports the canonical native strip API and
+// external-import completion so hosted multi-core drivers do not import
+// private `canonical_native_pipeline` or `admit_native_pipeline` packages.
+
+use {admit_native_pipeline}/external_imports.omg as admission;
+use {canonical_native_pipeline}/canonical_native_pipeline.omg as canonical_native;
+use {canonical_native_pipeline}/components.omg;
+use {canonical_native_pipeline}/provider_checks.omg;
+use {canonical_native_pipeline}/psiart_to_canonical_native.omg as psiart_bridge;
+use {compiler_foundation}/optimization-selections/selections.omg;
+use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
+use {native_machine_forms}/entry.omg as publication;
+use {native_pcc_verifier}/psi_extract.omg as pcc_psi;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
+use {system}/virtual_memory/virtual_memory.omg;
+
+// Opaque handle and workspace aliases (callers pass these through without
+// inspecting private fields directly).
+public data NativeStripPlan = |canonical_native|::NativeStripPlan;
+public data NativeStripWorkerScratch = |canonical_native|::NativeStripWorkerScratch;
+public data CompiledFunctionSlot = |canonical_native|::CompiledFunctionSlot;
+public data NativeStripOutputArena = |canonical_native|::NativeStripOutputArena;
+public data NativeStripMerger = |canonical_native|::NativeStripMerger;
+public data CanonicalNativeWorkspace = |canonical_native|::CanonicalNativeWorkspace;
+public data ExternalImports = |psiart_bridge|::ExternalImports;
+public data PsiartCanonicalNativeWorkspace = |psiart_bridge|::PsiartCanonicalNativeWorkspace;
+public data ExternalImportStorage = |admission|::ExternalImportStorage;
+
+// Public outcome and result records owned by `compiler_psi_to_code` so
+// downstream packages can match variants and read fields without direct
+// dependency authority on private compiler packages.
+public data NativeStripPlanOutcome {
+    case Failed(failed_stage: u8, status_code: u32, refusal_site: u64);
+    case Ready(plan: NativeStripPlan);
+}
+
+public data NativeStripWorkerScratchOutcome {
+    case Failed(failed_stage: u8, status_code: u32);
+    case Ready(scratch: NativeStripWorkerScratch);
+}
+
+public data NativeStripOutputArenaOutcome {
+    case Failed;
+    case Ready(arena: NativeStripOutputArena);
+}
+
+public data NativeStripTotals [copy] {
+    operations: u64;
+    instructions: u64;
+    registers: u64;
+    frames: u64;
+    arguments: u64;
+    encoded_instructions: u64;
+    text_length: u64;
+}
+
+public data NativeStripResult [copy] {
+    ok: bool8;
+    failed_stage: u8;
+    status_code: u32;
+    refusal_site: u64;
+    compiled_functions: u64;
+    totals: NativeStripTotals;
+}
+
+public data NativeStripMergerOutcome {
+    case Failed(failed_stage: u8, status_code: u32);
+    case Ready(merger: NativeStripMerger);
+}
+
+public data NativeStripAbsorbOutcome [copy] {
+    ok: bool8;
+    failed_stage: u8;
+    status_code: u32;
+    refusal_site: u64;
+    merged_functions: u64;
+}
+
+public data StageValidatorVerdicts [copy] {
+    available: bool8;
+    available_target_op: bool8;
+    available_fixed_frame: bool8;
+    available_fact_transport: bool8;
+    object_binding_ok: bool8;
+    object_binding_error: u8;
+    requested_mask: u8;
+    executed_mask: u8;
+    root_target_op_ok: bool8;
+    root_fixed_frame_ok: bool8;
+    root_fact_transport_ok: bool8;
+    target_op_error_code: u8;
+    fixed_frame_error_code: u8;
+    fact_transport_error_code: u8;
+    checked_target_op_bodies: u64;
+    checked_fixed_frame_bodies: u64;
+    checked_fact_transport_bodies: u64;
+}
+
+public data CanonicalNativeResult [copy] {
+    admitted: bool8;
+    failed_stage: u8;
+    status_code: u32;
+    refusal_site: u64;
+    entry_machine_id: u64;
+    machine_count: u64;
+    abstract_operation_count: u64;
+    selected_instruction_count: u64;
+    allocated_vreg_count: u64;
+    total_frame_bytes: u64;
+    encoded_instruction_count: u64;
+    target_profile: u8;
+    object_format: u8;
+    architecture: u8;
+    text_byte_length: u64;
+    text_file_offset: u64;
+    entry_address: u64;
+    image_byte_length: u64;
+    wit_byte_length: u64;
+    program_fingerprint: [u8; 32];
+    pcc_text_byte_length: u64;
+    pcc_witness_byte_length: u64;
+    pcc_verified_functions: u64;
+    pcc_verified_instructions: u64;
+    stage_validators: StageValidatorVerdicts;
+}
+
+public data ExternalImportStorageOutcome {
+    case Failed;
+    case Ok(storage: ExternalImportStorage);
+}
+
+public data WorkspaceSplit<'workspace> {
+    input: @'workspace |abstract_ir|::AdmittedNativeInputProgram;
+    pipeline: @'workspace mutable CanonicalNativeWorkspace;
+}
+
+public const STAGE_NONE: u8 = |canonical_native|::STAGE_NONE;
+public const STAGE_ADMIT: u8 = |canonical_native|::STAGE_ADMIT;
+public const STAGE_SELECT: u8 = |canonical_native|::STAGE_SELECT;
+public const STAGE_EMIT: u8 = |canonical_native|::STAGE_EMIT;
+
+public const EMIT_REFUSAL_BUFFER_TOO_SMALL: u32 = |canonical_native|::EMIT_REFUSAL_BUFFER_TOO_SMALL;
+public const EMIT_REFUSAL_NATIVE_PCC: u32 = |canonical_native|::EMIT_REFUSAL_NATIVE_PCC;
+
+public const BRIDGE_STAGE_DECODE: u8 = |psiart_bridge|::BRIDGE_STAGE_DECODE;
+public const BRIDGE_ERR_INVALID_PSIART: u32 = |psiart_bridge|::BRIDGE_ERR_INVALID_PSIART;
+public const BRIDGE_ERR_UNSUPPORTED_SHAPE: u32 = |psiart_bridge|::BRIDGE_ERR_UNSUPPORTED_SHAPE;
+
+machine result_from_driver(
+    raw: |canonical_native|::CanonicalNativeResult
+) -> CanonicalNativeResult {
+    CanonicalNativeResult {
+        admitted: raw.admitted,
+        failed_stage: raw.failed_stage,
+        status_code: raw.status_code,
+        refusal_site: raw.refusal_site,
+        entry_machine_id: raw.entry_machine_id,
+        machine_count: raw.machine_count,
+        abstract_operation_count: raw.abstract_operation_count,
+        selected_instruction_count: raw.selected_instruction_count,
+        allocated_vreg_count: raw.allocated_vreg_count,
+        total_frame_bytes: raw.total_frame_bytes,
+        encoded_instruction_count: raw.encoded_instruction_count,
+        target_profile: raw.target_profile,
+        object_format: raw.object_format,
+        architecture: raw.architecture,
+        text_byte_length: raw.text_byte_length,
+        text_file_offset: raw.text_file_offset,
+        entry_address: raw.entry_address,
+        image_byte_length: raw.image_byte_length,
+        wit_byte_length: raw.wit_byte_length,
+        program_fingerprint: raw.program_fingerprint,
+        pcc_text_byte_length: raw.pcc_text_byte_length,
+        pcc_witness_byte_length: raw.pcc_witness_byte_length,
+        pcc_verified_functions: raw.pcc_verified_functions,
+        pcc_verified_instructions: raw.pcc_verified_instructions,
+        stage_validators: StageValidatorVerdicts {
+            available: raw.stage_validators.available,
+            available_target_op: raw.stage_validators.available_target_op,
+            available_fixed_frame: raw.stage_validators.available_fixed_frame,
+            available_fact_transport: raw.stage_validators.available_fact_transport,
+            object_binding_ok: raw.stage_validators.object_binding_ok,
+            object_binding_error: raw.stage_validators.object_binding_error,
+            requested_mask: raw.stage_validators.requested_mask,
+            executed_mask: raw.stage_validators.executed_mask,
+            root_target_op_ok: raw.stage_validators.root_target_op_ok,
+            root_fixed_frame_ok: raw.stage_validators.root_fixed_frame_ok,
+            root_fact_transport_ok: raw.stage_validators.root_fact_transport_ok,
+            target_op_error_code: raw.stage_validators.target_op_error_code,
+            fixed_frame_error_code: raw.stage_validators.fixed_frame_error_code,
+            fact_transport_error_code: raw.stage_validators.fact_transport_error_code,
+            checked_target_op_bodies: raw.stage_validators.checked_target_op_bodies,
+            checked_fixed_frame_bodies: raw.stage_validators.checked_fixed_frame_bodies,
+            checked_fact_transport_bodies: raw.stage_validators.checked_fact_transport_bodies
+        }
+    }
+}
+
+machine result_to_driver(
+    public_result: CanonicalNativeResult
+) -> |canonical_native|::CanonicalNativeResult {
+    |canonical_native|::CanonicalNativeResult {
+        admitted: public_result.admitted,
+        failed_stage: public_result.failed_stage,
+        status_code: public_result.status_code,
+        refusal_site: public_result.refusal_site,
+        entry_machine_id: public_result.entry_machine_id,
+        machine_count: public_result.machine_count,
+        abstract_operation_count: public_result.abstract_operation_count,
+        selected_instruction_count: public_result.selected_instruction_count,
+        allocated_vreg_count: public_result.allocated_vreg_count,
+        total_frame_bytes: public_result.total_frame_bytes,
+        encoded_instruction_count: public_result.encoded_instruction_count,
+        target_profile: public_result.target_profile,
+        object_format: public_result.object_format,
+        architecture: public_result.architecture,
+        text_byte_length: public_result.text_byte_length,
+        text_file_offset: public_result.text_file_offset,
+        entry_address: public_result.entry_address,
+        image_byte_length: public_result.image_byte_length,
+        wit_byte_length: public_result.wit_byte_length,
+        program_fingerprint: public_result.program_fingerprint,
+        pcc_text_byte_length: public_result.pcc_text_byte_length,
+        pcc_witness_byte_length: public_result.pcc_witness_byte_length,
+        pcc_verified_functions: public_result.pcc_verified_functions,
+        pcc_verified_instructions: public_result.pcc_verified_instructions,
+        stage_validators: |canonical_native|::StageValidatorVerdicts {
+            available: public_result.stage_validators.available,
+            available_target_op: public_result.stage_validators.available_target_op,
+            available_fixed_frame: public_result.stage_validators.available_fixed_frame,
+            available_fact_transport: public_result.stage_validators.available_fact_transport,
+            object_binding_ok: public_result.stage_validators.object_binding_ok,
+            object_binding_error: public_result.stage_validators.object_binding_error,
+            requested_mask: public_result.stage_validators.requested_mask,
+            executed_mask: public_result.stage_validators.executed_mask,
+            root_target_op_ok: public_result.stage_validators.root_target_op_ok,
+            root_fixed_frame_ok: public_result.stage_validators.root_fixed_frame_ok,
+            root_fact_transport_ok: public_result.stage_validators.root_fact_transport_ok,
+            target_op_error_code: public_result.stage_validators.target_op_error_code,
+            fixed_frame_error_code: public_result.stage_validators.fixed_frame_error_code,
+            fact_transport_error_code: public_result.stage_validators.fact_transport_error_code,
+            checked_target_op_bodies: public_result.stage_validators.checked_target_op_bodies,
+            checked_fixed_frame_bodies: public_result.stage_validators.checked_fixed_frame_bodies,
+            checked_fact_transport_bodies: public_result.stage_validators.checked_fact_transport_bodies
+        }
+    }
+}
+
+public machine prepare_native_strip_plan(
+    input: @|abstract_ir|::AdmittedNativeInputProgram,
+    admitted_types: @[u8],
+    admitted_bindings: @[|abstract_ir|::ScalarBinding],
+    admitted_arguments: @[u32],
+    admitted_evidence_index: @[u32],
+    admitted_evidence_rows: @[|abstract_ir|::IntegerEvidence],
+    admitted_functions: @[|abstract_ir|::AdmittedFunctionInput],
+    admitted_blocks: @[|abstract_ir|::AdmittedBlockInput],
+    admitted_operations: @[|abstract_ir|::AdmittedOpInput],
+    selected_profile: u8,
+    selections: |selections|::OptimizationSelections
+) -> NativeStripPlanOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: NativeStripPlanOutcome = match |canonical_native|::prepare_native_strip_plan(
+            input,
+            admitted_types,
+            admitted_bindings,
+            admitted_arguments,
+            admitted_evidence_index,
+            admitted_evidence_rows,
+            admitted_functions,
+            admitted_blocks,
+            admitted_operations,
+            selected_profile,
+            selections
+        ) {
+        |canonical_native|::NativeStripPlanOutcome::Failed { failed_stage, status_code, refusal_site } ->
+            NativeStripPlanOutcome::Failed {
+                failed_stage: failed_stage,
+                status_code: status_code,
+                refusal_site: refusal_site
+            },
+        |canonical_native|::NativeStripPlanOutcome::Ready { plan } -> NativeStripPlanOutcome::Ready { plan: move plan }
+    };
+    outcome
+}
+
+public machine release_native_strip_plan(
+    plan: NativeStripPlan
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |canonical_native|::release_native_strip_plan(move plan);
+}
+
+public machine strip_plan_function_count(
+    plan: @NativeStripPlan
+) -> u64
+    reaches none
+{
+    |canonical_native|::strip_plan_function_count(plan)
+}
+
+public machine create_native_strip_worker_scratch(
+    plan: @NativeStripPlan
+) -> NativeStripWorkerScratchOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: NativeStripWorkerScratchOutcome = match |canonical_native|::create_native_strip_worker_scratch(plan) {
+        |canonical_native|::NativeStripWorkerScratchOutcome::Failed { failed_stage, status_code } ->
+            NativeStripWorkerScratchOutcome::Failed { failed_stage: failed_stage, status_code: status_code },
+        |canonical_native|::NativeStripWorkerScratchOutcome::Ready { scratch } -> NativeStripWorkerScratchOutcome::Ready { scratch: move scratch }
+    };
+    outcome
+}
+
+public machine release_native_strip_worker_scratch(
+    scratch: NativeStripWorkerScratch
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |canonical_native|::release_native_strip_worker_scratch(move scratch);
+}
+
+public machine create_native_strip_output_arena(
+) -> NativeStripOutputArenaOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: NativeStripOutputArenaOutcome = match |canonical_native|::create_native_strip_output_arena() {
+        |canonical_native|::NativeStripOutputArenaOutcome::Failed -> NativeStripOutputArenaOutcome::Failed,
+        |canonical_native|::NativeStripOutputArenaOutcome::Ready { arena } -> NativeStripOutputArenaOutcome::Ready { arena: move arena }
+    };
+    outcome
+}
+
+public machine release_native_strip_output_arena(
+    arena: NativeStripOutputArena
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |canonical_native|::release_native_strip_output_arena(move arena);
+}
+
+public machine compile_native_strip(
+    plan: @NativeStripPlan,
+    literal_bytes: @[u8],
+    input: @|abstract_ir|::AdmittedNativeInputProgram,
+    import_entries: @[|publication|::ExternalImportEntry],
+    import_names: @[u8],
+    import_params: @[u8],
+    admitted_types: @[u8],
+    admitted_bindings: @[|abstract_ir|::ScalarBinding],
+    admitted_arguments: @[u32],
+    admitted_evidence_index: @[u32],
+    admitted_evidence_rows: @[|abstract_ir|::IntegerEvidence],
+    admitted_functions: @[|abstract_ir|::AdmittedFunctionInput],
+    admitted_blocks: @[|abstract_ir|::AdmittedBlockInput],
+    admitted_operations: @[|abstract_ir|::AdmittedOpInput],
+    scratch: @mutable NativeStripWorkerScratch,
+    first_function: u64,
+    end_function: u64,
+    out_slots: @mutable [CompiledFunctionSlot],
+    out_arena: @mutable NativeStripOutputArena
+) -> NativeStripResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let raw: |canonical_native|::NativeStripResult = |canonical_native|::compile_native_strip(
+        plan,
+        literal_bytes,
+        input,
+        import_entries,
+        import_names,
+        import_params,
+        admitted_types,
+        admitted_bindings,
+        admitted_arguments,
+        admitted_evidence_index,
+        admitted_evidence_rows,
+        admitted_functions,
+        admitted_blocks,
+        admitted_operations,
+        scratch,
+        first_function,
+        end_function,
+        out_slots,
+        out_arena
+    );
+    NativeStripResult {
+        ok: raw.ok,
+        failed_stage: raw.failed_stage,
+        status_code: raw.status_code,
+        refusal_site: raw.refusal_site,
+        compiled_functions: raw.compiled_functions,
+        totals: NativeStripTotals {
+            operations: raw.totals.operations,
+            instructions: raw.totals.instructions,
+            registers: raw.totals.registers,
+            frames: raw.totals.frames,
+            arguments: raw.totals.arguments,
+            encoded_instructions: raw.totals.encoded_instructions,
+            text_length: raw.totals.text_length
+        }
+    }
+}
+
+public machine create_native_strip_merger(
+    plan: @NativeStripPlan
+) -> NativeStripMergerOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: NativeStripMergerOutcome = match |canonical_native|::create_native_strip_merger(plan) {
+        |canonical_native|::NativeStripMergerOutcome::Failed { failed_stage, status_code } ->
+            NativeStripMergerOutcome::Failed { failed_stage: failed_stage, status_code: status_code },
+        |canonical_native|::NativeStripMergerOutcome::Ready { merger } -> NativeStripMergerOutcome::Ready { merger: move merger }
+    };
+    outcome
+}
+
+public machine strip_merger_merged_functions(
+    merger: @NativeStripMerger
+) -> u64
+    reaches none
+{
+    merger.merged_functions
+}
+
+public machine absorb_native_strip(
+    merger: @mutable NativeStripMerger,
+    plan: @NativeStripPlan,
+    strip_slots: @[CompiledFunctionSlot],
+    strip_arena: @NativeStripOutputArena
+) -> NativeStripAbsorbOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let raw: |canonical_native|::NativeStripAbsorbOutcome = |canonical_native|::absorb_native_strip(merger, plan, strip_slots, strip_arena);
+    NativeStripAbsorbOutcome {
+        ok: raw.ok,
+        failed_stage: raw.failed_stage,
+        status_code: raw.status_code,
+        refusal_site: raw.refusal_site,
+        merged_functions: raw.merged_functions
+    }
+}
+
+public machine release_native_strip_merger(
+    merger: NativeStripMerger
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |canonical_native|::release_native_strip_merger(move merger);
+}
+
+public machine finalize_native_strip_merge_executable_with_checked_psi(
+    merger: NativeStripMerger,
+    plan: @NativeStripPlan,
+    identifier: @[u8],
+    literal_bytes: @[u8],
+    input: @|abstract_ir|::AdmittedNativeInputProgram,
+    import_entries: @[|publication|::ExternalImportEntry],
+    import_names: @[u8],
+    import_params: @[u8],
+    workspace: @mutable CanonicalNativeWorkspace,
+    image_output: @mutable [u8],
+    psi_index: @|pcc_psi|::PsiVerificationIndex,
+    pcc_text_out: @mutable [u8],
+    pcc_witness_out: @mutable [u8]
+) -> CanonicalNativeResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    result_from_driver(|canonical_native|::finalize_native_strip_merge_with_checked_psi(
+        move merger,
+        plan,
+        |components|::Product::Executable { identifier: identifier },
+        literal_bytes,
+        input,
+        import_entries,
+        import_names,
+        import_params,
+        workspace,
+        image_output,
+        psi_index,
+        pcc_text_out,
+        pcc_witness_out
+    ))
+}
+
+public machine finalize_native_strip_merge(
+    merger: NativeStripMerger,
+    plan: @NativeStripPlan,
+    literal_bytes: @[u8],
+    input: @|abstract_ir|::AdmittedNativeInputProgram,
+    import_entries: @[|publication|::ExternalImportEntry],
+    import_names: @[u8],
+    import_params: @[u8],
+    admitted_bindings: @[|abstract_ir|::ScalarBinding],
+    admitted_functions: @[|abstract_ir|::AdmittedFunctionInput],
+    admitted_blocks: @[|abstract_ir|::AdmittedBlockInput],
+    admitted_operations: @[|abstract_ir|::AdmittedOpInput],
+    workspace: @mutable CanonicalNativeWorkspace,
+    image_output: @mutable [u8],
+    pcc_text_out: @mutable [u8],
+    pcc_witness_out: @mutable [u8]
+) -> CanonicalNativeResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    result_from_driver(|canonical_native|::finalize_native_strip_merge(
+        move merger,
+        plan,
+        literal_bytes,
+        input,
+        import_entries,
+        import_names,
+        import_params,
+        admitted_bindings,
+        admitted_functions,
+        admitted_blocks,
+        admitted_operations,
+        workspace,
+        image_output,
+        pcc_text_out,
+        pcc_witness_out
+    ))
+}
+
+public machine compile_executable_product(
+    identifier: @[u8],
+    literal_bytes: @[u8],
+    input: @mutable |abstract_ir|::AdmittedNativeInputProgram,
+    admitted_types: @[u8],
+    admitted_bindings: @[|abstract_ir|::ScalarBinding],
+    admitted_arguments: @[u32],
+    admitted_evidence_index: @[u32],
+    admitted_evidence_rows: @[|abstract_ir|::IntegerEvidence],
+    admitted_functions: @[|abstract_ir|::AdmittedFunctionInput],
+    admitted_blocks: @[|abstract_ir|::AdmittedBlockInput],
+    admitted_operations: @[|abstract_ir|::AdmittedOpInput],
+    selected_profile: u8,
+    selections: |selections|::OptimizationSelections,
+    workspace: @mutable CanonicalNativeWorkspace,
+    image_output: @mutable [u8]
+) -> CanonicalNativeResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    result_from_driver(|canonical_native|::compile_product(
+        |components|::Request::Executable { identifier: identifier },
+        literal_bytes,
+        input,
+        admitted_types,
+        admitted_bindings,
+        admitted_arguments,
+        admitted_evidence_index,
+        admitted_evidence_rows,
+        admitted_functions,
+        admitted_blocks,
+        admitted_operations,
+        selected_profile,
+        selections,
+        workspace,
+        image_output
+    ))
+}
+
+public machine verify_native_executable(
+    emission: CanonicalNativeResult,
+    patched_text: @[u8],
+    image_output: @[u8]
+) -> bool8 {
+    |canonical_native|::verify_native_executable(result_to_driver(emission), patched_text, image_output)
+}
+
+public machine workspace_input_program_mut<'workspace>(
+    workspace: @'workspace mutable PsiartCanonicalNativeWorkspace
+) -> @'workspace mutable |abstract_ir|::AdmittedNativeInputProgram
+    reaches none
+{
+    @mutable workspace.input_program
+}
+
+public machine split_workspace<'workspace>(
+    workspace: @'workspace mutable PsiartCanonicalNativeWorkspace
+) -> WorkspaceSplit<'workspace>
+    reaches none
+{
+    WorkspaceSplit {
+        input: @workspace.input_program,
+        pipeline: @mutable workspace.pipeline_workspace
+    }
+}
+
+public machine clone_and_complete_imports(
+    imports: @ExternalImports,
+    profile: u8,
+    needs_exit: bool8,
+    blocks: @[|scalar_body|::ScalarBlock],
+    block_count: u64
+) -> ExternalImportStorageOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: ExternalImportStorageOutcome = match |admission|::clone_external_import_storage(@imports.storage) {
+        |admission|::ExternalImportStorageOutcome::Failed -> ExternalImportStorageOutcome::Failed,
+        |admission|::ExternalImportStorageOutcome::Ok { storage as raw_cloned } -> {
+            mutable cloned: ExternalImportStorage = move raw_cloned;
+            let ok: bool8 = |provider_checks|::retained_imports(profile, @imports.storage, @cloned) && |admission|::complete_imports_dynamic(
+                @mutable cloned,
+                profile,
+                needs_exit
+            ) && (!needs_exit || |provider_checks|::completed_exits(profile, imports.storage.table.count, @cloned, blocks, block_count));
+            match ok {
+                true -> ExternalImportStorageOutcome::Ok { storage: move cloned },
+                false -> {
+                    |admission|::release_external_import_storage(move cloned);
+                    ExternalImportStorageOutcome::Failed
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine release_external_import_storage(
+    storage: ExternalImportStorage
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |admission|::release_external_import_storage(move storage);
+}
+
+public machine storage_table(
+    storage: @ExternalImportStorage
+) -> |publication|::ExternalImportTable
+    reaches none
+{
+    storage.table
+}
+
+public machine storage_entries(
+    storage: @ExternalImportStorage
+) -> @[|publication|::ExternalImportEntry] {
+    |admission|::storage_entries(storage)
+}
+
+public machine storage_names(
+    storage: @ExternalImportStorage
+) -> @[u8] {
+    |admission|::storage_names(storage)
+}
+
+public machine storage_params(
+    storage: @ExternalImportStorage
+) -> @[u8] {
+    |admission|::storage_params(storage)
+}

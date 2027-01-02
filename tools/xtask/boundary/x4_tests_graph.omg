@@ -581,10 +581,19 @@ public machine test_portable_psi_artifact_edges()
     reaches |virtual_memory|::OsPageMemory
 {
     let owner: @[u8] = "source/subsystems/compiler/psi/artifact/publication/metadata_arena.omg";
+    let owner_test: @[u8] = "source/subsystems/compiler/psi/artifact/publication/metadata_arena_test.omg";
+    let verify_owner: @[u8] = "source/subsystems/compiler/psi/verify/verify_arena.omg";
+    let verify_owner_test: @[u8] = "source/subsystems/compiler/psi/verify/verify_arena_test.omg";
     let wire: @[u8] = "source/subsystems/compiler/psi/artifact/publication/published_entry.omg";
     let buffer: @[u8] = "virtual_memory/dynamic_buffer.omg";
+    let page_pool: @[u8] = "virtual_memory/page_run_pool.omg";
     |x4_tests_helpers|::require_true(|subsystems|::metadata_memory(owner, "system", true, buffer));
+    |x4_tests_helpers|::require_true(|subsystems|::metadata_memory(owner, "system", true, page_pool));
+    |x4_tests_helpers|::require_true(|subsystems|::metadata_memory(owner_test, "system", true, page_pool));
+    |x4_tests_helpers|::require_true(|subsystems|::metadata_memory(verify_owner, "system", true, page_pool));
+    |x4_tests_helpers|::require_true(|subsystems|::metadata_memory(verify_owner_test, "system", true, page_pool));
     |x4_tests_helpers|::require_true(!|subsystems|::metadata_memory(wire, "system", true, buffer));
+    |x4_tests_helpers|::require_true(!|subsystems|::metadata_memory(wire, "system", true, page_pool));
     |x4_tests_helpers|::require_true(!|subsystems|::metadata_memory(owner, "system", true, "filesystem/filesystem.omg"));
     |x4_tests_helpers|::require_true(!|subsystems|::metadata_memory(owner, "other", true, buffer));
     check_directory_edge_case("compiler/psi/artifact/wire", "psi_declaration_encoding", "../declaration-encoding", true);
@@ -612,12 +621,7 @@ public machine test_portable_psi_artifact_edges()
     check_directory_edge_case("compiler/psi/artifact/publication", "psi_callable_encoding", "../callable-encoding", false);
     check_directory_edge_case("compiler/chi-to-psi/pipeline/02_publish/02_checked-program-to-psi", "psi_artifact_wire", "../../../../psi/artifact/wire", true);
     check_directory_edge_case("compiler/source-to-chi/pipeline/02_lower", "psi_artifact_wire", "../../../psi/artifact/wire", false);
-    check_directory_edge_case(
-        "compiler/chi-to-psi/pipeline/02_publish/02_checked-program-to-psi",
-        "psi_artifact_codec",
-        "../../../../psi/artifact/codec",
-        true
-    );
+    check_directory_edge_case("compiler/chi-to-psi/pipeline/02_publish/02_checked-program-to-psi", "psi_artifact_codec", "../../../../psi/artifact/codec", true);
     check_directory_edge_case("compiler/source-to-chi/pipeline/02_lower", "psi_artifact_codec", "../../../psi/artifact/codec", false);
     check_directory_edge_case(
         "compiler/chi-to-psi/pipeline/02_publish/02_checked-program-to-psi",
@@ -1207,20 +1211,19 @@ public machine test_calls_composition_and_recent_contracts()
         chi_package,
         true,
         "chi_to_psi_envelope.omg"
-    ) && |subsystems|::facade_driver(
+    ) && |subsystems|::facade_driver(facade_owner, source_provider, source_package, true, "driver/source_batch/source_imports.omg") && |subsystems|::facade_driver(
         facade_owner,
         source_provider,
         source_package,
         true,
-        "driver/source_batch/source_imports.omg"
-    ) && |subsystems|::facade_driver(facade_owner, source_provider, source_package, true, "driver/source_batch/build_edit.omg") && |subsystems|::facade_driver(
+        "driver/source_batch/build_edit.omg"
+    ) && |subsystems|::facade_driver(facade_owner, native_provider, native_package, true, "alpha_native_pipeline.omg") && !|subsystems|::facade_driver(
         facade_owner,
-        native_provider,
-        native_package,
+        source_provider,
+        source_package,
         true,
-        "alpha_native_pipeline.omg"
-    ) && !|subsystems|::facade_driver(facade_owner, source_provider, source_package, true, "pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg")
-        && !|subsystems|::facade_driver(facade_owner, source_provider, source_package, true, "source_to_chi_envelope.omg") && !|subsystems|::facade_driver(
+        "pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg"
+    ) && !|subsystems|::facade_driver(facade_owner, source_provider, source_package, true, "source_to_chi_envelope.omg") && !|subsystems|::facade_driver(
         facade_owner,
         source_provider,
         source_package,

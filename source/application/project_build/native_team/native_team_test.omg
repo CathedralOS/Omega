@@ -8,8 +8,7 @@ use {native_machine_forms}/entry.omg as publication;
 use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
 use {native_optimization_unit}/graph/proof_and_graph.omg as proof;
 use {backend_target}/target_profile.omg as target_profile_mod;
-use {canonical_native_pipeline}/canonical_native_pipeline.omg as pipeline;
-use {canonical_native_pipeline}/components.omg;
+use {compiler_psi_to_code}/driver/strip_driver.omg as pipeline;
 use {strip_pool}/strip_pool.omg as pool;
 use worker.omg;
 use native_team.omg as team_driver;
@@ -1092,8 +1091,8 @@ machine verify_serial_parity_linux_x64(
     let empty_literals: [u8; 0] = [];
     seed_eight_function_program(bufs, |abstract_ir|::TARGET_ARCH_X86_64, |target_profile_mod|::PROFILE_LINUX_X64, false);
 
-    let serial_res: |pipeline|::CanonicalNativeResult = |pipeline|::compile_product(
-        |components|::Request::Executable { identifier: "" },
+    let serial_res: |pipeline|::CanonicalNativeResult = |pipeline|::compile_executable_product(
+        "",
         @empty_literals[..],
         @mutable bufs.input_program,
         @bufs.ad_types[..],
