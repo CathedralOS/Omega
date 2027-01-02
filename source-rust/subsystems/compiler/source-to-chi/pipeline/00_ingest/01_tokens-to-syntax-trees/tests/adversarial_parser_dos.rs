@@ -223,6 +223,132 @@ fn long_bound_operands_rewrite_on_a_small_stack() {
     }
 }
 
+#[test]
+fn nested_membership_comparisons_and_scoped_constrained_generics_avoid_exponential_backtracking() {
+    let parse_measured =
+        |label: &str, source: &str| -> Result<(usize, std::time::Duration), ParseError> {
+            let mut scratch = TokenScratch::default();
+            let tokens = lex_unit_reusing(source, &mut scratch).expect("test input must lex");
+            let source_id = SourceId(1);
+            let mut syntax_trees = SyntaxTrees::new(source_id);
+            let started = Instant::now();
+            let outcome = parse_into(&mut syntax_trees, source_id, &tokens);
+            let elapsed = started.elapsed();
+            assert!(
+                elapsed.as_millis() < 500,
+                "{label}: exceeded 500ms budget ({elapsed:?})"
+            );
+            outcome.map(|_| (syntax_trees.syntax_node_count(), elapsed))
+        };
+
+    // Family 1: nested `x in D < (...)` comparisons must scale linearly without speculative type reparsing.
+    let mut membership_nodes = Vec::new();
+    for depth in [8usize, 16, 28, 60] {
+        let source = format!(
+            "machine f() {{ y = {}1{}; }}",
+            "x in D < (".repeat(depth),
+            ")".repeat(depth)
+        );
+        let (nodes, _) = parse_measured(&format!("membership_compare_{depth}"), &source)
+            .expect("nested membership comparison must parse cleanly");
+        membership_nodes.push((depth, nodes));
+    }
+    for window in membership_nodes.windows(2) {
+        let (d1, n1) = window[0];
+        let (d2, n2) = window[1];
+        assert!(n2 > n1, "node count must grow with depth ({d1} -> {d2})");
+        assert!(
+            n2 * d1 <= n1 * d2 * 2,
+            "membership node count grew super-linearly: ({d1}, {n1}) -> ({d2}, {n2})"
+        );
+    }
+
+    // Family 1 variant with closing `>` tokens followed by non-delimiter operands:
+    // must reject chained comparisons cleanly in bounded time.
+    for depth in [8usize, 16, 28] {
+        let source = format!(
+            "machine f() {{ y = {}1{}; }}",
+            "x in D < (".repeat(depth),
+            ") > 0".repeat(depth)
+        );
+        let error = parse_measured(&format!("membership_compare_with_gt_{depth}"), &source)
+            .expect_err("chained comparison without parentheses must fail closed");
+        assert!(
+            error
+                .message
+                .contains("comparison operators cannot be chained without parentheses"),
+            "depth {depth}: {error:?}"
+        );
+    }
+
+    // Family 2: nested `T<...>::M in D` scoped constrained types must parse in one pass.
+    let mut scoped_nodes = Vec::new();
+    for depth in [8usize, 16, 20, 40] {
+        let source = format!(
+            "data X = {}U{};",
+            "T<".repeat(depth),
+            ">::M in D".repeat(depth)
+        );
+        let (nodes, _) = parse_measured(&format!("scoped_constrained_type_{depth}"), &source)
+            .expect("nested scoped constrained type must parse cleanly");
+        scoped_nodes.push((depth, nodes));
+    }
+    for window in scoped_nodes.windows(2) {
+        let (d1, n1) = window[0];
+        let (d2, n2) = window[1];
+        assert!(n2 > n1, "node count must grow with depth ({d1} -> {d2})");
+        assert!(
+            n2 * d1 <= n1 * d2 * 2,
+            "scoped constrained type node count grew super-linearly: ({d1}, {n1}) -> ({d2}, {n2})"
+        );
+    }
+
+    // Beyond MAX_CALL_DEPTH, nested scoped selections fail closed in bounded time.
+    let deep_scoped = format!("data X = {}U{};", "T<".repeat(80), ">::M in D".repeat(80));
+    let deep_error = parse_on_small_stack("scoped_constrained_type_80", deep_scoped)
+        .expect_err("depth 80 exceeds call-stack cap");
+    assert!(deep_error.message.contains("too deep"), "{deep_error:?}");
+
+    // Malformed nested variants must also reject in bounded time without exponential fallback.
+    let malformed_membership = format!(
+        "machine f() {{ y = {}@{}; }}",
+        "x in D < (".repeat(28),
+        ")".repeat(28)
+    );
+    parse_measured("malformed_membership_28", &malformed_membership)
+        .expect_err("malformed nested membership must fail closed");
+
+    let malformed_scoped = format!("data X = {}@{};", "T<".repeat(24), ">::M in D".repeat(24));
+    parse_measured("malformed_scoped_24", &malformed_scoped)
+        .expect_err("malformed nested scoped type must fail closed");
+
+    // Ordinary comparisons, applied domain type equalities, and nested generics retain behavior.
+    for (label, source) in [
+        (
+            "ordinary_compare",
+            "machine f(a: u64, b: u64) -> bool8 { a < b }",
+        ),
+        (
+            "applied_domain_type_equality",
+            "machine f() requires Value in Small<8> == Other {}",
+        ),
+        (
+            "chained_domain_type_equality",
+            "machine f() requires Value in Plain & Small<8> == Other {}",
+        ),
+        (
+            "scoped_constrained_type_equality",
+            "machine f() requires T<U>::M in Small<8> == Other {}",
+        ),
+        (
+            "nested_generic_with_domain",
+            "data Holder { item: Box<Slice<u8> in Aligned<8>>; }",
+        ),
+    ] {
+        parse_measured(label, source).unwrap_or_else(|error| panic!("{label}: {error:?}"));
+    }
+}
+
 /// Run the executable pinned to one CPU. Leave the first parse cold and
 /// reuse the destination page on the remaining repetitions.
 #[test]
