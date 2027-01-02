@@ -170,22 +170,11 @@ machine contract_terminates_for_type(
     !(binding_diverges || alias_diverges)
 }
 
-data ContractFrame [copy] {
-    type_id: u32;
-    binding_symbol: u32;
-    first_arg: u64;
-    param_count: u64;
-    next_offset: u64;
-    params_base: u64;
-    result_scalar: |scalar_body|::ScalarType;
-    terminates: bool8;
-}
-
 machine push_contract_frame(
     typed: @|typed_table|::LoweredTypes,
     type_id: u32,
     binding_symbol: u32,
-    frames: @mutable |dynamic_buffer|::DynamicBuffer<ContractFrame>,
+    frames: @mutable |dynamic_buffer|::DynamicBuffer<|callbacks|::ContractFrame>,
     params_stack: @mutable |dynamic_buffer|::DynamicBuffer<|scalar_body|::ScalarType>,
     input: @mutable |canonical_publish|::CanonicalPublishInput
 ) -> bool8
@@ -193,7 +182,7 @@ machine push_contract_frame(
 {
     let sig_id: u32 = |callbacks|::signature(typed, type_id);
     let max_depth: u64 = (typed.pool.count as u64) +| 1u64;
-    let outcome: bool8 = match sig_id == 0u32 || |dynamic_buffer|::len::<ContractFrame>(frames) >= max_depth {
+    let outcome: bool8 = match sig_id == 0u32 || |dynamic_buffer|::len::<|callbacks|::ContractFrame>(frames) >= max_depth {
         true -> false,
         false -> {
             let first_arg: u64 = |typed_table|::type_data_a(@typed.pool, sig_id) as u64;
@@ -220,7 +209,7 @@ machine push_contract_frame(
                                     false
                                 },
                                 false -> {
-                                    let frame: ContractFrame = ContractFrame {
+                                    let frame: |callbacks|::ContractFrame = |callbacks|::ContractFrame {
                                         type_id: type_id,
                                         binding_symbol: binding_symbol,
                                         first_arg: first_arg,
@@ -230,7 +219,7 @@ machine push_contract_frame(
                                         result_scalar: result_scalar,
                                         terminates: contract_terminates_for_type(typed, type_id, binding_symbol)
                                     };
-                                    match |dynamic_buffer|::push_in_place::<ContractFrame>(frames, frame) {
+                                    match |dynamic_buffer|::push_in_place::<|callbacks|::ContractFrame>(frames, frame) {
                                         true -> true,
                                         false -> {
                                             input.exhausted = true;
@@ -265,11 +254,11 @@ machine store_frame_param(
 }
 
 machine update_frame_at(
-    frames: @mutable |dynamic_buffer|::DynamicBuffer<ContractFrame>,
+    frames: @mutable |dynamic_buffer|::DynamicBuffer<|callbacks|::ContractFrame>,
     index: u64,
-    frame: ContractFrame
+    frame: |callbacks|::ContractFrame
 ) -> bool8 {
-    let slice: @mutable [ContractFrame] = |dynamic_buffer|::as_mut_slice::<ContractFrame>(frames);
+    let slice: @mutable [|callbacks|::ContractFrame] = |dynamic_buffer|::as_mut_slice::<|callbacks|::ContractFrame>(frames);
     let stored: bool8 = match index < slice.length {
         true -> {
             slice[index] = frame;
@@ -281,19 +270,19 @@ machine update_frame_at(
 }
 
 machine peek_frame_at(
-    frames: @|dynamic_buffer|::DynamicBuffer<ContractFrame>,
+    frames: @|dynamic_buffer|::DynamicBuffer<|callbacks|::ContractFrame>,
     index: u64
-) -> ContractFrame {
-    let slice: @[ContractFrame] = |dynamic_buffer|::as_slice::<ContractFrame>(frames);
-    let out: ContractFrame = match index < slice.length {
+) -> |callbacks|::ContractFrame {
+    let slice: @[|callbacks|::ContractFrame] = |dynamic_buffer|::as_slice::<|callbacks|::ContractFrame>(frames);
+    let out: |callbacks|::ContractFrame = match index < slice.length {
         true -> slice[index],
-        false -> ContractFrame { .. }
+        false -> |callbacks|::ContractFrame { .. }
     };
     out
 }
 
 machine finalize_contract_frame(
-    frame: ContractFrame,
+    frame: |callbacks|::ContractFrame,
     params_stack: @|dynamic_buffer|::DynamicBuffer<|scalar_body|::ScalarType>,
     identity_buf: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
     input: @mutable |canonical_publish|::CanonicalPublishInput
@@ -346,51 +335,45 @@ public machine register_contract_for_type(
 ) -> u64
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: u64 = match |dynamic_buffer|::allocate::<ContractFrame>(0u64) {
-        |dynamic_buffer|::CreateOutcome::Failed -> {
+    let outcome: u64 = match |callbacks|::create_callable_scratch() {
+        |callbacks|::CallableScratchOutcome::Failed -> {
             input.exhausted = true;
             0u64
         },
-        |dynamic_buffer|::CreateOutcome::Ok { buffer as frames_owned } -> {
-            mutable frames: |dynamic_buffer|::DynamicBuffer<ContractFrame> = move frames_owned;
-            let step_result: u64 = match |dynamic_buffer|::allocate::<|scalar_body|::ScalarType>(0u64) {
-                |dynamic_buffer|::CreateOutcome::Failed -> {
-                    input.exhausted = true;
-                    0u64
-                },
-                |dynamic_buffer|::CreateOutcome::Ok { buffer as params_owned } -> {
-                    mutable params_stack: |dynamic_buffer|::DynamicBuffer<|scalar_body|::ScalarType> = move params_owned;
-                    let inner_result: u64 = match |dynamic_buffer|::allocate::<u8>(0u64) {
-                        |dynamic_buffer|::CreateOutcome::Failed -> {
-                            input.exhausted = true;
-                            0u64
-                        },
-                        |dynamic_buffer|::CreateOutcome::Ok { buffer as identity_owned } -> {
-                            mutable identity_buf: |dynamic_buffer|::DynamicBuffer<u8> = move identity_owned;
-                            let pushed_root: bool8 = push_contract_frame(typed, type_id, binding_symbol, @mutable frames, @mutable params_stack, input);
-                            let budget: u64 = ((typed.pool.count as u64) +| 1u64) *| ((typed.pool.args_count as u64) +| 2u64) *| 2u64;
-                            let resolved_id: u64 = match pushed_root {
-                                true -> step_stack(typed, input, @mutable frames, @mutable params_stack, @mutable identity_buf, budget),
-                                false -> 0u64
-                            };
-                            |dynamic_buffer|::release::<u8>(move identity_buf);
-                            resolved_id
-                        }
-                    };
-                    |dynamic_buffer|::release::<|scalar_body|::ScalarType>(move params_stack);
-                    inner_result
-                }
-            };
-            |dynamic_buffer|::release::<ContractFrame>(move frames);
-            step_result
+        |callbacks|::CallableScratchOutcome::Ok { scratch as owned } -> {
+            mutable scratch: |callbacks|::CallableScratch = move owned;
+            let resolved_id: u64 = register_contract_for_type_with_scratch(typed, type_id, binding_symbol, input, @mutable scratch);
+            |callbacks|::release_callable_scratch(move scratch);
+            resolved_id
         }
+    };
+    outcome
+}
+
+public machine register_contract_for_type_with_scratch(
+    typed: @|typed_table|::LoweredTypes,
+    type_id: u32,
+    binding_symbol: u32,
+    input: @mutable |canonical_publish|::CanonicalPublishInput,
+    scratch: @mutable |callbacks|::CallableScratch
+) -> u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::clear::<|callbacks|::ContractFrame>(@mutable scratch.frames);
+    |dynamic_buffer|::clear::<|scalar_body|::ScalarType>(@mutable scratch.params_stack);
+    |dynamic_buffer|::clear::<u8>(@mutable scratch.identity_buf);
+    let pushed_root: bool8 = push_contract_frame(typed, type_id, binding_symbol, @mutable scratch.frames, @mutable scratch.params_stack, input);
+    let budget: u64 = ((typed.pool.count as u64) +| 1u64) *| ((typed.pool.args_count as u64) +| 2u64) *| 2u64;
+    let outcome: u64 = match pushed_root {
+        true -> step_stack(typed, input, @mutable scratch.frames, @mutable scratch.params_stack, @mutable scratch.identity_buf, budget),
+        false -> 0u64
     };
     outcome
 
     machine step_stack(
         typed: @|typed_table|::LoweredTypes,
         input: @mutable |canonical_publish|::CanonicalPublishInput,
-        frames: @mutable |dynamic_buffer|::DynamicBuffer<ContractFrame>,
+        frames: @mutable |dynamic_buffer|::DynamicBuffer<|callbacks|::ContractFrame>,
         params_stack: @mutable |dynamic_buffer|::DynamicBuffer<|scalar_body|::ScalarType>,
         identity_buf: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
         remaining_steps: u64
@@ -398,7 +381,7 @@ public machine register_contract_for_type(
         terminates by remaining_steps
         reaches |virtual_memory|::OsPageMemory
     {
-        let depth: u64 = |dynamic_buffer|::len::<ContractFrame>(frames);
+        let depth: u64 = |dynamic_buffer|::len::<|callbacks|::ContractFrame>(frames);
         mutable done: bool8 = false;
         mutable final_id: u64 = 0u64;
         match depth == 0u64 || remaining_steps == 0u64 {
@@ -407,7 +390,7 @@ public machine register_contract_for_type(
             },
             false -> {
                 let top_idx: u64 = depth - 1u64;
-                mutable top: ContractFrame = peek_frame_at(frames, top_idx);
+                mutable top: |callbacks|::ContractFrame = peek_frame_at(frames, top_idx);
                 match top.next_offset < top.param_count {
                     true -> {
                         let pool_args_len: u64 = typed.pool.args_count as u64;
@@ -448,7 +431,7 @@ public machine register_contract_for_type(
                     false -> {
                         let contract_id: u64 = finalize_contract_frame(top, params_stack, identity_buf, input);
                         |dynamic_buffer|::truncate::<|scalar_body|::ScalarType>(params_stack, top.params_base);
-                        |dynamic_buffer|::truncate::<ContractFrame>(frames, top_idx);
+                        |dynamic_buffer|::truncate::<|callbacks|::ContractFrame>(frames, top_idx);
                         match top_idx == 0u64 {
                             true -> {
                                 final_id = contract_id;
@@ -461,7 +444,7 @@ public machine register_contract_for_type(
                                     },
                                     true -> {
                                         let parent_idx: u64 = top_idx - 1u64;
-                                        mutable parent: ContractFrame = peek_frame_at(frames, parent_idx);
+                                        mutable parent: |callbacks|::ContractFrame = peek_frame_at(frames, parent_idx);
                                         let parent_slot: u64 = parent.params_base +| parent.next_offset;
                                         parent.next_offset = parent.next_offset +| 1u64;
                                         let nested_scalar: |scalar_body|::ScalarType = |scalar_body|::callable_type(contract_id);
@@ -744,50 +727,45 @@ public machine emit_select_machine(
     let outcome: |block_state|::MachineBlockState = match !valid_ref || published_target == 0u64 || published_target > workspace.input.machines.length {
         true -> invalid,
         false -> {
-            let contract_id: u64 = register_contract_for_type(typed, type_id, 0u32, @mutable workspace.input);
+            let contract_id: u64 = register_contract_for_type_with_scratch(
+                typed,
+                type_id,
+                0u32,
+                @mutable workspace.input,
+                @mutable arenas.callbacks.callable_scratch
+            );
             match {
                 contract_id == 0u64 && workspace.input.exhausted -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
                 contract_id == 0u64 -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_UNSUPPORTED_TYPE),
                 contract_id > |value_bindings|::CALLABLE_CODE_MAX_CONTRACT -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
                 !target_conforms_to_contract(program, @workspace.input, target_original, published_target, contract_id) -> invalid,
                 _ -> {
-                    let descriptor_id: u64 = match |dynamic_buffer|::allocate::<u8>(0u64) {
-                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::clear::<u8>(@mutable arenas.callbacks.callable_scratch.origin_buf);
+                    mutable origin_status: u8 = WRITER_OK;
+                    append_text(@mutable arenas.callbacks.callable_scratch.origin_buf, "application(machine(", @mutable origin_status);
+                    let target_spec: |canonical_publish|::PublishedMachineSpec = workspace.input.machines[published_target - 1u64];
+                    match target_spec.name_len > 0u64 && target_spec.name_start <= workspace.input.name_len && target_spec.name_len <= workspace.input.name_len - target_spec.name_start
+                            && target_spec.name_start <= workspace.input.name_pool.length && target_spec.name_len <= workspace.input.name_pool.length - target_spec.name_start {
+                        true ->
+                            append_text(
+                                @mutable arenas.callbacks.callable_scratch.origin_buf,
+                                @workspace.input.name_pool[target_spec.name_start..target_spec.name_start + target_spec.name_len],
+                                @mutable origin_status
+                            ),
+                        false -> append_decimal(@mutable arenas.callbacks.callable_scratch.origin_buf, published_target, @mutable origin_status)
+                    };
+                    append_text(@mutable arenas.callbacks.callable_scratch.origin_buf, "))", @mutable origin_status);
+                    let descriptor_id: u64 = match origin_status == WRITER_OOM {
+                        true -> {
                             workspace.input.exhausted = true;
                             0u64
                         },
-                        |dynamic_buffer|::CreateOutcome::Ok { buffer as origin_owned } -> {
-                            mutable origin_buf: |dynamic_buffer|::DynamicBuffer<u8> = move origin_owned;
-                            mutable origin_status: u8 = WRITER_OK;
-                            append_text(@mutable origin_buf, "application(machine(", @mutable origin_status);
-                            let target_spec: |canonical_publish|::PublishedMachineSpec = workspace.input.machines[published_target - 1u64];
-                            match target_spec.name_len > 0u64 && target_spec.name_start <= workspace.input.name_len && target_spec.name_len <= workspace.input.name_len - target_spec.name_start
-                                    && target_spec.name_start <= workspace.input.name_pool.length && target_spec.name_len <= workspace.input.name_pool.length - target_spec.name_start {
-                                true ->
-                                    append_text(
-                                        @mutable origin_buf,
-                                        @workspace.input.name_pool[target_spec.name_start..target_spec.name_start + target_spec.name_len],
-                                        @mutable origin_status
-                                    ),
-                                false -> append_decimal(@mutable origin_buf, published_target, @mutable origin_status)
-                            };
-                            append_text(@mutable origin_buf, "))", @mutable origin_status);
-                            let pushed_descriptor: u64 = match origin_status == WRITER_OOM {
-                                true -> {
-                                    workspace.input.exhausted = true;
-                                    0u64
-                                },
-                                false -> {
-                                    let origin_slice: @[u8] = |dynamic_buffer|::as_slice::<u8>(@origin_buf);
-                                    match origin_status == WRITER_OK && origin_slice.length > 0u64 {
-                                        true ->
-                                            |canonical_publish|::push_machine_descriptor(@mutable workspace.input, contract_id, published_target, origin_slice),
-                                        false -> 0u64
-                                    }
-                                }
-                            };
-                            |dynamic_buffer|::release::<u8>(move origin_buf);
-                            pushed_descriptor
+                        false -> {
+                            let origin_slice: @[u8] = |dynamic_buffer|::as_slice::<u8>(@arenas.callbacks.callable_scratch.origin_buf);
+                            match origin_status == WRITER_OK && origin_slice.length > 0u64 {
+                                true -> |canonical_publish|::push_machine_descriptor(@mutable workspace.input, contract_id, published_target, origin_slice),
+                                false -> 0u64
+                            }
                         }
                     };
                     let op_slot: u64 = workspace.input.op_count;

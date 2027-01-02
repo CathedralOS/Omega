@@ -40,10 +40,114 @@ public data PublishStatus [copy] {
     case Full;
 }
 
-data ClauseSpan [copy] {
+public data ClauseSpan [copy] {
     start: u64;
     end: u64;
     rows: u64;
+}
+
+// Reusable wave-scoped scratch for structural type requirement encoding.
+// Starts zero-syscall (`allocate(0)`) and reuses its backing pages across
+// every record and sum type declared in a publication wave.
+public data RequirementsScratch [linear] {
+    clause_bytes: |dynamic_buffer|::DynamicBuffer<u8>;
+    clause_spans: |dynamic_buffer|::DynamicBuffer<ClauseSpan>;
+    atom_bytes: |dynamic_buffer|::DynamicBuffer<u8>;
+    atom_spans: |dynamic_buffer|::DynamicBuffer<ClauseSpan>;
+    final_bytes: |dynamic_buffer|::DynamicBuffer<u8>;
+    root_indices: |dynamic_buffer|::DynamicBuffer<u32>;
+}
+
+public data RequirementsScratchOutcome {
+    case Ok(scratch: RequirementsScratch);
+    case Failed;
+}
+
+public machine create_scratch(
+) -> RequirementsScratchOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: RequirementsScratchOutcome = match |dynamic_buffer|::allocate::<u8>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> RequirementsScratchOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as clause_bytes } ->
+            match |dynamic_buffer|::allocate::<ClauseSpan>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u8>(move clause_bytes);
+                    RequirementsScratchOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as clause_spans } ->
+                    match |dynamic_buffer|::allocate::<u8>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<ClauseSpan>(move clause_spans);
+                            |dynamic_buffer|::release::<u8>(move clause_bytes);
+                            RequirementsScratchOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as atom_bytes } ->
+                            match |dynamic_buffer|::allocate::<ClauseSpan>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<u8>(move atom_bytes);
+                                    |dynamic_buffer|::release::<ClauseSpan>(move clause_spans);
+                                    |dynamic_buffer|::release::<u8>(move clause_bytes);
+                                    RequirementsScratchOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as atom_spans } ->
+                                    match |dynamic_buffer|::allocate::<u8>(0u64) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<ClauseSpan>(move atom_spans);
+                                            |dynamic_buffer|::release::<u8>(move atom_bytes);
+                                            |dynamic_buffer|::release::<ClauseSpan>(move clause_spans);
+                                            |dynamic_buffer|::release::<u8>(move clause_bytes);
+                                            RequirementsScratchOutcome::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as final_bytes } ->
+                                            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                    |dynamic_buffer|::release::<u8>(move final_bytes);
+                                                    |dynamic_buffer|::release::<ClauseSpan>(move atom_spans);
+                                                    |dynamic_buffer|::release::<u8>(move atom_bytes);
+                                                    |dynamic_buffer|::release::<ClauseSpan>(move clause_spans);
+                                                    |dynamic_buffer|::release::<u8>(move clause_bytes);
+                                                    RequirementsScratchOutcome::Failed
+                                                },
+                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as root_indices } ->
+                                                    RequirementsScratchOutcome::Ok {
+                                                        scratch: RequirementsScratch {
+                                                            clause_bytes: move clause_bytes,
+                                                            clause_spans: move clause_spans,
+                                                            atom_bytes: move atom_bytes,
+                                                            atom_spans: move atom_spans,
+                                                            final_bytes: move final_bytes,
+                                                            root_indices: move root_indices
+                                                        }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine release_scratch(
+    scratch: RequirementsScratch
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let {
+        clause_bytes,
+        clause_spans,
+        atom_bytes,
+        atom_spans,
+        final_bytes,
+        root_indices
+    } = move scratch;
+    |dynamic_buffer|::release::<u32>(move root_indices);
+    |dynamic_buffer|::release::<u8>(move final_bytes);
+    |dynamic_buffer|::release::<ClauseSpan>(move atom_spans);
+    |dynamic_buffer|::release::<u8>(move atom_bytes);
+    |dynamic_buffer|::release::<ClauseSpan>(move clause_spans);
+    |dynamic_buffer|::release::<u8>(move clause_bytes);
 }
 
 public data FixedScalar [copy] {
@@ -1062,8 +1166,8 @@ public machine publish_sum_group_with_fields(
     spec: @|canonical_publish|::PublishedStructuralTypeSpec,
     base_field_slot: u64,
     field_scalars: @[FixedScalar],
-    _group_start: u64,
-    _group_length: u64
+    group_start: u64,
+    group_length: u64
 ) -> PublishStatus
     reaches |virtual_memory|::OsPageMemory
 {
@@ -1071,108 +1175,123 @@ public machine publish_sum_group_with_fields(
     let outcome: PublishStatus = match invariants.length == 0u64 || spec.id == 0u64 || cases.length == 0u64 {
         true -> PublishStatus::Ready,
         false ->
-            match |dynamic_buffer|::allocate::<u8>(128u64) {
-                |dynamic_buffer|::CreateOutcome::Failed -> PublishStatus::Full,
-                |dynamic_buffer|::CreateOutcome::Ok { buffer as db } -> {
-                    mutable disj_bytes: |dynamic_buffer|::DynamicBuffer<u8> = move db;
-                    let status: PublishStatus = match |dynamic_buffer|::allocate::<ClauseSpan>(8u64) {
-                        |dynamic_buffer|::CreateOutcome::Failed -> PublishStatus::Full,
-                        |dynamic_buffer|::CreateOutcome::Ok { buffer as ds } -> {
-                            mutable disj_spans: |dynamic_buffer|::DynamicBuffer<ClauseSpan> = move ds;
-                            let collected: bool8 = collect_sum_invariants(
-                                @program.symbolic_catalog.contract_props,
-                                invariants,
-                                owner,
-                                fields,
-                                cases,
-                                @$input,
-                                spec,
-                                base_field_slot,
-                                field_scalars,
-                                0u64,
-                                @mutable disj_bytes,
-                                @mutable disj_spans
-                            );
-                            let push_st: PublishStatus = match !collected || disj_spans.length == 0u64 || disj_spans.length > U32_MAX_U64 {
-                                true -> PublishStatus::Ready,
-                                false ->
-                                    encode_sum_disjunct_list(
-                                        input,
-                                        spec.id,
-                                        |dynamic_buffer|::as_slice::<u8>(@disj_bytes),
-                                        |dynamic_buffer|::as_mut_slice::<ClauseSpan>(@mutable disj_spans)
-                                    )
-                            };
-                            |dynamic_buffer|::release::<ClauseSpan>(move disj_spans);
-                            push_st
-                        }
-                    };
-                    |dynamic_buffer|::release::<u8>(move disj_bytes);
+            match create_scratch() {
+                RequirementsScratchOutcome::Failed -> PublishStatus::Full,
+                RequirementsScratchOutcome::Ok { scratch as owned } -> {
+                    mutable scratch: RequirementsScratch = move owned;
+                    let status: PublishStatus = publish_sum_group_with_scratch(
+                        program,
+                        owner,
+                        fields,
+                        cases,
+                        input,
+                        spec,
+                        base_field_slot,
+                        field_scalars,
+                        group_start,
+                        group_length,
+                        @mutable scratch
+                    );
+                    release_scratch(move scratch);
                     status
                 }
             }
+    };
+    outcome
+}
+
+public machine publish_sum_group_with_scratch(
+    program: @|lowered_ir|::LoweredProgram,
+    owner: u32,
+    fields: @[|lowered_ir|::SourceField],
+    cases: @[|lowered_ir|::SourceCase],
+    input: @mutable |canonical_publish|::CanonicalPublishInput,
+    spec: @|canonical_publish|::PublishedStructuralTypeSpec,
+    base_field_slot: u64,
+    field_scalars: @[FixedScalar],
+    _group_start: u64,
+    _group_length: u64,
+    scratch: @mutable RequirementsScratch
+) -> PublishStatus
+    reaches |virtual_memory|::OsPageMemory
+{
+    let invariants: @[|sym_tables|::DataInvariantRow] = |dynamic_buffer|::as_slice::<|sym_tables|::DataInvariantRow>(@program.symbolic_catalog.data_invariants);
+    let outcome: PublishStatus = match invariants.length == 0u64 || spec.id == 0u64 || cases.length == 0u64 {
+        true -> PublishStatus::Ready,
+        false -> {
+            |dynamic_buffer|::clear::<u8>(@mutable scratch.clause_bytes);
+            |dynamic_buffer|::clear::<ClauseSpan>(@mutable scratch.clause_spans);
+            let collected: bool8 = collect_sum_invariants(
+                @program.symbolic_catalog.contract_props,
+                invariants,
+                owner,
+                fields,
+                cases,
+                @$input,
+                spec,
+                base_field_slot,
+                field_scalars,
+                0u64,
+                scratch
+            );
+            match !collected || scratch.clause_spans.length == 0u64 || scratch.clause_spans.length > U32_MAX_U64 {
+                true -> PublishStatus::Ready,
+                false -> encode_sum_disjunct_list(input, spec.id, scratch)
+            }
+        }
     };
     outcome
 
     machine encode_sum_disjunct_list(
         input: @mutable |canonical_publish|::CanonicalPublishInput,
         type_id: u64,
-        source: @[u8],
-        spans: @mutable [ClauseSpan]
+        scratch: @mutable RequirementsScratch
     ) -> PublishStatus
         reaches |virtual_memory|::OsPageMemory
     {
-        let span_count: u64 = spans.length;
-        let unique: u64 = sort_and_dedup_spans(source, spans, span_count);
-        let body_rows: u64 = match unique <= spans.length {
-            true -> sum_span_rows(@$spans, 0u64, unique, 0u64),
+        let span_count: u64 = scratch.clause_spans.length;
+        let unique: u64 = sort_and_dedup_spans(
+            |dynamic_buffer|::as_slice::<u8>(@scratch.clause_bytes),
+            |dynamic_buffer|::as_mut_slice::<ClauseSpan>(@mutable scratch.clause_spans),
+            span_count
+        );
+        let spans_ro: @[ClauseSpan] = |dynamic_buffer|::as_slice::<ClauseSpan>(@scratch.clause_spans);
+        let body_rows: u64 = match unique <= spans_ro.length {
+            true -> sum_span_rows(spans_ro, 0u64, unique, 0u64),
             false -> 0u64
         };
-        let outcome: PublishStatus = match unique == 0u64 || unique > spans.length || unique > U32_MAX_U64 || body_rows > U32_MAX_U64 {
+        let outcome: PublishStatus = match unique == 0u64 || unique > spans_ro.length || unique > U32_MAX_U64 || body_rows > U32_MAX_U64 {
             true -> PublishStatus::Ready,
-            false ->
-                match |dynamic_buffer|::allocate::<u8>(source.length +| 64u64) {
-                    |dynamic_buffer|::CreateOutcome::Failed -> PublishStatus::Full,
-                    |dynamic_buffer|::CreateOutcome::Ok { buffer as fb } -> {
-                        mutable final_bytes: |dynamic_buffer|::DynamicBuffer<u8> = move fb;
-                        let final_status: PublishStatus = match |dynamic_buffer|::allocate::<u32>(unique) {
-                            |dynamic_buffer|::CreateOutcome::Failed -> PublishStatus::Full,
-                            |dynamic_buffer|::CreateOutcome::Ok { buffer as ri } -> {
-                                mutable root_indices: |dynamic_buffer|::DynamicBuffer<u32> = move ri;
-                                let total_rows: u64 = match unique == 1u64 {
-                                    true -> body_rows,
-                                    false -> body_rows +| 1u64
-                                };
-                                let assembled: bool8 = match total_rows > U32_MAX_U64 {
-                                    true -> false,
-                                    false ->
-                                        append_u32_le(@mutable final_bytes, 1u32) && append_u32_le(@mutable final_bytes, total_rows as u32) && assemble_sum_disjuncts(
-                                            source,
-                                            @$spans,
-                                            0u64,
-                                            unique,
-                                            0u64,
-                                            @mutable root_indices,
-                                            @mutable final_bytes
-                                        ) && match unique == 1u64 {
-                                            true -> true,
-                                            false ->
-                                                append_u8(@mutable final_bytes, PROP_DISJUNCTION) && append_u32_le(@mutable final_bytes, unique as u32)
-                                                    && write_u32_entries(@mutable final_bytes, |dynamic_buffer|::as_slice::<u32>(@root_indices), 0u64, unique)
-                                        }
-                                };
-                                let push_result: PublishStatus = match assembled {
-                                    true -> push_framed_list(input, type_id, |dynamic_buffer|::as_slice::<u8>(@final_bytes)),
-                                    false -> PublishStatus::Ready
-                                };
-                                |dynamic_buffer|::release::<u32>(move root_indices);
-                                push_result
-                            }
-                        };
-                        |dynamic_buffer|::release::<u8>(move final_bytes);
-                        final_status
-                    }
+            false -> {
+                |dynamic_buffer|::clear::<u8>(@mutable scratch.final_bytes);
+                |dynamic_buffer|::clear::<u32>(@mutable scratch.root_indices);
+                let total_rows: u64 = match unique == 1u64 {
+                    true -> body_rows,
+                    false -> body_rows +| 1u64
+                };
+                let assembled: bool8 = match total_rows > U32_MAX_U64 {
+                    true -> false,
+                    false ->
+                        append_u32_le(@mutable scratch.final_bytes, 1u32) && append_u32_le(@mutable scratch.final_bytes, total_rows as u32) && assemble_sum_disjuncts(
+                            |dynamic_buffer|::as_slice::<u8>(@scratch.clause_bytes),
+                            |dynamic_buffer|::as_slice::<ClauseSpan>(@scratch.clause_spans),
+                            0u64,
+                            unique,
+                            0u64,
+                            @mutable scratch.root_indices,
+                            @mutable scratch.final_bytes
+                        ) && match unique == 1u64 {
+                            true -> true,
+                            false ->
+                                append_u8(@mutable scratch.final_bytes, PROP_DISJUNCTION) && append_u32_le(@mutable scratch.final_bytes, unique as u32)
+                                    && write_u32_entries(@mutable scratch.final_bytes, |dynamic_buffer|::as_slice::<u32>(@scratch.root_indices), 0u64, unique)
+                        }
+                };
+                match assembled {
+                    true -> push_framed_list(input, type_id, |dynamic_buffer|::as_slice::<u8>(@scratch.final_bytes)),
+                    false -> PublishStatus::Ready
                 }
+            }
         };
         outcome
     }
@@ -1232,8 +1351,7 @@ public machine publish_sum_group_with_fields(
         base_field_slot: u64,
         field_scalars: @[FixedScalar],
         arm_prop_id: u32,
-        disj_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
-        disj_spans: @mutable |dynamic_buffer|::DynamicBuffer<ClauseSpan>
+        scratch: @mutable RequirementsScratch
     ) -> bool8
         reaches |virtual_memory|::OsPageMemory
     {
@@ -1244,82 +1362,71 @@ public machine publish_sum_group_with_fields(
                 match plk.node.kind {
                     |sa|::PROP_NODE_CASE -> {
                         let cid: u64 = resolve_published_case_id(cases, input, spec, plk.node.b);
-                        let start: u64 = disj_bytes.length;
-                        cid != 0u64 && write_case_membership(disj_bytes, cid) && |dynamic_buffer|::push_in_place::<ClauseSpan>(
-                            disj_spans,
-                            ClauseSpan { start: start, end: disj_bytes.length, rows: 1u64 }
+                        let start: u64 = scratch.clause_bytes.length;
+                        cid != 0u64 && write_case_membership(@mutable scratch.clause_bytes, cid) && |dynamic_buffer|::push_in_place::<ClauseSpan>(
+                            @mutable scratch.clause_spans,
+                            ClauseSpan { start: start, end: scratch.clause_bytes.length, rows: 1u64 }
                         )
                     },
                     |sa|::PROP_NODE_CONJUNCTION -> {
                         let cid: u64 = find_case_id_in_conj(arena, cases, input, spec, plk.node, plk.node.b, 0u32);
                         match cid == 0u64 {
                             true -> false,
-                            false ->
-                                match |dynamic_buffer|::allocate::<u8>(64u64) {
-                                    |dynamic_buffer|::CreateOutcome::Failed -> false,
-                                    |dynamic_buffer|::CreateOutcome::Ok { buffer as ab } -> {
-                                        mutable atom_bytes: |dynamic_buffer|::DynamicBuffer<u8> = move ab;
-                                        let ok: bool8 = match |dynamic_buffer|::allocate::<ClauseSpan>(8u64) {
-                                            |dynamic_buffer|::CreateOutcome::Failed -> false,
-                                            |dynamic_buffer|::CreateOutcome::Ok { buffer as as_buf } -> {
-                                                mutable atom_spans: |dynamic_buffer|::DynamicBuffer<ClauseSpan> = move as_buf;
-                                                let ok_atoms: bool8 = collect_conj_case_atoms(
-                                                    arena,
-                                                    fields,
-                                                    input,
-                                                    spec,
-                                                    base_field_slot,
-                                                    field_scalars,
-                                                    cid,
-                                                    plk.node,
-                                                    plk.node.b,
-                                                    0u32,
-                                                    @mutable atom_bytes,
-                                                    @mutable atom_spans
-                                                );
-                                                let emitted: bool8 = match !ok_atoms {
-                                                    true -> false,
-                                                    false -> {
-                                                        let start: u64 = disj_bytes.length;
-                                                        let ab_ro: @[u8] = |dynamic_buffer|::as_slice::<u8>(@atom_bytes);
-                                                        let atom_span_count: u64 = atom_spans.length;
-                                                        let unique: u64 = sort_and_dedup_spans(
-                                                            ab_ro,
-                                                            |dynamic_buffer|::as_mut_slice::<ClauseSpan>(@mutable atom_spans),
-                                                            atom_span_count
-                                                        );
-                                                        let sp_ro: @[ClauseSpan] = |dynamic_buffer|::as_slice::<ClauseSpan>(@atom_spans);
-                                                        let ok_d: bool8 = match unique == 0u64 {
-                                                            true -> write_case_membership(disj_bytes, cid),
-                                                            false ->
-                                                                unique <= sp_ro.length && unique <= U32_MAX_U64 - 1u64 && write_case_membership(disj_bytes, cid)
-                                                                    && copy_spans_raw(ab_ro, sp_ro, 0u64, unique, disj_bytes) && append_u8(
-                                                                    disj_bytes,
-                                                                    PROP_CONJUNCTION
-                                                                ) && append_u32_le(disj_bytes, (unique +| 1u64) as u32) && write_sequential_indices(
-                                                                    disj_bytes,
-                                                                    0u64,
-                                                                    unique +| 1u64
-                                                                )
-                                                        };
-                                                        let rows: u64 = match unique == 0u64 {
-                                                            true -> 1u64,
-                                                            false -> unique +| 2u64
-                                                        };
-                                                        ok_d && |dynamic_buffer|::push_in_place::<ClauseSpan>(
-                                                            disj_spans,
-                                                            ClauseSpan { start: start, end: disj_bytes.length, rows: rows }
-                                                        )
-                                                    }
-                                                };
-                                                |dynamic_buffer|::release::<ClauseSpan>(move atom_spans);
-                                                emitted
-                                            }
+                            false -> {
+                                |dynamic_buffer|::clear::<u8>(@mutable scratch.atom_bytes);
+                                |dynamic_buffer|::clear::<ClauseSpan>(@mutable scratch.atom_spans);
+                                let ok_atoms: bool8 = collect_conj_case_atoms(
+                                    arena,
+                                    fields,
+                                    input,
+                                    spec,
+                                    base_field_slot,
+                                    field_scalars,
+                                    cid,
+                                    plk.node,
+                                    plk.node.b,
+                                    0u32,
+                                    @mutable scratch.atom_bytes,
+                                    @mutable scratch.atom_spans
+                                );
+                                match !ok_atoms {
+                                    true -> false,
+                                    false -> {
+                                        let start: u64 = scratch.clause_bytes.length;
+                                        let atom_span_count: u64 = scratch.atom_spans.length;
+                                        let unique: u64 = sort_and_dedup_spans(
+                                            |dynamic_buffer|::as_slice::<u8>(@scratch.atom_bytes),
+                                            |dynamic_buffer|::as_mut_slice::<ClauseSpan>(@mutable scratch.atom_spans),
+                                            atom_span_count
+                                        );
+                                        let ab_ro: @[u8] = |dynamic_buffer|::as_slice::<u8>(@scratch.atom_bytes);
+                                        let sp_ro: @[ClauseSpan] = |dynamic_buffer|::as_slice::<ClauseSpan>(@scratch.atom_spans);
+                                        let ok_d: bool8 = match unique == 0u64 {
+                                            true -> write_case_membership(@mutable scratch.clause_bytes, cid),
+                                            false ->
+                                                unique <= sp_ro.length && unique <= U32_MAX_U64 - 1u64 && write_case_membership(
+                                                    @mutable scratch.clause_bytes,
+                                                    cid
+                                                ) && copy_spans_raw(ab_ro, sp_ro, 0u64, unique, @mutable scratch.clause_bytes) && append_u8(
+                                                    @mutable scratch.clause_bytes,
+                                                    PROP_CONJUNCTION
+                                                ) && append_u32_le(@mutable scratch.clause_bytes, (unique +| 1u64) as u32) && write_sequential_indices(
+                                                    @mutable scratch.clause_bytes,
+                                                    0u64,
+                                                    unique +| 1u64
+                                                )
                                         };
-                                        |dynamic_buffer|::release::<u8>(move atom_bytes);
-                                        ok
+                                        let rows: u64 = match unique == 0u64 {
+                                            true -> 1u64,
+                                            false -> unique +| 2u64
+                                        };
+                                        ok_d && |dynamic_buffer|::push_in_place::<ClauseSpan>(
+                                            @mutable scratch.clause_spans,
+                                            ClauseSpan { start: start, end: scratch.clause_bytes.length, rows: rows }
+                                        )
                                     }
                                 }
+                            }
                         }
                     },
                     _ -> false
@@ -1515,8 +1622,7 @@ public machine publish_sum_group_with_fields(
         parent_node: |sa|::PropositionNode,
         list_len: u32,
         offset: u32,
-        disj_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
-        disj_spans: @mutable |dynamic_buffer|::DynamicBuffer<ClauseSpan>
+        scratch: @mutable RequirementsScratch
     ) -> bool8
         requires offset <= list_len
         reaches |virtual_memory|::OsPageMemory
@@ -1526,22 +1632,8 @@ public machine publish_sum_group_with_fields(
             true -> true,
             false -> {
                 let m: |sa|::U32HandleLookup = |sa|::symbolic_arena_member_at(arena, parent_node, offset);
-                match m.found && emit_sum_arm(arena, fields, cases, input, spec, base_field_slot, field_scalars, m.handle, disj_bytes, disj_spans) {
-                    true ->
-                        walk_sum_disj(
-                            arena,
-                            fields,
-                            cases,
-                            input,
-                            spec,
-                            base_field_slot,
-                            field_scalars,
-                            parent_node,
-                            list_len,
-                            offset + 1u32,
-                            disj_bytes,
-                            disj_spans
-                        ),
+                match m.found && emit_sum_arm(arena, fields, cases, input, spec, base_field_slot, field_scalars, m.handle, scratch) {
+                    true -> walk_sum_disj(arena, fields, cases, input, spec, base_field_slot, field_scalars, parent_node, list_len, offset + 1u32, scratch),
                     false -> false
                 }
             }
@@ -1560,8 +1652,7 @@ public machine publish_sum_group_with_fields(
         base_field_slot: u64,
         field_scalars: @[FixedScalar],
         cursor: u64,
-        disj_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
-        disj_spans: @mutable |dynamic_buffer|::DynamicBuffer<ClauseSpan>
+        scratch: @mutable RequirementsScratch
     ) -> bool8
         requires cursor <= invariants.length
         reaches |virtual_memory|::OsPageMemory
@@ -1572,21 +1663,7 @@ public machine publish_sum_group_with_fields(
             false -> {
                 let row: |sym_tables|::DataInvariantRow = invariants[cursor];
                 match row.type_id != owner || (row.flags & |sym_tables|::CATALOG_CLAUSE_FLAG_FIELD_DOMAIN_ASSUMPTION) != 0u32 {
-                    true ->
-                        collect_sum_invariants(
-                            arena,
-                            invariants,
-                            owner,
-                            fields,
-                            cases,
-                            input,
-                            spec,
-                            base_field_slot,
-                            field_scalars,
-                            cursor + 1u64,
-                            disj_bytes,
-                            disj_spans
-                        ),
+                    true -> collect_sum_invariants(arena, invariants, owner, fields, cases, input, spec, base_field_slot, field_scalars, cursor + 1u64, scratch),
                     false -> {
                         let plk: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, row.prop_id);
                         let step_ok: bool8 = match !plk.found {
@@ -1594,22 +1671,8 @@ public machine publish_sum_group_with_fields(
                             false ->
                                 match plk.node.kind == |sa|::PROP_NODE_DISJUNCTION {
                                     true ->
-                                        walk_sum_disj(
-                                            arena,
-                                            fields,
-                                            cases,
-                                            input,
-                                            spec,
-                                            base_field_slot,
-                                            field_scalars,
-                                            plk.node,
-                                            plk.node.b,
-                                            0u32,
-                                            disj_bytes,
-                                            disj_spans
-                                        ),
-                                    false ->
-                                        emit_sum_arm(arena, fields, cases, input, spec, base_field_slot, field_scalars, row.prop_id, disj_bytes, disj_spans)
+                                        walk_sum_disj(arena, fields, cases, input, spec, base_field_slot, field_scalars, plk.node, plk.node.b, 0u32, scratch),
+                                    false -> emit_sum_arm(arena, fields, cases, input, spec, base_field_slot, field_scalars, row.prop_id, scratch)
                                 }
                         };
                         match step_ok {
@@ -1625,8 +1688,7 @@ public machine publish_sum_group_with_fields(
                                     base_field_slot,
                                     field_scalars,
                                     cursor + 1u64,
-                                    disj_bytes,
-                                    disj_spans
+                                    scratch
                                 ),
                             false -> false
                         }
@@ -1653,45 +1715,71 @@ public machine publish_record_requirements_with_fields(
     let outcome: PublishStatus = match invariants.length == 0u64 || spec.id == 0u64 || spec.field_count == 0u64 {
         true -> PublishStatus::Ready,
         false ->
-            match |dynamic_buffer|::allocate::<u8>(128u64) {
-                |dynamic_buffer|::CreateOutcome::Failed -> PublishStatus::Full,
-                |dynamic_buffer|::CreateOutcome::Ok { buffer as cb } -> {
-                    mutable clause_bytes: |dynamic_buffer|::DynamicBuffer<u8> = move cb;
-                    let status: PublishStatus = match |dynamic_buffer|::allocate::<ClauseSpan>(8u64) {
-                        |dynamic_buffer|::CreateOutcome::Failed -> PublishStatus::Full,
-                        |dynamic_buffer|::CreateOutcome::Ok { buffer as cs } -> {
-                            mutable clause_spans: |dynamic_buffer|::DynamicBuffer<ClauseSpan> = move cs;
-                            let collected: bool8 = collect_record_invariants(
-                                @program.symbolic_catalog.contract_props,
-                                invariants,
-                                owner,
-                                fields,
-                                @$input,
-                                spec,
-                                base_field_slot,
-                                field_scalars,
-                                0u64,
-                                @mutable clause_bytes,
-                                @mutable clause_spans
-                            );
-                            let push_status: PublishStatus = match !collected || clause_spans.length == 0u64 || clause_spans.length > U32_MAX_U64 {
-                                true -> PublishStatus::Ready,
-                                false ->
-                                    encode_record_list(
-                                        input,
-                                        spec.id,
-                                        |dynamic_buffer|::as_slice::<u8>(@clause_bytes),
-                                        |dynamic_buffer|::as_slice::<ClauseSpan>(@clause_spans)
-                                    )
-                            };
-                            |dynamic_buffer|::release::<ClauseSpan>(move clause_spans);
-                            push_status
-                        }
-                    };
-                    |dynamic_buffer|::release::<u8>(move clause_bytes);
+            match create_scratch() {
+                RequirementsScratchOutcome::Failed -> PublishStatus::Full,
+                RequirementsScratchOutcome::Ok { scratch as owned } -> {
+                    mutable scratch: RequirementsScratch = move owned;
+                    let status: PublishStatus = publish_record_requirements_with_scratch(
+                        program,
+                        owner,
+                        fields,
+                        input,
+                        spec,
+                        base_field_slot,
+                        field_scalars,
+                        @mutable scratch
+                    );
+                    release_scratch(move scratch);
                     status
                 }
             }
+    };
+    outcome
+}
+
+public machine publish_record_requirements_with_scratch(
+    program: @|lowered_ir|::LoweredProgram,
+    owner: u32,
+    fields: @[|lowered_ir|::SourceField],
+    input: @mutable |canonical_publish|::CanonicalPublishInput,
+    spec: @|canonical_publish|::PublishedStructuralTypeSpec,
+    base_field_slot: u64,
+    field_scalars: @[FixedScalar],
+    scratch: @mutable RequirementsScratch
+) -> PublishStatus
+    reaches |virtual_memory|::OsPageMemory
+{
+    let invariants: @[|sym_tables|::DataInvariantRow] = |dynamic_buffer|::as_slice::<|sym_tables|::DataInvariantRow>(@program.symbolic_catalog.data_invariants);
+    let outcome: PublishStatus = match invariants.length == 0u64 || spec.id == 0u64 || spec.field_count == 0u64 {
+        true -> PublishStatus::Ready,
+        false -> {
+            |dynamic_buffer|::clear::<u8>(@mutable scratch.clause_bytes);
+            |dynamic_buffer|::clear::<ClauseSpan>(@mutable scratch.clause_spans);
+            let collected: bool8 = collect_record_invariants(
+                @program.symbolic_catalog.contract_props,
+                invariants,
+                owner,
+                fields,
+                @$input,
+                spec,
+                base_field_slot,
+                field_scalars,
+                0u64,
+                @mutable scratch.clause_bytes,
+                @mutable scratch.clause_spans
+            );
+            match !collected || scratch.clause_spans.length == 0u64 || scratch.clause_spans.length > U32_MAX_U64 {
+                true -> PublishStatus::Ready,
+                false ->
+                    encode_record_list(
+                        input,
+                        spec.id,
+                        |dynamic_buffer|::as_slice::<u8>(@scratch.clause_bytes),
+                        |dynamic_buffer|::as_slice::<ClauseSpan>(@scratch.clause_spans),
+                        @mutable scratch.final_bytes
+                    )
+            }
+        }
     };
     outcome
 
@@ -1799,30 +1887,25 @@ machine encode_record_list(
     input: @mutable |canonical_publish|::CanonicalPublishInput,
     owner: u64,
     clause_bytes: @[u8],
-    clause_spans: @[ClauseSpan]
+    clause_spans: @[ClauseSpan],
+    final_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>
 ) -> PublishStatus
     reaches |virtual_memory|::OsPageMemory
 {
     let outcome: PublishStatus = match clause_spans.length > U32_MAX_U64 {
         true -> PublishStatus::Ready,
-        false ->
-            match |dynamic_buffer|::allocate::<u8>(128u64) {
-                |dynamic_buffer|::CreateOutcome::Failed -> PublishStatus::Full,
-                |dynamic_buffer|::CreateOutcome::Ok { buffer as fb } -> {
-                    mutable final_bytes: |dynamic_buffer|::DynamicBuffer<u8> = move fb;
-                    let hdr_ok: bool8 = append_u32_le(@mutable final_bytes, clause_spans.length as u32);
-                    let clauses_ok: bool8 = match hdr_ok {
-                        true -> append_record_clauses(clause_bytes, clause_spans, 0u64, @mutable final_bytes),
-                        false -> false
-                    };
-                    let status: PublishStatus = match clauses_ok {
-                        true -> push_framed_list(input, owner, |dynamic_buffer|::as_slice::<u8>(@final_bytes)),
-                        false -> PublishStatus::Ready
-                    };
-                    |dynamic_buffer|::release::<u8>(move final_bytes);
-                    status
-                }
+        false -> {
+            |dynamic_buffer|::clear::<u8>(final_bytes);
+            let hdr_ok: bool8 = append_u32_le(final_bytes, clause_spans.length as u32);
+            let clauses_ok: bool8 = match hdr_ok {
+                true -> append_record_clauses(clause_bytes, clause_spans, 0u64, final_bytes),
+                false -> false
+            };
+            match clauses_ok {
+                true -> push_framed_list(input, owner, |dynamic_buffer|::as_slice::<u8>(final_bytes)),
+                false -> PublishStatus::Ready
             }
+        }
     };
     outcome
 }

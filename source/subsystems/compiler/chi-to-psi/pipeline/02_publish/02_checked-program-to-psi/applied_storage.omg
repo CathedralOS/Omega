@@ -314,17 +314,27 @@ public machine direct_argument(
         _ -> {
             // A path through a well-formed type graph can expand each
             // generic argument range once before returning to its siblings.
+            // Most type graphs fit within 64 stack slots with zero OS page syscalls.
             let pairs: u64 = (typed.pool.args_count as u64) + 1u64;
             let budget: u64 = pairs *| ((typed.pool.count as u64) + 1u64);
-            match |dynamic_buffer|::allocate_zeroed::<SubstitutionPair>(pairs) {
-                |dynamic_buffer|::CreateOutcome::Failed -> false,
-                |dynamic_buffer|::CreateOutcome::Ok { buffer as owned } -> {
-                    mutable storage: |dynamic_buffer|::DynamicBuffer<SubstitutionPair> = move owned;
-                    let pending: @mutable [SubstitutionPair] = |dynamic_buffer|::as_mut_slice::<SubstitutionPair>(@mutable storage);
-                    let result: bool8 = check_substitution(resolved, typed, receiver, declared, applied, pending, budget);
-                    |dynamic_buffer|::release::<SubstitutionPair>(move storage);
-                    result
-                }
+            mutable fast_pending: [SubstitutionPair; 64] = zero_value::<[SubstitutionPair; 64]>();
+            match check_substitution(resolved, typed, receiver, declared, applied, @mutable fast_pending[..], budget) {
+                SubstitutionOutcome::Matched -> true,
+                SubstitutionOutcome::Mismatch -> false,
+                SubstitutionOutcome::Overflow ->
+                    match |dynamic_buffer|::allocate_zeroed::<SubstitutionPair>(pairs) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> false,
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as owned } -> {
+                            mutable storage: |dynamic_buffer|::DynamicBuffer<SubstitutionPair> = move owned;
+                            let pending: @mutable [SubstitutionPair] = |dynamic_buffer|::as_mut_slice::<SubstitutionPair>(@mutable storage);
+                            let result: bool8 = match check_substitution(resolved, typed, receiver, declared, applied, pending, budget) {
+                                SubstitutionOutcome::Matched -> true,
+                                _ -> false
+                            };
+                            |dynamic_buffer|::release::<SubstitutionPair>(move storage);
+                            result
+                        }
+                    }
             }
         }
     };
@@ -336,6 +346,12 @@ data SubstitutionPair [copy] {
     applied: u32;
 }
 
+data SubstitutionOutcome [copy] {
+    case Matched;
+    case Mismatch;
+    case Overflow;
+}
+
 machine check_substitution(
     resolved: @|symbols|::Publication,
     typed: @|types|::LoweredTypes,
@@ -344,7 +360,7 @@ machine check_substitution(
     applied: u32,
     pending: @mutable [SubstitutionPair],
     budget: u64
-) -> bool8
+) -> SubstitutionOutcome
     requires pending.length > 0
 {
     pending[0] = SubstitutionPair { declared: declared, applied: applied };
@@ -358,13 +374,13 @@ machine substitutes_stack(
     pending: @mutable [SubstitutionPair],
     depth: u64,
     budget: u64
-) -> bool8
+) -> SubstitutionOutcome
     requires depth <= pending.length
     terminates by budget
 {
-    let outcome: bool8 = match {
-        depth == 0u64 -> true,
-        budget == 0u64 -> false,
+    let outcome: SubstitutionOutcome = match {
+        depth == 0u64 -> SubstitutionOutcome::Matched,
+        budget == 0u64 -> SubstitutionOutcome::Mismatch,
         _ -> {
             let pair: SubstitutionPair = pending[depth - 1u64];
             let declared: u32 = pair.declared;
@@ -376,16 +392,16 @@ machine substitutes_stack(
                     let expected: u32 = |constants|::bound_argument(resolved, typed, receiver, |types|::type_data_a(@typed.pool, declared));
                     match expected != 0u32 && expected == applied {
                         true -> substitutes_stack(resolved, typed, receiver, pending, depth - 1u64, budget - 1u64),
-                        false -> false
+                        false -> SubstitutionOutcome::Mismatch
                     }
                 },
-                kind != |types|::type_kind(@typed.pool, applied) -> false,
+                kind != |types|::type_kind(@typed.pool, applied) -> SubstitutionOutcome::Mismatch,
                 kind == |types|::TY_KIND_ARRAY ->
                     match |constants|::substitution(resolved, typed, receiver, declared, applied) {
                         true -> substitutes_stack(resolved, typed, receiver, pending, depth - 1u64, budget - 1u64),
                         false ->
                             match same_array_extent(resolved, typed, receiver, declared, applied) {
-                                false -> false,
+                                false -> SubstitutionOutcome::Mismatch,
                                 true -> {
                                     pending[depth - 1u64] = SubstitutionPair {
                                         declared: |types|::type_data_a(@typed.pool, declared),
@@ -397,7 +413,7 @@ machine substitutes_stack(
                     },
                 kind == |types|::TY_KIND_REFERENCE ->
                     match |types|::type_data_b(@typed.pool, declared) == |types|::type_data_b(@typed.pool, applied) {
-                        false -> false,
+                        false -> SubstitutionOutcome::Mismatch,
                         true -> {
                             pending[depth - 1u64] = SubstitutionPair {
                                 declared: |types|::type_data_a(@typed.pool, declared),
@@ -416,25 +432,24 @@ machine substitutes_stack(
                 kind == |types|::TY_KIND_GENERIC_INSTANCE -> {
                     let arg_count: u64 = |types|::type_data_c(@typed.pool, declared) as u64;
                     let base: u64 = depth - 1u64;
-                    match |types|::type_data_a(@typed.pool, declared) == |types|::type_data_a(@typed.pool, applied) && (arg_count as u32) == |types|::type_data_c(
-                            @typed.pool,
-                            applied
-                        ) && arg_count <= pending.length - base {
-                        false -> false,
-                        true ->
+                    match {
+                        |types|::type_data_a(@typed.pool, declared) != |types|::type_data_a(@typed.pool, applied) || (arg_count as u32) != |types|::type_data_c(@typed.pool, applied) ->
+                            SubstitutionOutcome::Mismatch,
+                        arg_count > pending.length - base -> SubstitutionOutcome::Overflow,
+                        _ ->
                             match push_arg_pairs(typed, declared, applied, pending, base, 0u64, arg_count) {
-                                false -> false,
+                                false -> SubstitutionOutcome::Mismatch,
                                 true -> {
                                     let next: u64 = base +| arg_count;
                                     match next <= pending.length {
                                         true -> substitutes_stack(resolved, typed, receiver, pending, next, budget - 1u64),
-                                        false -> false
+                                        false -> SubstitutionOutcome::Overflow
                                     }
                                 }
                             }
                     }
                 },
-                _ -> false
+                _ -> SubstitutionOutcome::Mismatch
             }
         }
     };

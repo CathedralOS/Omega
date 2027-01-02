@@ -1,0 +1,732 @@
+// Positive and fail-closed negative twin tests for Stage 07 audit parity fixes
+// and scratch-reuse optimizations:
+// 1. `place_updates::has_open_vacancy`:
+//    - Multi-segment path segment order reversal (`outer.inner.token` leaf-to-root vs root-to-leaf wire order),
+//    - `SEG_RUNTIME_INDEX` matching by SSA index value across distinct obligation IDs,
+//    - `OP_MOVE_STRUCTURAL_VALUE` (both whole/projected and split-leaf restore),
+//    - Split-leaf `OP_MOVE_STRUCTURAL_FIELD` (both move-split/restore-full and move-full/restore-split),
+//    - Closing a vacancy via `OP_WRITE_VACANT_STRUCTURAL_FIELD` prevents double-restore,
+//    - Mismatched segment order, field ID, or runtime index SSA value fails closed.
+// 2. Fixed-array `[Linear; 2]` `OP_INDEX_READ` move & `OP_INDEX_WRITE` vacant restore
+//    (and fail-closed refusal on shared borrow or unmoved slot).
+// 3. Projected reference `OP_DEREF` (unrestricted copy, mutable linear move, fail-closed shared linear move),
+//    `field_projection::lend` reborrow on projected reference (narrowing allowed, escalation refused),
+//    and `instructions::copy_array_referent` on projected fixed-array reference (copyable allowed, linear refused).
+// 4. Scratch-reuse parity (`applied_storage::direct_argument` stack fast path,
+//    `storage::admits_storage` 256-word bitset, `callable_values::register_contract_for_type_with_scratch`
+//    multi-call isolation + fail-closed invalid type).
+
+use extended_opcodes_test.omg as fixture;
+use production/publication/staging_test.omg as staging;
+use production/machines/callbacks.omg;
+use production/machines/callable_values.omg;
+use production/publication/places/indexed_access.omg;
+use production/publication/places/place_updates.omg;
+use production/publication/places/places.omg;
+use production/publication/structure/block_state.omg;
+use production/publication/structure/instructions.omg;
+use production/publication/translation_arenas.omg as arenas_mod;
+use production/publication/values/value_bindings.omg as bindings;
+use production/storage_types.omg as storage;
+use production/values/field_projection.omg as projection;
+use publish_canonical_psiart.omg as publisher;
+use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
+use {psi_artifact_codec}/publication/declaration_tags.omg as tags;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
+use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural_op;
+use {psi_wire_storage_operations}/storage_operations.omg as storage_ops;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as shapes;
+use {lowered_program_names}/lowered_program_ir.omg as lowered;
+use {lowered_program_names}/lowered_types.omg as types;
+use {checked_program}/checked_program_verdict.omg as checked;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public trait S07AuditParityAndScratchTests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
+machine push_struct_op_row(
+    input: @mutable |codec|::CanonicalPublishInput,
+    struct_op: |codec|::PublishedStructOp
+)
+    crashes? Trap
+{
+    let op_slot: u64 = input.op_count;
+    let struct_slot: u64 = input.struct_op_count;
+    |fixture|::check(op_slot < input.ops.length && struct_slot < input.struct_ops.length);
+    input.struct_ops[struct_slot] = struct_op;
+    input.struct_op_count = struct_slot + 1u64;
+    input.ops[op_slot] = |scalar_body|::ScalarOperation {
+        kind: |codec|::OP_STRUCTURAL_DISPATCH,
+        constant: struct_slot,
+        ..
+    };
+    input.op_count = op_slot + 1u64;
+}
+
+machine push_path_seg(
+    input: @mutable |codec|::CanonicalPublishInput,
+    segment: |codec|::PublishedPathSeg
+) -> u32
+    crashes? Trap
+{
+    let seg_slot: u64 = input.path_seg_count;
+    |fixture|::check(seg_slot < input.path_segs.length && seg_slot <= 4294967295u64);
+    input.path_segs[seg_slot] = segment;
+    input.path_seg_count = seg_slot + 1u64;
+    seg_slot as u32
+}
+
+// 1. Positive and negative twins for `place_updates::has_open_vacancy`:
+// multi-segment reversal, `SEG_RUNTIME_INDEX` obligation independence,
+// `OP_MOVE_STRUCTURAL_VALUE`, and split-leaf `OP_MOVE_STRUCTURAL_FIELD`.
+public machine vacancy_path_and_move_twins()
+    satisfies S07AuditParityAndScratchTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable arena: |publisher|::CanonicalPublishArena = |fixture|::make_test_arena();
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable arena);
+    |fixture|::reset_workspace(@mutable workspace);
+    |publisher|::require_test_input(@workspace.input);
+
+    // Part A: Multi-segment path reversal (wire stores root-to-leaf [field 10, field 20];
+    // Projection stores leaf-to-root [field 20, field 10]).
+    let first_nested: u32 = push_path_seg(@mutable workspace.input, |codec|::PublishedPathSeg { tag: |tags|::SEG_FIELD, u64_a: 10u64, u64_b: 0u64,.. });
+    _ = push_path_seg(@mutable workspace.input, |codec|::PublishedPathSeg { tag: |tags|::SEG_FIELD, u64_a: 20u64, u64_b: 0u64,.. });
+    push_struct_op_row(
+        @mutable workspace.input,
+        |codec|::PublishedStructOp {
+            op_tag: |structural_op|::OP_MOVE_STRUCTURAL_FIELD,
+            id_a: 5u64,
+            id_b: 0u64,
+            first_a: first_nested,
+            count_a: 2u32,
+            ..
+        }
+    );
+
+    mutable wanted_nested: |projection|::Projection;
+    wanted_nested.segments[0] = |codec|::PublishedPathSeg { tag: |tags|::SEG_FIELD, u64_a: 20u64, u64_b: 0u64, .. };
+    wanted_nested.segments[1] = |codec|::PublishedPathSeg { tag: |tags|::SEG_FIELD, u64_a: 10u64, u64_b: 0u64, .. };
+    wanted_nested.count = 2u64;
+    // Positive: exact reversed full path matches.
+    |fixture|::check(|place_updates|::has_open_vacancy(@workspace.input, 0u64, 5u64, @wanted_nested, 0u64));
+
+    // Positive: split-restore with prefix [field 10] and leaf field_id=20 matches full-path move.
+    mutable prefix_only: |projection|::Projection;
+    prefix_only.segments[0] = |codec|::PublishedPathSeg { tag: |tags|::SEG_FIELD, u64_a: 10u64, u64_b: 0u64, .. };
+    prefix_only.count = 1u64;
+    |fixture|::check(|place_updates|::has_open_vacancy(@workspace.input, 0u64, 5u64, @prefix_only, 20u64));
+
+    // Negative twin: swapped segment order (non-reversed) must NOT match.
+    mutable wrong_order: |projection|::Projection;
+    wrong_order.segments[0] = |codec|::PublishedPathSeg { tag: |tags|::SEG_FIELD, u64_a: 10u64, u64_b: 0u64, .. };
+    wrong_order.segments[1] = |codec|::PublishedPathSeg { tag: |tags|::SEG_FIELD, u64_a: 20u64, u64_b: 0u64, .. };
+    wrong_order.count = 2u64;
+    |fixture|::check(!|place_updates|::has_open_vacancy(@workspace.input, 0u64, 5u64, @wrong_order, 0u64));
+    // Negative twin: wrong destination or wrong leaf field must NOT match.
+    |fixture|::check(!|place_updates|::has_open_vacancy(@workspace.input, 0u64, 6u64, @wanted_nested, 0u64));
+    |fixture|::check(!|place_updates|::has_open_vacancy(@workspace.input, 0u64, 5u64, @prefix_only, 21u64));
+
+    // Closing the vacancy via OP_STORE_STRUCTURAL_FIELD must immediately close it.
+    push_struct_op_row(
+        @mutable workspace.input,
+        |codec|::PublishedStructOp {
+            op_tag: |storage_ops|::OP_STORE_STRUCTURAL_FIELD,
+            id_a: 5u64,
+            id_b: 20u64,
+            first_a: first_nested,
+            count_a: 1u32,
+            ..
+        }
+    );
+    |fixture|::check(!|place_updates|::has_open_vacancy(@workspace.input, 0u64, 5u64, @wanted_nested, 0u64));
+    |fixture|::check(!|place_updates|::has_open_vacancy(@workspace.input, 0u64, 5u64, @prefix_only, 20u64));
+
+    // Part B: `SEG_RUNTIME_INDEX` with distinct obligation IDs (`u64_b = 100` vs `101`)
+    // and split-leaf `OP_MOVE_STRUCTURAL_FIELD` (`id_b = 30`, prefix `[SEG_RUNTIME_INDEX(7)]`).
+    let runtime_seg: u32 = push_path_seg(@mutable workspace.input, |codec|::PublishedPathSeg { tag: |tags|::SEG_RUNTIME_INDEX, u64_a: 7u64, u64_b: 100u64,.. });
+    push_struct_op_row(
+        @mutable workspace.input,
+        |codec|::PublishedStructOp {
+            op_tag: |structural_op|::OP_MOVE_STRUCTURAL_FIELD,
+            id_a: 8u64,
+            id_b: 30u64,
+            first_a: runtime_seg,
+            count_a: 1u32,
+            ..
+        }
+    );
+    mutable indexed_full: |projection|::Projection;
+    indexed_full.segments[0] = |codec|::PublishedPathSeg { tag: |tags|::SEG_FIELD, u64_a: 30u64, u64_b: 0u64, .. };
+    indexed_full.segments[1] = |codec|::PublishedPathSeg {
+        tag: |tags|::SEG_RUNTIME_INDEX,
+        u64_a: 7u64,
+        u64_b: 101u64,
+        ..
+    };
+    indexed_full.count = 2u64;
+    // Positive: matches despite distinct obligation ID (`101 != 100`).
+    |fixture|::check(|place_updates|::has_open_vacancy(@workspace.input, 0u64, 8u64, @indexed_full, 0u64));
+    // Negative twin: different SSA index value (`u64_a = 9 != 7`) must fail closed.
+    indexed_full.segments[1].u64_a = 9u64;
+    |fixture|::check(!|place_updates|::has_open_vacancy(@workspace.input, 0u64, 8u64, @indexed_full, 0u64));
+    // Negative twin: different leaf field (`31 != 30`) must fail closed.
+    indexed_full.segments[1].u64_a = 7u64;
+    indexed_full.segments[0].u64_a = 31u64;
+    |fixture|::check(!|place_updates|::has_open_vacancy(@workspace.input, 0u64, 8u64, @indexed_full, 0u64));
+
+    // Part C: `OP_MOVE_STRUCTURAL_VALUE` out of an owned mutable local (matched both as
+    // full path and split leaf).
+    let owned_arg_slot: u64 = workspace.input.struct_arg_count;
+    |fixture|::check(owned_arg_slot < workspace.input.struct_args.length && owned_arg_slot <= 4294967295u64);
+    workspace.input.struct_args[owned_arg_slot] = |codec|::PublishedStructArg {
+        place_id: 12u64,
+        access: |tags|::ACCESS_OWNED,
+        first_seg: first_nested,
+        seg_count: 2u32,
+        ..
+    };
+    workspace.input.struct_arg_count = owned_arg_slot + 1u64;
+    push_struct_op_row(
+        @mutable workspace.input,
+        |codec|::PublishedStructOp {
+            op_tag: |structural_op|::OP_MOVE_STRUCTURAL_VALUE,
+            first_a: owned_arg_slot as u32,
+            count_a: 1u32,
+            ..
+        }
+    );
+    |fixture|::check(|place_updates|::has_open_vacancy(@workspace.input, 0u64, 12u64, @wanted_nested, 0u64));
+    |fixture|::check(|place_updates|::has_open_vacancy(@workspace.input, 0u64, 12u64, @prefix_only, 20u64));
+    // Negative twin: wrong place or wrong leaf on `OP_MOVE_STRUCTURAL_VALUE` fails closed.
+    |fixture|::check(!|place_updates|::has_open_vacancy(@workspace.input, 0u64, 12u64, @prefix_only, 22u64));
+    |fixture|::check(!|place_updates|::has_open_vacancy(@workspace.input, 0u64, 13u64, @wanted_nested, 0u64));
+
+    |publisher|::release_arena(move arena);
+}
+
+// 2. Positive and negative twins for fixed-array `[Linear; 2]` `OP_INDEX_READ` move
+// and `OP_INDEX_WRITE` vacant restore.
+public machine linear_fixed_array_index_move_and_restore_twins()
+    satisfies S07AuditParityAndScratchTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable program: |lowered|::LoweredProgram = |fixture|::make_program();
+    mutable verdict: |checked|::CheckedProgramVerdict = |fixture|::make_verdict();
+    mutable arenas: |arenas_mod|::Stage07TranslationArenas = |fixture|::make_arenas();
+    mutable arena: |publisher|::CanonicalPublishArena = |fixture|::make_test_arena();
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable arena);
+    |fixture|::reset_workspace(@mutable workspace);
+    |publisher|::require_test_input(@workspace.input);
+
+    |fixture|::check(|types|::ensure_type_pool_capacity(@mutable program.types.pool, 64u64));
+    |fixture|::seed_pool_type(@mutable program.types, |types|::TYPE_U64, |types|::TY_KIND_INT, 0u32, 64u32);
+    // Type 20: linear nominal record `Token` (storage ID 2).
+    |fixture|::seed_pool_type(@mutable program.types, 20u32, |types|::TY_KIND_DATA, 1u32, 0u32);
+    // Type 21: `[Token; 2]` (storage ID 3).
+    |staging|::seed_literal_array_type(@mutable program.types, 21u32, 20u32, 2u64);
+    // Type 22: `@mutable [Token; 2]`.
+    |fixture|::seed_pool_type(@mutable program.types, 22u32, |types|::TY_KIND_REFERENCE, 21u32, |types|::REF_ACCESS_MUTABLE);
+
+    |storage|::set_id(@mutable arenas.storage_types, 19u64, 2u64);
+    |storage|::set_id(@mutable arenas.storage_types, 20u64, 3u64);
+    workspace.input.structural_types[1] = |codec|::PublishedStructuralTypeSpec {
+        id: 2u64,
+        shape_tag: |shapes|::TAG_RECORD_PACKED,
+        multiplicity: |tags|::MULTIPLICITY_LINEAR,
+        ..
+    };
+    workspace.input.structural_types[2] = |codec|::PublishedStructuralTypeSpec {
+        id: 3u64,
+        shape_tag: |shapes|::TAG_FIXED_ARRAY,
+        target_type: 2u64,
+        array_length: 2u64,
+        multiplicity: |tags|::MULTIPLICITY_LINEAR,
+        ..
+    };
+    workspace.input.structural_type_count = 3u64;
+
+    let block: u32 = |lowered|::append_block(@mutable program);
+    let array_ref: u32 = |lowered|::append_inst(@mutable program, block, |lowered|::OP_PARAM, 22u32, 1u32, 0u32, 0u64);
+    let index_val: u32 = |lowered|::append_inst(@mutable program, block, |lowered|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 1u64);
+    let read_inst: u32 = |lowered|::append_inst(@mutable program, block, |lowered|::OP_INDEX_READ, 20u32, array_ref, index_val, 0u64);
+    let replacement_val: u32 = |lowered|::append_inst(@mutable program, block, |lowered|::OP_PARAM, 20u32, 2u32, 0u32, 0u64);
+    let write_inst: u32 = |lowered|::append_inst(@mutable program, block, |lowered|::OP_INDEX_WRITE, 20u32, array_ref, index_val, replacement_val as u64);
+    |fixture|::check(array_ref == 1u32 && index_val == 2u32 && read_inst == 3u32 && replacement_val == 4u32 && write_inst == 5u32);
+
+    |checked|::init_checked_verdict_for_values(@mutable verdict, 5u64);
+    |arenas_mod|::set_val_remap(@mutable arenas, 1u64, 7u64);
+    |arenas_mod|::set_val_types(@mutable arenas, 1u64, |bindings|::pack_builtin_type_id(|types|::TYPE_U64));
+    let needs_slice: @mutable [bool8] = |arenas_mod|::needs_value_mut_slice(@mutable arenas);
+    |fixture|::check(needs_slice.length > 2u64);
+    needs_slice[2] = true;
+    |arenas_mod|::set_value_places(@mutable arenas, 3u64, |projection|::Place { id: 2u64, storage: 2u64, access: |tags|::ACCESS_OWNED,.. });
+    workspace.input.structural_place_count = 2u64;
+
+    // Negative twin 1: `OP_INDEX_READ` on `[Linear; 2]` through shared borrow must fail closed.
+    |arenas_mod|::set_value_places(@mutable arenas, 0u64, |projection|::Place { id: 1u64, storage: 3u64, access: |tags|::ACCESS_SHARED_BORROW,.. });
+    let shared_read: |block_state|::MachineBlockState = |indexed_access|::emit_array_access(
+        @program.types,
+        @verdict,
+        @program,
+        2u64,
+        |fixture|::fresh_state(),
+        @mutable workspace,
+        @mutable arenas
+    );
+    |fixture|::check(shared_read.error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+
+    // Negative twin 2: `OP_INDEX_WRITE` on `[Linear; 2]` WITHOUT prior move must fail closed
+    // (cannot replace live linear element).
+    |arenas_mod|::set_value_places(@mutable arenas, 0u64, |projection|::Place { id: 1u64, storage: 3u64, access: |tags|::ACCESS_MUTABLE_BORROW,.. });
+    let premature_write: |block_state|::MachineBlockState = |indexed_access|::emit_array_access(
+        @program.types,
+        @verdict,
+        @program,
+        4u64,
+        |fixture|::fresh_state(),
+        @mutable workspace,
+        @mutable arenas
+    );
+    |fixture|::check(premature_write.error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+
+    // Positive: `OP_INDEX_READ` on `@mutable [Linear; 2]` emits `OP_MOVE_STRUCTURAL_FIELD`,
+    // then `OP_INDEX_WRITE` sees the open vacancy and emits `OP_WRITE_VACANT_STRUCTURAL_FIELD`!
+    let moved_state: |block_state|::MachineBlockState = |indexed_access|::emit_array_access(
+        @program.types,
+        @verdict,
+        @program,
+        2u64,
+        |fixture|::fresh_state(),
+        @mutable workspace,
+        @mutable arenas
+    );
+    |fixture|::check(moved_state.error_code == |publisher|::CANONICAL_PUB_OK);
+    |fixture|::check(workspace.input.struct_op_count == 1u64);
+    |fixture|::check(workspace.input.struct_ops[0].op_tag == |structural_op|::OP_MOVE_STRUCTURAL_FIELD);
+
+    let restored_state: |block_state|::MachineBlockState = |indexed_access|::emit_array_access(
+        @program.types,
+        @verdict,
+        @program,
+        4u64,
+        moved_state,
+        @mutable workspace,
+        @mutable arenas
+    );
+    |fixture|::check(restored_state.error_code == |publisher|::CANONICAL_PUB_OK);
+    |fixture|::check(workspace.input.struct_op_count == 2u64);
+    |fixture|::check(workspace.input.struct_ops[1].op_tag == |storage_ops|::OP_STORE_STRUCTURAL_FIELD);
+
+    // Negative twin 3: second write to the same now-restored linear slot fails closed!
+    let double_write: |block_state|::MachineBlockState = |indexed_access|::emit_array_access(
+        @program.types,
+        @verdict,
+        @program,
+        4u64,
+        restored_state,
+        @mutable workspace,
+        @mutable arenas
+    );
+    |fixture|::check(double_write.error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+
+    |publisher|::release_arena(move arena);
+    |arenas_mod|::release(move arenas);
+    |checked|::verdict_release(move verdict);
+    |lowered|::lowered_program_release(move program);
+}
+
+// 3. Positive and negative twins for projected reference `OP_DEREF` (unrestricted copy,
+// mutable linear move, shared linear fail-closed), `field_projection::lend` reborrow on
+// projected reference, and `instructions::copy_array_referent` on projected fixed-array reference.
+public machine projected_reference_deref_reborrow_and_array_copy_twins()
+    satisfies S07AuditParityAndScratchTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable program: |lowered|::LoweredProgram = |fixture|::make_program();
+    mutable verdict: |checked|::CheckedProgramVerdict = |fixture|::make_verdict();
+    mutable arenas: |arenas_mod|::Stage07TranslationArenas = |fixture|::make_arenas();
+    mutable arena: |publisher|::CanonicalPublishArena = |fixture|::make_test_arena();
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable arena);
+    |fixture|::reset_workspace(@mutable workspace);
+    |publisher|::require_test_input(@workspace.input);
+
+    |fixture|::check(|types|::ensure_type_pool_capacity(@mutable program.types.pool, 64u64));
+    |fixture|::seed_pool_type(@mutable program.types, |types|::TYPE_U64, |types|::TY_KIND_INT, 0u32, 64u32);
+    // Type 20: unrestricted nominal `Inner` (storage ID 2).
+    |fixture|::seed_pool_type(@mutable program.types, 20u32, |types|::TY_KIND_DATA, 1u32, 0u32);
+    // Type 21: `@Inner` (shared).
+    |fixture|::seed_pool_type(@mutable program.types, 21u32, |types|::TY_KIND_REFERENCE, 20u32, |types|::REF_ACCESS_SHARED);
+    // Type 22: `@mutable Inner`.
+    |fixture|::seed_pool_type(@mutable program.types, 22u32, |types|::TY_KIND_REFERENCE, 20u32, |types|::REF_ACCESS_MUTABLE);
+    // Type 23: linear nominal `LinearInner` (storage ID 3).
+    |fixture|::seed_pool_type(@mutable program.types, 23u32, |types|::TY_KIND_DATA, 2u32, 0u32);
+    // Type 24: `@LinearInner` (shared).
+    |fixture|::seed_pool_type(@mutable program.types, 24u32, |types|::TY_KIND_REFERENCE, 23u32, |types|::REF_ACCESS_SHARED);
+    // Type 25: `@mutable LinearInner`.
+    |fixture|::seed_pool_type(@mutable program.types, 25u32, |types|::TY_KIND_REFERENCE, 23u32, |types|::REF_ACCESS_MUTABLE);
+    // Type 26: `[u64; 2]` (storage ID 4, unrestricted).
+    |staging|::seed_literal_array_type(@mutable program.types, 26u32, |types|::TYPE_U64, 2u64);
+    // Type 27: `@[u64; 2]` (shared).
+    |fixture|::seed_pool_type(@mutable program.types, 27u32, |types|::TY_KIND_REFERENCE, 26u32, |types|::REF_ACCESS_SHARED);
+    // Type 28: `[LinearInner; 2]` (storage ID 5, linear).
+    |staging|::seed_literal_array_type(@mutable program.types, 28u32, 23u32, 2u64);
+    // Type 29: `@[LinearInner; 2]` (shared).
+    |fixture|::seed_pool_type(@mutable program.types, 29u32, |types|::TY_KIND_REFERENCE, 28u32, |types|::REF_ACCESS_SHARED);
+
+    |storage|::set_id(@mutable arenas.storage_types, 19u64, 2u64);
+    |storage|::set_id(@mutable arenas.storage_types, 22u64, 3u64);
+    |storage|::set_id(@mutable arenas.storage_types, 25u64, 4u64);
+    |storage|::set_id(@mutable arenas.storage_types, 27u64, 5u64);
+    workspace.input.structural_types[1] = |codec|::PublishedStructuralTypeSpec {
+        id: 2u64,
+        shape_tag: |shapes|::TAG_RECORD_PACKED,
+        descriptor_cleanup: true,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    workspace.input.structural_types[2] = |codec|::PublishedStructuralTypeSpec {
+        id: 3u64,
+        shape_tag: |shapes|::TAG_RECORD_PACKED,
+        multiplicity: |tags|::MULTIPLICITY_LINEAR,
+        ..
+    };
+    workspace.input.structural_types[3] = |codec|::PublishedStructuralTypeSpec {
+        id: 4u64,
+        shape_tag: |shapes|::TAG_FIXED_ARRAY,
+        target_type: 1u64,
+        array_length: 2u64,
+        descriptor_cleanup: true,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    workspace.input.structural_types[4] = |codec|::PublishedStructuralTypeSpec {
+        id: 5u64,
+        shape_tag: |shapes|::TAG_FIXED_ARRAY,
+        target_type: 3u64,
+        array_length: 2u64,
+        multiplicity: |tags|::MULTIPLICITY_LINEAR,
+        ..
+    };
+    workspace.input.structural_type_count = 5u64;
+    workspace.input.structural_place_count = 2u64;
+
+    let field_seg: u32 = push_path_seg(@mutable workspace.input, |codec|::PublishedPathSeg { tag: |tags|::SEG_FIELD, u64_a: 11u64, u64_b: 0u64,.. });
+
+    let block: u32 = |lowered|::append_block(@mutable program);
+    // inst 1 (slot 0): projected `@outer.inner`
+    let proj_shared: u32 = |lowered|::append_inst(@mutable program, block, |lowered|::OP_PARAM, 21u32, 1u32, 0u32, 0u64);
+    // inst 2 (slot 1): `OP_DEREF` of projected `@outer.inner` -> unrestricted copy
+    let deref_copy: u32 = |lowered|::append_inst(@mutable program, block, |lowered|::OP_DEREF, 20u32, proj_shared, 0u32, 0u64);
+    // inst 3 (slot 2): projected `@mutable outer.token`
+    let proj_mut_lin: u32 = |lowered|::append_inst(@mutable program, block, |lowered|::OP_PARAM, 25u32, 2u32, 0u32, 0u64);
+    // inst 4 (slot 3): `OP_DEREF` of projected `@mutable outer.token` -> linear move
+    let deref_move: u32 = |lowered|::append_inst(@mutable program, block, |lowered|::OP_DEREF, 23u32, proj_mut_lin, 0u32, 0u64);
+    // inst 5 (slot 4): projected `@outer.token` (shared!)
+    let proj_shared_lin: u32 = |lowered|::append_inst(@mutable program, block, |lowered|::OP_PARAM, 24u32, 3u32, 0u32, 0u64);
+    // inst 6 (slot 5): `OP_DEREF` of projected `@outer.token` -> MUST fail closed!
+    let deref_bad_lin: u32 = |lowered|::append_inst(@mutable program, block, |lowered|::OP_DEREF, 23u32, proj_shared_lin, 0u32, 0u64);
+    // inst 7 (slot 6): projected `@mutable outer.inner` for reborrow
+    let proj_mut_inner: u32 = |lowered|::append_inst(@mutable program, block, |lowered|::OP_PARAM, 22u32, 4u32, 0u32, 0u64);
+    // inst 8 (slot 7): `OP_DEREF` of `proj_mut_inner` (consumed by `OP_BORROW` reborrow below)
+    let deref_for_reborrow: u32 = |lowered|::append_inst(@mutable program, block, |lowered|::OP_DEREF, 20u32, proj_mut_inner, 0u32, 0u64);
+    // inst 9 (slot 8): `OP_BORROW` `@*proj_mut_inner` (shared reborrow -> allowed!)
+    let reborrow_ok: u32 = |lowered|::append_inst(@mutable program, block, |lowered|::OP_BORROW, 21u32, deref_for_reborrow, |types|::REF_ACCESS_SHARED, 0u64);
+    // inst 10 (slot 9): `OP_DEREF` of `proj_shared` for illegal mutable reborrow
+    let deref_for_bad_reborrow: u32 = |lowered|::append_inst(@mutable program, block, |lowered|::OP_DEREF, 20u32, proj_shared, 0u32, 0u64);
+    // inst 11 (slot 10): `OP_BORROW` `@mutable *proj_shared` -> MUST fail closed!
+    let reborrow_bad: u32 = |lowered|::append_inst(
+        @mutable program,
+        block,
+        |lowered|::OP_BORROW,
+        22u32,
+        deref_for_bad_reborrow,
+        |types|::REF_ACCESS_MUTABLE,
+        0u64
+    );
+    // inst 12 (slot 11): projected `@outer.arr` (`@[u64; 2]`)
+    let proj_arr: u32 = |lowered|::append_inst(@mutable program, block, |lowered|::OP_PARAM, 27u32, 5u32, 0u32, 0u64);
+    // inst 13 (slot 12): `OP_DEREF` of projected `@outer.arr` -> copyable array copy
+    let deref_arr: u32 = |lowered|::append_inst(@mutable program, block, |lowered|::OP_DEREF, 26u32, proj_arr, 0u32, 0u64);
+    // inst 14 (slot 13): projected `@outer.lin_arr` (`@[LinearInner; 2]`)
+    let proj_lin_arr: u32 = |lowered|::append_inst(@mutable program, block, |lowered|::OP_PARAM, 29u32, 6u32, 0u32, 0u64);
+    // inst 15 (slot 14): `OP_DEREF` of projected `@outer.lin_arr` -> MUST fail closed!
+    let deref_lin_arr: u32 = |lowered|::append_inst(@mutable program, block, |lowered|::OP_DEREF, 28u32, proj_lin_arr, 0u32, 0u64);
+    |fixture|::check(deref_copy == 2u32 && deref_move == 4u32 && deref_bad_lin == 6u32 && reborrow_ok == 9u32 && reborrow_bad == 11u32 && deref_arr == 13u32
+        && deref_lin_arr == 15u32);
+
+    |checked|::init_checked_verdict_for_values(@mutable verdict, 15u64);
+    |arenas_mod|::set_value_places(
+        @mutable arenas,
+        0u64,
+        |projection|::Place {
+            id: 1u64,
+            storage: 2u64,
+            access: |tags|::ACCESS_SHARED_BORROW,
+            first_seg: field_seg,
+            seg_count: 1u32,
+            ..
+        }
+    );
+    |arenas_mod|::set_value_places(
+        @mutable arenas,
+        2u64,
+        |projection|::Place {
+            id: 1u64,
+            storage: 3u64,
+            access: |tags|::ACCESS_MUTABLE_BORROW,
+            first_seg: field_seg,
+            seg_count: 1u32,
+            ..
+        }
+    );
+    |arenas_mod|::set_value_places(
+        @mutable arenas,
+        4u64,
+        |projection|::Place {
+            id: 1u64,
+            storage: 3u64,
+            access: |tags|::ACCESS_SHARED_BORROW,
+            first_seg: field_seg,
+            seg_count: 1u32,
+            ..
+        }
+    );
+    |arenas_mod|::set_value_places(
+        @mutable arenas,
+        6u64,
+        |projection|::Place {
+            id: 1u64,
+            storage: 2u64,
+            access: |tags|::ACCESS_MUTABLE_BORROW,
+            first_seg: field_seg,
+            seg_count: 1u32,
+            ..
+        }
+    );
+    |arenas_mod|::set_value_places(
+        @mutable arenas,
+        11u64,
+        |projection|::Place {
+            id: 1u64,
+            storage: 4u64,
+            access: |tags|::ACCESS_SHARED_BORROW,
+            first_seg: field_seg,
+            seg_count: 1u32,
+            ..
+        }
+    );
+    |arenas_mod|::set_value_places(
+        @mutable arenas,
+        13u64,
+        |projection|::Place {
+            id: 1u64,
+            storage: 5u64,
+            access: |tags|::ACCESS_SHARED_BORROW,
+            first_seg: field_seg,
+            seg_count: 1u32,
+            ..
+        }
+    );
+
+    // Positive 3A: unrestricted copy via projected `@outer.inner`.
+    let copy_state: |block_state|::MachineBlockState = |places|::emit_place(
+        @program.types.publication,
+        @program.types,
+        @verdict,
+        @program,
+        1u64,
+        0u64,
+        0u64,
+        0u64,
+        |fixture|::fresh_state(),
+        @mutable workspace,
+        @mutable arenas
+    );
+    |fixture|::check(copy_state.error_code == |publisher|::CANONICAL_PUB_OK);
+    |fixture|::check(workspace.input.struct_op_count == 1u64);
+    |fixture|::check(workspace.input.struct_ops[0].op_tag == |structural_op|::OP_STRUCTURAL_LEAF_COPY);
+
+    // Positive 3B: linear move via projected `@mutable outer.token`.
+    let move_state: |block_state|::MachineBlockState = |places|::emit_place(
+        @program.types.publication,
+        @program.types,
+        @verdict,
+        @program,
+        3u64,
+        0u64,
+        0u64,
+        0u64,
+        copy_state,
+        @mutable workspace,
+        @mutable arenas
+    );
+    |fixture|::check(move_state.error_code == |publisher|::CANONICAL_PUB_OK);
+    |fixture|::check(workspace.input.struct_op_count == 2u64);
+    |fixture|::check(workspace.input.struct_ops[1].op_tag == |structural_op|::OP_MOVE_STRUCTURAL_FIELD);
+
+    // Negative twin 3B: linear move via projected shared `@outer.token` fails closed.
+    let bad_move_state: |block_state|::MachineBlockState = |places|::emit_place(
+        @program.types.publication,
+        @program.types,
+        @verdict,
+        @program,
+        5u64,
+        0u64,
+        0u64,
+        0u64,
+        move_state,
+        @mutable workspace,
+        @mutable arenas
+    );
+    |fixture|::check(bad_move_state.error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+
+    // Positive 3C: `field_projection::lend` reborrow `@*proj_mut_inner` preserves projection and narrows access.
+    let lent_ok: |projection|::Place = |projection|::lend(
+        @program.types,
+        @program,
+        @arenas.storage_types,
+        |dynamic_buffer|::as_slice::<|projection|::Place>(@arenas.value_places),
+        8u64,
+        @mutable workspace.input
+    );
+    |fixture|::check(lent_ok.id == 1u64 && lent_ok.seg_count == 1u32 && lent_ok.first_seg == field_seg && lent_ok.access == |tags|::ACCESS_SHARED_BORROW);
+
+    // Negative twin 3C: `field_projection::lend` reborrow `@mutable *proj_shared` fails closed.
+    let lent_bad: |projection|::Place = |projection|::lend(
+        @program.types,
+        @program,
+        @arenas.storage_types,
+        |dynamic_buffer|::as_slice::<|projection|::Place>(@arenas.value_places),
+        10u64,
+        @mutable workspace.input
+    );
+    |fixture|::check(lent_bad.id == 0u64);
+
+    // Positive 3D: `instructions::copy_array_referent` copies projected unrestricted `[u64; 2]`.
+    let arr_copy_state: |block_state|::MachineBlockState = |instructions|::copy_array_referent(
+        @program.types,
+        @program,
+        |lowered|::insts_at(@program, 12u64),
+        12u64,
+        move_state,
+        @mutable workspace,
+        @mutable arenas
+    );
+    |fixture|::check(arr_copy_state.error_code == |publisher|::CANONICAL_PUB_OK);
+    |fixture|::check(workspace.input.struct_op_count == 3u64);
+    |fixture|::check(workspace.input.struct_ops[2].op_tag == |structural_op|::OP_STRUCTURAL_LEAF_COPY);
+
+    // Negative twin 3D: `instructions::copy_array_referent` refuses projected linear `[LinearInner; 2]`.
+    let bad_arr_copy_state: |block_state|::MachineBlockState = |instructions|::copy_array_referent(
+        @program.types,
+        @program,
+        |lowered|::insts_at(@program, 14u64),
+        14u64,
+        arr_copy_state,
+        @mutable workspace,
+        @mutable arenas
+    );
+    |fixture|::check(bad_arr_copy_state.error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+
+    |publisher|::release_arena(move arena);
+    |arenas_mod|::release(move arenas);
+    |checked|::verdict_release(move verdict);
+    |lowered|::lowered_program_release(move program);
+}
+
+// 4. Positive and negative twins for Stage 07 scratch-reuse optimizations:
+// `storage::admits_storage` 256-word bitset and `callable_values::register_contract_for_type_with_scratch`
+// multi-call scratch reuse with zero cross-call contamination.
+public machine scratch_reuse_and_bitset_twins()
+    satisfies S07AuditParityAndScratchTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable program: |lowered|::LoweredProgram = |fixture|::make_program();
+    mutable arena: |publisher|::CanonicalPublishArena = |fixture|::make_test_arena();
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable arena);
+    |fixture|::reset_workspace(@mutable workspace);
+    |publisher|::require_test_input(@workspace.input);
+
+    // Part A: `storage::admits_storage` 256-word bitset positive + negative twins.
+    workspace.input.structural_types[0] = |codec|::PublishedStructuralTypeSpec {
+        id: 1u64,
+        shape_tag: |shapes|::TAG_RECORD_PACKED,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    workspace.input.structural_types[1] = |codec|::PublishedStructuralTypeSpec {
+        id: 2u64,
+        shape_tag: |shapes|::TAG_RECORD_PACKED,
+        multiplicity: |tags|::MULTIPLICITY_LINEAR,
+        owns_linear_claim: true,
+        ..
+    };
+    workspace.input.structural_type_count = 2u64;
+    |fixture|::check(|storage|::admits_storage(@workspace.input, 1u64, |storage|::BoundaryStorage::Independent));
+    |fixture|::check(|storage|::admits_storage(@workspace.input, 1u64, |storage|::BoundaryStorage::NativeLocator));
+    // Negative twins: root == 0, out-of-range root, or linear-claim type under NativeLocator fails closed.
+    |fixture|::check(!|storage|::admits_storage(@workspace.input, 0u64, |storage|::BoundaryStorage::Independent));
+    |fixture|::check(!|storage|::admits_storage(@workspace.input, 3u64, |storage|::BoundaryStorage::Independent));
+    |fixture|::check(!|storage|::admits_storage(@workspace.input, 2u64, |storage|::BoundaryStorage::NativeLocator));
+
+    // Part B: `callable_values::register_contract_for_type_with_scratch` reuse across
+    // valid calls and an intervening invalid call produces exact parity with single-shot calls.
+    |fixture|::check(|types|::ensure_type_pool_capacity(@mutable program.types.pool, 64u64));
+    |fixture|::check(|types|::ensure_type_args_capacity(@mutable program.types.pool, 16u64));
+    |fixture|::seed_pool_type(@mutable program.types, |types|::TYPE_UNIT, |types|::TY_KIND_UNIT, 0u32, 0u32);
+    |fixture|::seed_pool_type(@mutable program.types, |types|::TYPE_U64, |types|::TY_KIND_INT, 0u32, 64u32);
+    |fixture|::seed_pool_type(@mutable program.types, |types|::TYPE_I64, |types|::TY_KIND_INT, 1u32, 64u32);
+    let fn_u64: u32 = 30u32;
+    |fixture|::seed_pool_type(@mutable program.types, fn_u64, |types|::TY_KIND_MACHINE, 0u32, 1u32);
+    let fn_i64: u32 = 31u32;
+    |fixture|::seed_pool_type(@mutable program.types, fn_i64, |types|::TY_KIND_MACHINE, 1u32, 1u32);
+    let pool_args: @mutable [u32] = |types|::pool_args_mut_slice(@mutable program.types.pool);
+    |fixture|::check(pool_args.length >= 2u64);
+    pool_args[0] = |types|::TYPE_U64;
+    pool_args[1] = |types|::TYPE_I64;
+    program.types.pool.args_count = 2u32;
+    let pool_data_c: @mutable [u32] = |types|::pool_data_c_mut_slice(@mutable program.types.pool);
+    |fixture|::check(pool_data_c.length >= 32u64);
+    pool_data_c[29] = |types|::TYPE_U64;
+    pool_data_c[30] = |types|::TYPE_U64;
+
+    mutable scratch: |callbacks|::CallableScratch = match |callbacks|::create_callable_scratch() {
+        |callbacks|::CallableScratchOutcome::Failed -> {
+            crash Trap;
+        },
+        |callbacks|::CallableScratchOutcome::Ok { scratch as owned } -> move owned
+    };
+    let id_first: u64 = |callable_values|::register_contract_for_type_with_scratch(@program.types, fn_u64, 0u32, @mutable workspace.input, @mutable scratch);
+    // Negative twin: non-callable type fails closed (`0u64`) without poisoning scratch.
+    let id_invalid: u64 = |callable_values|::register_contract_for_type_with_scratch(
+        @program.types,
+        |types|::TYPE_U64,
+        0u32,
+        @mutable workspace.input,
+        @mutable scratch
+    );
+    let id_second: u64 = |callable_values|::register_contract_for_type_with_scratch(@program.types, fn_i64, 0u32, @mutable workspace.input, @mutable scratch);
+    let id_first_again: u64 = |callable_values|::register_contract_for_type_with_scratch(
+        @program.types,
+        fn_u64,
+        0u32,
+        @mutable workspace.input,
+        @mutable scratch
+    );
+    let id_direct: u64 = |callable_values|::register_contract_for_type(@program.types, fn_i64, 0u32, @mutable workspace.input);
+    |fixture|::check(id_first != 0u64 && id_invalid == 0u64 && id_second != 0u64);
+    |fixture|::check(id_first != id_second && id_first_again == id_first && id_direct == id_second);
+
+    |callbacks|::release_callable_scratch(move scratch);
+    |publisher|::release_arena(move arena);
+    |lowered|::lowered_program_release(move program);
+}

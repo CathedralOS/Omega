@@ -107,43 +107,68 @@ public machine admits_storage(
 ) -> bool8 {
     let outcome: bool8 = match {
         root == 0 || root > input.structural_type_count || input.structural_type_count > input.structural_types.length -> false,
-        root <= 2048u64 -> {
-            mutable reached: [bool8; 2048] = zero_value::<[bool8; 2048]>();
-            reached[root - 1] = true;
+        root <= 16384u64 -> {
+            // 256 x u64 = 2 KiB stack bitset covers up to 16,384 structural types with zero OS page syscalls.
+            mutable reached: [u64; 256] = zero_value::<[u64; 256]>();
+            set_reached(@mutable reached[..], root);
             walk(input, purpose, @mutable reached[..], root)
         },
-        _ ->
-            match |dynamic_buffer|::allocate_zeroed::<bool8>(root) {
+        _ -> {
+            let word_count: u64 = ((root - 1u64) >> 6u64) +| 1u64;
+            match |dynamic_buffer|::allocate_zeroed::<u64>(word_count) {
                 |dynamic_buffer|::CreateOutcome::Failed -> false,
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as owned } -> {
-                    mutable reached_buf: |dynamic_buffer|::DynamicBuffer<bool8> = move owned;
-                    let ok: bool8 = match reached_buf.length >= root {
-                        false -> false,
-                        true -> {
-                            let sl: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(@mutable reached_buf);
-                            sl[root - 1] = true;
-                            walk(input, purpose, sl, root)
-                        }
-                    };
-                    |dynamic_buffer|::release::<bool8>(move reached_buf);
+                    mutable reached_buf: |dynamic_buffer|::DynamicBuffer<u64> = move owned;
+                    let sl: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable reached_buf);
+                    set_reached(sl, root);
+                    let ok: bool8 = walk(input, purpose, sl, root);
+                    |dynamic_buffer|::release::<u64>(move reached_buf);
                     ok
                 }
             }
+        }
     };
     outcome
+
+    machine is_reached(
+        reached: @[u64],
+        id: u64
+    ) -> bool8 {
+        let index: u64 = id -| 1u64;
+        let word: u64 = index >> 6u64;
+        let bit: u64 = index & 63u64;
+        transition id > 0u64 && word < reached.length {
+            true -> (reached[word] & (1u64 << bit)) != 0u64,
+            false -> false
+        }
+    }
+
+    machine set_reached(
+        reached: @mutable [u64],
+        id: u64
+    ) {
+        let index: u64 = id -| 1u64;
+        let word: u64 = index >> 6u64;
+        let bit: u64 = index & 63u64;
+        match id > 0u64 && word < reached.length {
+            true -> {
+                reached[word] = reached[word] | (1u64 << bit);
+            },
+            false -> {}
+        };
+    }
 
     machine walk(
         input: @|canonical_publish|::CanonicalPublishInput,
         purpose: BoundaryStorage,
-        reached: @mutable [bool8],
+        reached: @mutable [u64],
         id: u64
     ) -> bool8
-        requires id <= reached.length
         terminates by id
     {
         let outcome: bool8 = match {
             id == 0 -> true,
-            !reached[id - 1] -> walk(input, purpose, reached, id - 1),
+            !is_reached(@$reached, id) -> walk(input, purpose, reached, id - 1),
             id > input.structural_types.length -> false,
             _ -> {
                 let row: |canonical_publish|::PublishedStructuralTypeSpec = input.structural_types[id - 1];
@@ -170,14 +195,15 @@ public machine admits_storage(
     }
 
     machine child(
-        reached: @mutable [bool8],
+        reached: @mutable [u64],
         parent: u64,
         id: u64
     ) -> bool8 {
+        let word: u64 = (id -| 1u64) >> 6u64;
         let outcome: bool8 = match {
-            id == 0 || id >= parent || id > reached.length -> false,
+            id == 0 || id >= parent || word >= reached.length -> false,
             _ -> {
-                reached[id - 1] = true;
+                set_reached(reached, id);
                 true
             }
         };
@@ -188,7 +214,7 @@ public machine admits_storage(
         input: @|canonical_publish|::CanonicalPublishInput,
         native: bool8,
         in_case: bool8,
-        reached: @mutable [bool8],
+        reached: @mutable [u64],
         parent: u64,
         first: u64,
         count: u64
@@ -203,7 +229,7 @@ public machine admits_storage(
             input: @|canonical_publish|::CanonicalPublishInput,
             native: bool8,
             in_case: bool8,
-            reached: @mutable [bool8],
+            reached: @mutable [u64],
             parent: u64,
             index: u64,
             end: u64
@@ -241,7 +267,7 @@ public machine admits_storage(
     machine cases(
         input: @|canonical_publish|::CanonicalPublishInput,
         native: bool8,
-        reached: @mutable [bool8],
+        reached: @mutable [u64],
         parent: u64,
         first: u64,
         count: u64
@@ -255,7 +281,7 @@ public machine admits_storage(
         machine step(
             input: @|canonical_publish|::CanonicalPublishInput,
             native: bool8,
-            reached: @mutable [bool8],
+            reached: @mutable [u64],
             parent: u64,
             index: u64,
             end: u64
@@ -1060,6 +1086,8 @@ public data TypeMap [linear] {
     bounds: |dynamic_buffer|::DynamicBuffer<BoundIndex>;
     ids: |dynamic_buffer|::DynamicBuffer<u64>;
     pending: |dynamic_buffer|::DynamicBuffer<Frame>;
+    field_scalars: |dynamic_buffer|::DynamicBuffer<|type_requirements|::FixedScalar>;
+    req_scratch: |type_requirements|::RequirementsScratch;
     numbering: |machine_order|::Numbering;
     package_key: [u8; 32];
 }
@@ -1094,8 +1122,34 @@ public machine create_type_map(
                             TypeMapCreateOutcome::Failed
                         },
                         |dynamic_buffer|::CreateOutcome::Ok { buffer as bounds } ->
-                            TypeMapCreateOutcome::Ok {
-                                map: TypeMap { ids: move ids, pending: move pending, bounds: move bounds, .. }
+                            match |dynamic_buffer|::allocate_zeroed::<|type_requirements|::FixedScalar>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<BoundIndex>(move bounds);
+                                    |dynamic_buffer|::release::<Frame>(move pending);
+                                    |dynamic_buffer|::release::<u64>(move ids);
+                                    TypeMapCreateOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as field_scalars } ->
+                                    match |type_requirements|::create_scratch() {
+                                        |type_requirements|::RequirementsScratchOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<|type_requirements|::FixedScalar>(move field_scalars);
+                                            |dynamic_buffer|::release::<BoundIndex>(move bounds);
+                                            |dynamic_buffer|::release::<Frame>(move pending);
+                                            |dynamic_buffer|::release::<u64>(move ids);
+                                            TypeMapCreateOutcome::Failed
+                                        },
+                                        |type_requirements|::RequirementsScratchOutcome::Ok { scratch as req_scratch } ->
+                                            TypeMapCreateOutcome::Ok {
+                                                map: TypeMap {
+                                                    ids: move ids,
+                                                    pending: move pending,
+                                                    bounds: move bounds,
+                                                    field_scalars: move field_scalars,
+                                                    req_scratch: move req_scratch,
+                                                    ..
+                                                }
+                                            }
+                                    }
                             }
                     }
             }
@@ -1108,7 +1162,9 @@ public machine release_type_map(
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    let { ids, pending, bounds, .. } = move map;
+    let { ids, pending, bounds, field_scalars, req_scratch, .. } = move map;
+    |type_requirements|::release_scratch(move req_scratch);
+    |dynamic_buffer|::release::<|type_requirements|::FixedScalar>(move field_scalars);
     |dynamic_buffer|::release::<BoundIndex>(move bounds);
     |dynamic_buffer|::release::<Frame>(move pending);
     |dynamic_buffer|::release::<u64>(move ids);
@@ -2226,7 +2282,9 @@ machine aggregate(
                                         input,
                                         @spec,
                                         resolved.symbol_count as u64,
-                                        @mutable map.bounds
+                                        @mutable map.bounds,
+                                        @mutable map.field_scalars,
+                                        @mutable map.req_scratch
                                     ),
                                 row.shape_tag == |type_wire|::TAG_RECORD_PACKED ->
                                     publish_record_type_requirements(
@@ -2239,7 +2297,9 @@ machine aggregate(
                                         input,
                                         @spec,
                                         resolved.symbol_count as u64,
-                                        @mutable map.bounds
+                                        @mutable map.bounds,
+                                        @mutable map.field_scalars,
+                                        @mutable map.req_scratch
                                     ),
                                 _ -> result
                             };
@@ -2362,7 +2422,9 @@ machine publish_sum_requirements(
     input: @mutable |canonical_publish|::CanonicalPublishInput,
     spec: @|canonical_publish|::PublishedStructuralTypeSpec,
     symbols: u64,
-    bounds: @mutable |dynamic_buffer|::DynamicBuffer<BoundIndex>
+    bounds: @mutable |dynamic_buffer|::DynamicBuffer<BoundIndex>,
+    field_scalars: @mutable |dynamic_buffer|::DynamicBuffer<|type_requirements|::FixedScalar>,
+    req_scratch: @mutable |type_requirements|::RequirementsScratch
 ) -> Declaration {
     let outcome: Declaration = match {
         program.symbolic_catalog.data_invariants.length == 0u64 -> Declaration::Ready { id: spec.id },
@@ -2377,37 +2439,29 @@ machine publish_sum_requirements(
             match {
                 slot >= indexed.length -> Declaration::Unsupported,
                 group.total == 0u64 || group.count == 0u64 || group.count != group.total -> Declaration::Ready { id: spec.id },
-                _ ->
-                    match |dynamic_buffer|::allocate_zeroed::<|type_requirements|::FixedScalar>(fields.length) {
-                        |dynamic_buffer|::CreateOutcome::Failed -> Declaration::Full,
-                        |dynamic_buffer|::CreateOutcome::Ok { buffer as sb } -> {
-                            mutable scalar_buf: |dynamic_buffer|::DynamicBuffer<|type_requirements|::FixedScalar> = move sb;
-                            collect_field_scalars(
-                                typed,
-                                receiver,
-                                fields,
-                                0u64,
-                                |dynamic_buffer|::as_mut_slice::<|type_requirements|::FixedScalar>(@mutable scalar_buf)
-                            );
-                            let status: |type_requirements|::PublishStatus = |type_requirements|::publish_sum_group_with_fields(
-                                program,
-                                owner,
-                                fields,
-                                cases,
-                                input,
-                                spec,
-                                base_field_slot,
-                                |dynamic_buffer|::as_slice::<|type_requirements|::FixedScalar>(@scalar_buf),
-                                group.first,
-                                group.count
-                            );
-                            |dynamic_buffer|::release::<|type_requirements|::FixedScalar>(move scalar_buf);
-                            match status {
-                                |type_requirements|::PublishStatus::Full -> Declaration::Full,
-                                |type_requirements|::PublishStatus::Ready -> Declaration::Ready { id: spec.id }
-                            }
-                        }
+                !|dynamic_buffer|::ensure_len_zeroed_in_place::<|type_requirements|::FixedScalar>(field_scalars, fields.length) -> Declaration::Full,
+                _ -> {
+                    let scalar_mut: @mutable [|type_requirements|::FixedScalar] = |dynamic_buffer|::as_mut_slice::<|type_requirements|::FixedScalar>(field_scalars);
+                    collect_field_scalars(typed, receiver, fields, 0u64, scalar_mut);
+                    let scalar_slice: @[|type_requirements|::FixedScalar] = |dynamic_buffer|::as_slice::<|type_requirements|::FixedScalar>(field_scalars);
+                    let status: |type_requirements|::PublishStatus = |type_requirements|::publish_sum_group_with_scratch(
+                        program,
+                        owner,
+                        fields,
+                        cases,
+                        input,
+                        spec,
+                        base_field_slot,
+                        @scalar_slice[..fields.length],
+                        group.first,
+                        group.count,
+                        req_scratch
+                    );
+                    match status {
+                        |type_requirements|::PublishStatus::Full -> Declaration::Full,
+                        |type_requirements|::PublishStatus::Ready -> Declaration::Ready { id: spec.id }
                     }
+                }
             }
         }
     };
@@ -2427,7 +2481,9 @@ machine publish_record_type_requirements(
     input: @mutable |canonical_publish|::CanonicalPublishInput,
     spec: @|canonical_publish|::PublishedStructuralTypeSpec,
     symbols: u64,
-    bounds: @mutable |dynamic_buffer|::DynamicBuffer<BoundIndex>
+    bounds: @mutable |dynamic_buffer|::DynamicBuffer<BoundIndex>,
+    field_scalars: @mutable |dynamic_buffer|::DynamicBuffer<|type_requirements|::FixedScalar>,
+    req_scratch: @mutable |type_requirements|::RequirementsScratch
 ) -> Declaration {
     let outcome: Declaration = match {
         program.symbolic_catalog.data_invariants.length == 0u64 -> Declaration::Ready { id: spec.id },
@@ -2438,34 +2494,26 @@ machine publish_record_type_requirements(
             match {
                 slot >= indexed.length -> Declaration::Unsupported,
                 indexed[slot].total == 0u64 -> Declaration::Ready { id: spec.id },
-                _ ->
-                    match |dynamic_buffer|::allocate_zeroed::<|type_requirements|::FixedScalar>(fields.length) {
-                        |dynamic_buffer|::CreateOutcome::Failed -> Declaration::Full,
-                        |dynamic_buffer|::CreateOutcome::Ok { buffer as sb } -> {
-                            mutable scalar_buf: |dynamic_buffer|::DynamicBuffer<|type_requirements|::FixedScalar> = move sb;
-                            collect_field_scalars(
-                                typed,
-                                receiver,
-                                fields,
-                                0u64,
-                                |dynamic_buffer|::as_mut_slice::<|type_requirements|::FixedScalar>(@mutable scalar_buf)
-                            );
-                            let status: |type_requirements|::PublishStatus = |type_requirements|::publish_record_requirements_with_fields(
-                                program,
-                                owner,
-                                fields,
-                                input,
-                                spec,
-                                base_field_slot,
-                                |dynamic_buffer|::as_slice::<|type_requirements|::FixedScalar>(@scalar_buf)
-                            );
-                            |dynamic_buffer|::release::<|type_requirements|::FixedScalar>(move scalar_buf);
-                            match status {
-                                |type_requirements|::PublishStatus::Full -> Declaration::Full,
-                                |type_requirements|::PublishStatus::Ready -> Declaration::Ready { id: spec.id }
-                            }
-                        }
+                !|dynamic_buffer|::ensure_len_zeroed_in_place::<|type_requirements|::FixedScalar>(field_scalars, fields.length) -> Declaration::Full,
+                _ -> {
+                    let scalar_mut: @mutable [|type_requirements|::FixedScalar] = |dynamic_buffer|::as_mut_slice::<|type_requirements|::FixedScalar>(field_scalars);
+                    collect_field_scalars(typed, receiver, fields, 0u64, scalar_mut);
+                    let scalar_slice: @[|type_requirements|::FixedScalar] = |dynamic_buffer|::as_slice::<|type_requirements|::FixedScalar>(field_scalars);
+                    let status: |type_requirements|::PublishStatus = |type_requirements|::publish_record_requirements_with_scratch(
+                        program,
+                        owner,
+                        fields,
+                        input,
+                        spec,
+                        base_field_slot,
+                        @scalar_slice[..fields.length],
+                        req_scratch
+                    );
+                    match status {
+                        |type_requirements|::PublishStatus::Full -> Declaration::Full,
+                        |type_requirements|::PublishStatus::Ready -> Declaration::Ready { id: spec.id }
                     }
+                }
             }
         }
     };

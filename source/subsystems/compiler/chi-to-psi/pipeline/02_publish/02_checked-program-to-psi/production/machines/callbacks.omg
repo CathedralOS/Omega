@@ -5,13 +5,95 @@ use {lowered_program_names}/lowered_types.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {lowered_program_names}/proofs/symbolic_tables.omg as sym_tables;
 use {lowered_program_names}/publication_facts.omg as symbols;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
+
+public data ContractFrame [copy] {
+    type_id: u32;
+    binding_symbol: u32;
+    first_arg: u64;
+    param_count: u64;
+    next_offset: u64;
+    params_base: u64;
+    result_scalar: |scalar_body|::ScalarType;
+    terminates: bool8;
+}
+
+// Wave-scoped reusable scratch for callable contract & descriptor encoding.
+// Starts zero-syscall (`allocate(0)`) and avoids per-callable OS page churn.
+public data CallableScratch [linear] {
+    frames: |dynamic_buffer|::DynamicBuffer<ContractFrame>;
+    params_stack: |dynamic_buffer|::DynamicBuffer<|scalar_body|::ScalarType>;
+    identity_buf: |dynamic_buffer|::DynamicBuffer<u8>;
+    origin_buf: |dynamic_buffer|::DynamicBuffer<u8>;
+}
+
+public data CallableScratchOutcome {
+    case Ok(scratch: CallableScratch);
+    case Failed;
+}
+
+public machine create_callable_scratch(
+) -> CallableScratchOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: CallableScratchOutcome = match |dynamic_buffer|::allocate::<ContractFrame>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> CallableScratchOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as frames } ->
+            match |dynamic_buffer|::allocate::<|scalar_body|::ScalarType>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<ContractFrame>(move frames);
+                    CallableScratchOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as params_stack } ->
+                    match |dynamic_buffer|::allocate::<u8>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<|scalar_body|::ScalarType>(move params_stack);
+                            |dynamic_buffer|::release::<ContractFrame>(move frames);
+                            CallableScratchOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as identity_buf } ->
+                            match |dynamic_buffer|::allocate::<u8>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<u8>(move identity_buf);
+                                    |dynamic_buffer|::release::<|scalar_body|::ScalarType>(move params_stack);
+                                    |dynamic_buffer|::release::<ContractFrame>(move frames);
+                                    CallableScratchOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as origin_buf } ->
+                                    CallableScratchOutcome::Ok {
+                                        scratch: CallableScratch {
+                                            frames: move frames,
+                                            params_stack: move params_stack,
+                                            identity_buf: move identity_buf,
+                                            origin_buf: move origin_buf
+                                        }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine release_callable_scratch(
+    scratch: CallableScratch
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { frames, params_stack, identity_buf, origin_buf } = move scratch;
+    |dynamic_buffer|::release::<u8>(move origin_buf);
+    |dynamic_buffer|::release::<u8>(move identity_buf);
+    |dynamic_buffer|::release::<|scalar_body|::ScalarType>(move params_stack);
+    |dynamic_buffer|::release::<ContractFrame>(move frames);
+}
 
 public data Bindings [linear] {
     entry: u64;
     target: |dynamic_buffer|::DynamicBuffer<u32>;
     selected: |dynamic_buffer|::DynamicBuffer<bool8>;
+    callable_scratch: CallableScratch;
     dirty_locals: u64;
     dirty_machines: u64;
 }
@@ -44,14 +126,23 @@ public machine create(
                     BindingsCreateOutcome::Failed
                 },
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as selected } ->
-                    BindingsCreateOutcome::Ok {
-                        bindings: Bindings {
-                            entry: 0u64,
-                            target: move target,
-                            selected: move selected,
-                            dirty_locals: 0u64,
-                            dirty_machines: 0u64
-                        }
+                    match create_callable_scratch() {
+                        CallableScratchOutcome::Failed -> {
+                            |dynamic_buffer|::release::<bool8>(move selected);
+                            |dynamic_buffer|::release::<u32>(move target);
+                            BindingsCreateOutcome::Failed
+                        },
+                        CallableScratchOutcome::Ok { scratch as callable_scratch } ->
+                            BindingsCreateOutcome::Ok {
+                                bindings: Bindings {
+                                    entry: 0u64,
+                                    target: move target,
+                                    selected: move selected,
+                                    callable_scratch: move callable_scratch,
+                                    dirty_locals: 0u64,
+                                    dirty_machines: 0u64
+                                }
+                            }
                     }
             }
     };
@@ -63,7 +154,8 @@ public machine release(
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    let { target, selected, .. } = move bindings;
+    let { target, selected, callable_scratch, .. } = move bindings;
+    release_callable_scratch(move callable_scratch);
     |dynamic_buffer|::release::<bool8>(move selected);
     |dynamic_buffer|::release::<u32>(move target);
 }

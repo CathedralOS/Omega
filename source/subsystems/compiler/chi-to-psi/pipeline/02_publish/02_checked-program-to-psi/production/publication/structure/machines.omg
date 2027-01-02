@@ -891,11 +891,12 @@ machine emit_params(
                     match erased_callback_parameter(resolved, typed, program, @arenas.callbacks, machine_slot, slot, local.type_id as u32) {
                         true -> |publisher|::CANONICAL_PUB_OK,
                         false -> {
-                            let contract_id: u64 = |callable_values|::register_contract_for_type(
+                            let contract_id: u64 = |callable_values|::register_contract_for_type_with_scratch(
                                 typed,
                                 local.type_id as u32,
                                 local.sym_id,
-                                @mutable workspace.input
+                                @mutable workspace.input,
+                                @mutable arenas.callbacks.callable_scratch
                             );
                             match {
                                 contract_id == 0u64 && workspace.input.exhausted -> |publisher|::CANONICAL_PUB_CAPACITY,

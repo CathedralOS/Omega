@@ -32,6 +32,7 @@ use {system}/virtual_memory/dynamic_buffer.omg;
 // the selected element for both reads and writes.
 machine emit_selected_element(
     typed: @|typed_table|::LoweredTypes,
+    verdict: @|checked_verdict|::CheckedProgramVerdict,
     program: @|lowered_ir|::LoweredProgram,
     slot: u64,
     collection: u64,
@@ -71,7 +72,18 @@ machine emit_selected_element(
                 place == 0 -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
                 instruction.op == |lowered_ir|::OP_INDEX_WRITE -> {
                     match borrowed || |place_uses|::writable_record_root(program, base, place, workspace, arenas) {
-                        true -> |place_updates|::emit_replacement(typed, program, slot, place, @path, state, workspace, arenas),
+                        true ->
+                            match |projection|::owned_call_type(@typed.pool, instruction.type_id as u32) && (destination.access == |declaration|::ACCESS_MUTABLE_BORROW
+                                    || destination.access == |declaration|::ACCESS_OWNED) && |place_updates|::has_open_vacancy(
+                                    @workspace.input,
+                                    state.first_op,
+                                    place,
+                                    @path,
+                                    0u64
+                                ) {
+                                true -> |place_updates|::emit_vacant_store(program, slot, place, @path, 0u64, state, workspace, arenas),
+                                false -> |place_updates|::emit_replacement(typed, program, slot, place, @path, state, workspace, arenas)
+                            },
                         false -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND)
                     }
                 },
@@ -177,11 +189,71 @@ machine emit_selected_element(
                     match destination.access == |declaration|::ACCESS_WRITE_ONLY_BORROW {
                         true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
                         false -> {
-                            let captured_access: u8 = match |views|::shared_bytes(@typed.pool, instruction.type_id as u32) {
-                                true -> |declaration|::ACCESS_SHARED_BORROW,
-                                false -> |declaration|::ACCESS_OWNED
+                            let is_shared_bytes: bool8 = |views|::shared_bytes(@typed.pool, instruction.type_id as u32);
+                            let elem_type_id: u32 = instruction.type_id as u32;
+                            let elem_key: u64 = (elem_type_id as u64) -| 1u64;
+                            let elem_storage: u64 = match !is_shared_bytes && elem_type_id != 0u32 && elem_key < arenas.storage_types.ids.length {
+                                true -> |storage|::id_at(@arenas.storage_types, elem_key),
+                                false -> 0u64
                             };
-                            |place_uses|::capture_field(instruction.type_id as u32, captured_access, slot, place, @path, state, workspace, arenas)
+                            let non_unrestricted_elem: bool8 = elem_storage > 0u64 && elem_storage <= workspace.input.structural_type_count && elem_storage <= workspace.input.structural_types.length
+                                && workspace.input.structural_types[elem_storage - 1u64].multiplicity != |declaration|::MULTIPLICITY_UNRESTRICTED;
+                            let move_elem: bool8 = !is_shared_bytes && (non_unrestricted_elem || |checked_verdict|::moved_into_argument_at(verdict, slot) != 0u32
+                                || |checked_verdict|::moved_into_local_at(verdict, slot) != 0u32);
+                            match {
+                                move_elem && destination.access == |declaration|::ACCESS_OWNED -> {
+                                    let first_move_seg: u64 = workspace.input.path_seg_count;
+                                    match {
+                                        elem_storage == 0u64 -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
+                                        path.count > 16u64 || !|projection|::append_path(@path, @mutable workspace.input, path.count, false) ->
+                                            |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+                                        _ -> {
+                                            let moved_id: u64 = |canonical_publish|::push_projected_move(
+                                                @mutable workspace.input,
+                                                state.next_op_id,
+                                                elem_storage,
+                                                place,
+                                                first_move_seg
+                                            );
+                                            match moved_id == 0u64 {
+                                                true ->
+                                                    match workspace.input.exhausted {
+                                                        true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+                                                        false -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND)
+                                                    },
+                                                false -> {
+                                                    |arenas_mod|::set_value_places(
+                                                        arenas,
+                                                        slot,
+                                                        |projection|::Place {
+                                                            id: moved_id,
+                                                            storage: elem_storage,
+                                                            access: |declaration|::ACCESS_OWNED,
+                                                            ..
+                                                        }
+                                                    );
+                                                    mark_changed_home(arenas, place);
+                                                    |block_state|::block_state_with_op_and_value(
+                                                        state,
+                                                        |block_state|::increment_u64_clamped(state.next_op_id),
+                                                        state.next_value_id
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                move_elem && destination.access == |declaration|::ACCESS_MUTABLE_BORROW ->
+                                    |place_uses|::move_field(elem_type_id, slot, place, @path, 0u64, state, workspace, arenas),
+                                move_elem -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
+                                _ -> {
+                                    let captured_access: u8 = match is_shared_bytes {
+                                        true -> |declaration|::ACCESS_SHARED_BORROW,
+                                        false -> |declaration|::ACCESS_OWNED
+                                    };
+                                    |place_uses|::capture_field(elem_type_id, captured_access, slot, place, @path, state, workspace, arenas)
+                                }
+                            }
                         }
                     },
                 segment >= workspace.input.path_segs.length || segment > 4294967295u64 -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
@@ -278,7 +350,7 @@ machine emit_array_access(
                     };
                     match !fixed && segment.checked_index == 0 {
                         true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
-                        false -> emit_selected_element(typed, program, slot, left - 1, segment, state, workspace, arenas)
+                        false -> emit_selected_element(typed, verdict, program, slot, left - 1, segment, state, workspace, arenas)
                     }
                 }
             }
@@ -2430,16 +2502,36 @@ machine try_emit_deferred_index_field_write(
                         false ->
                             match is_aggregate {
                                 true ->
-                                    handled_place_emit(|place_updates|::emit_replacement(
-                                        typed,
-                                        program,
-                                        slot,
-                                        measured_root.origin_place,
-                                        @full_path,
-                                        measured_root.state,
-                                        workspace,
-                                        arenas
-                                    )),
+                                    match |place_updates|::has_open_vacancy(
+                                            @workspace.input,
+                                            measured_root.state.first_op,
+                                            measured_root.origin_place,
+                                            @full_path,
+                                            0u64
+                                        ) {
+                                        true ->
+                                            handled_place_emit(|place_updates|::emit_vacant_store(
+                                                program,
+                                                slot,
+                                                measured_root.origin_place,
+                                                @full_path,
+                                                0u64,
+                                                measured_root.state,
+                                                workspace,
+                                                arenas
+                                            )),
+                                        false ->
+                                            handled_place_emit(|place_updates|::emit_replacement(
+                                                typed,
+                                                program,
+                                                slot,
+                                                measured_root.origin_place,
+                                                @full_path,
+                                                measured_root.state,
+                                                workspace,
+                                                arenas
+                                            ))
+                                    },
                                 false -> {
                                     let stored_place: u64 = |place_uses|::byte_view_source(program, arenas, slot, instruction);
                                     let leaf_field_id: u64 = full_path.segments[0].u64_a;
