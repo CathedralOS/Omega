@@ -141,7 +141,7 @@ machine materialize(
                 value.u64_val == 0 || value.i64_val < 0 || (value.i64_val as u64) != plan.field_count -> false,
                 plan.byte_size == 0 || plan.byte_alignment == 0 || end > 4294967295u64 || !|buffers|::ensure_len_zeroed_in_place::<u8>(pool, end) -> false,
                 _ ->
-                    match |buffers|::with_zeroed::<u8>(plan.byte_size) {
+                    match |buffers|::allocate_zeroed::<u8>(plan.byte_size) {
                         |buffers|::CreateOutcome::Failed -> false,
                         |buffers|::CreateOutcome::Ok { buffer as occupied_buffer } -> {
                             mutable occupied: |buffers|::DynamicBuffer<u8> = move occupied_buffer;
