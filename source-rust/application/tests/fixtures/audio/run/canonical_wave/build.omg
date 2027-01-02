@@ -7,11 +7,12 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Application { name: "wave_check" };
-    let system: [BoundaryServiceReference; 2] = [
-        Build::service::<|output|::AudioOutput>(builder),
+    let system: [BoundaryServiceReference; 1] = [
         Build::service::<|exit|::ProcessExit>(builder)
     ];
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @system[..]);
+    let playback: [BoundaryServiceReference; 1] = [Build::service::<|output|::AudioOutput>(builder)];
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../../../../../packages/wav" }), @playback[..]);
     Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);
     Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);

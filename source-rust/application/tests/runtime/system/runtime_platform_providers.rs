@@ -175,12 +175,20 @@ fn audio_stream_builds_with_fixed_register_foreign_arguments() {
     );
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+fn canonical_wave_manifest() -> String {
+    include_str!("../../fixtures/audio/run/canonical_wave/build.omg").replace(
+        "../../../../../../../packages/wav",
+        &project::omega_path_literal(&project::repository_root().join("packages/wav")),
+    )
+}
+
 #[test]
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn audio_validates_complete_frames_and_rejects_oversized_data() {
     assert_fixture_builds_and_runs(
         "canonical-wave",
-        include_str!("../../fixtures/audio/run/canonical_wave/build.omg"),
+        &canonical_wave_manifest(),
         include_str!("../../fixtures/audio/run/canonical_wave/main.omg"),
     );
 }
@@ -188,9 +196,10 @@ fn audio_validates_complete_frames_and_rejects_oversized_data() {
 #[test]
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn audio_playback_requires_system_output_permission() {
-    let build = include_str!("../../fixtures/audio/run/canonical_wave/build.omg")
-        .replace("BoundaryServiceReference; 2", "BoundaryServiceReference; 1")
-        .replace("Build::service::<|output|::AudioOutput>(builder),", "");
+    let build = canonical_wave_manifest().replace(
+        "[BoundaryServiceReference; 1] = [Build::service::<|output|::AudioOutput>(builder)]",
+        "[BoundaryServiceReference; 0] = []",
+    );
     let main = include_str!("../../fixtures/audio/run/canonical_wave/main.omg");
     let denied = project::stage("wave-denied", &[("build.omg", &build), ("main.omg", main)]);
     let output = project::isolated_omega_command(denied.path())
@@ -199,7 +208,7 @@ fn audio_playback_requires_system_output_permission() {
         .unwrap();
     project::assert_output_refused(
         &output,
-        &["dependency `system` exceeds its reach ceiling with service `AudioOutput`"],
+        &["dependency `wav` exceeds its reach ceiling with service `AudioOutput`"],
         "playback without audio output permission",
     );
 }

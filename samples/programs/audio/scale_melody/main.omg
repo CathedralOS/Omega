@@ -1,4 +1,4 @@
-use {system}/audio/playback.omg as speaker;
+use {wav}/playback.omg as speaker;
 use {system}/audio/audio.omg as sound;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/numeric/numeric_conversion.omg;

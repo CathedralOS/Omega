@@ -1,0 +1,91 @@
+use playback.omg as audio;
+use {system}/audio/pcm.omg;
+use {system}/audio/audio.omg as sound;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+
+StreamPlayback satisfies |audio|::AudioPlayback {
+    machine play(
+        image: @[u8]
+    ) -> i32
+        blocks?
+        terminates?
+        reaches |sound|::AudioOutput
+    {
+        let outcome: i32 = match image.length > 44 && image.length <= 2147483647 && |audio|::valid_wave(image) {
+            true -> {
+                let format: |pcm|::Format = |pcm|::Format {
+                    rate: |bytes|::load_u32_le(image, 24),
+                    channels: image[22] as u32,
+                    latency_us: 100000
+                };
+                let alignment: u64 = image[32] as u64;
+                match alignment > 0 && alignment <= 4 {
+                    true -> blocks? play_valid(image, format, alignment),
+                    false -> -1
+                }
+            },
+            false -> -1
+        };
+        outcome
+    }
+}
+
+machine play_valid(
+    image: @[u8],
+    format: |pcm|::Format,
+    alignment: u64
+) -> i32
+    requires image.length > 44 && image.length <= 2147483647 && alignment > 0 && alignment <= 4
+    blocks?
+    terminates?
+    reaches |sound|::AudioOutput
+{
+    let encoding: |pcm|::Encoding = match image[34] == 8 {
+        true -> |pcm|::Encoding::Unsigned8,
+        false -> |pcm|::Encoding::Signed16LE
+    };
+    let outcome: i32 = match blocks? |pcm|::open_encoded_output(|pcm|::Device::Default, format, encoding) {
+        |pcm|::OutputResult::Error { status } -> status,
+        |pcm|::OutputResult::Ok { stream } -> {
+            mutable device: |pcm|::Output = move stream;
+            let status: i32 = blocks? write_frames(@mutable device, image, 44, alignment);
+            let closed: i32 = blocks? |pcm|::close_output(move device);
+            match status == 0 {
+                true -> closed,
+                false -> status
+            }
+        }
+    };
+    outcome
+}
+
+machine write_frames(
+    stream: @mutable |pcm|::Output,
+    image: @[u8],
+    offset: u64,
+    alignment: u64
+) -> i32
+    requires offset <= image.length && image.length <= 2147483647 && alignment > 0 && alignment <= 4
+    blocks?
+    terminates by image.length - offset
+    reaches |sound|::AudioOutput
+{
+    let remaining: u64 = image.length - offset;
+    let count: u64 = match remaining > 4096 {
+        true -> 4096,
+        false -> remaining
+    };
+    let written: i64 = match count > 0 && count <= remaining {
+        true -> blocks? |pcm|::write_bytes(stream, @image[offset..offset + count]),
+        false -> 0
+    };
+    let advanced: u64 = match written > 0 && written <= 4096 {
+        true -> (written as u64) * alignment,
+        false -> 0
+    };
+    transition {
+        offset == image.length -> blocks? |pcm|::drain(stream),
+        advanced > 0 && advanced <= count && advanced <= remaining -> blocks? write_frames(stream, image, offset + advanced, alignment),
+        _ -> -1
+    }
+}

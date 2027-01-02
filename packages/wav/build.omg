@@ -1,0 +1,19 @@
+use {omega}/build/dependency.omg;
+use {system}/audio/audio.omg as output;
+use playback.omg as audio;
+use stream.omg;
+use darwin.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "wav" };
+    let allowed: [BoundaryServiceReference; 1] = [Build::service::<|output|::AudioOutput>(builder)];
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @allowed[..]);
+    Build::select_provider::<|audio|::AudioPlayback, |stream|::StreamPlayback>(builder, linux_x86_64);
+    Build::select_provider::<|audio|::AudioPlayback, |stream|::StreamPlayback>(builder, linux_arm64);
+    Build::select_provider::<|audio|::AudioPlayback, |stream|::StreamPlayback>(builder, windows_x86_64);
+    Build::select_provider::<|audio|::AudioPlayback, |stream|::StreamPlayback>(builder, windows_arm64);
+    Build::select_provider::<|audio|::AudioPlayback, |darwin|::Playback>(builder, macos_x86_64);
+    Build::select_provider::<|audio|::AudioPlayback, |darwin|::Playback>(builder, macos_arm64);
+}

@@ -1,6 +1,6 @@
-use audio/playback.omg as audio;
-use audio/audio.omg as output;
-use audio/platforms/darwin/sound.omg as darwin;
+use playback.omg as audio;
+use {system}/audio/audio.omg as output;
+use {system}/audio/platforms/darwin/sound.omg as darwin;
 
 // Complete WAV playback must also work in serial Psi. The streaming PCM
 // provider requires a native callback to return each AudioQueue buffer.
@@ -13,7 +13,7 @@ Playback satisfies |audio|::AudioPlayback {
         reaches |output|::AudioOutput
     {
         let outcome: i32 = match |audio|::valid_wave(image) {
-            true -> blocks? |darwin|::play_wave(image),
+            true -> blocks? |darwin|::play_encoded(image),
             false -> -1
         };
         outcome
