@@ -804,7 +804,7 @@ public machine refusal(
 }
 
 // Typing selects a default view only for a single subject. With no
-// explicit view each tuple component must itself be a natural number.
+// explicit view each tuple component must be a supported finite integer.
 machine tuple_inputs(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
@@ -820,9 +820,12 @@ machine tuple_inputs(
         true -> |lowered_program|::LOWER_REFUSAL_NONE,
         false -> {
             let subject: Operand = operand(tables, typed, at);
+            let kind: u8 = |typed_syntax_side_table|::type_kind(@typed.pool, subject.ty);
+            let finite_integer: bool8 = kind == |typed_syntax_side_table|::TY_KIND_INT && (subject.ty == |typed_syntax_side_table|::TYPE_ADDRESS
+                || |rankings|::is_supported_rank_integer(|rankings|::WIDTH_BITS, |typed_syntax_side_table|::type_data_b(@typed.pool, subject.ty) as u64));
             match {
                 subject.ty == |typed_syntax_side_table|::TYPE_NONE -> |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE,
-                !catalog_natural(@typed.pool, subject.ty) -> |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
+                !finite_integer -> |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
                 _ -> {
                     let error: u8 = check_input(tables, resolved, typed, prepared, subject.handle, subject.ty, InputRole::Subject);
                     match error == |lowered_program|::LOWER_REFUSAL_NONE {
@@ -1463,7 +1466,7 @@ machine admits(
         |typed_syntax_side_table|::type_data_b(pool, ty) as u64
     ));
     let outcome: bool8 = match view {
-        |resolved_syntax_side_table|::RankingViewSelection::Unresolved -> false,
+        |resolved_syntax_side_table|::RankingViewSelection::Unresolved -> !written && integer && |typed_syntax_side_table|::type_data_a(pool, ty) == 1,
         |resolved_syntax_side_table|::RankingViewSelection::Builtin { view_id } ->
             written && ((view_id == |catalog|::RANKING_VIEW_SLICE_LENGTH && collection) || (view_id == |catalog|::RANKING_VIEW_NAT_DESCENDING
                 && catalog_natural(pool, ty))),
