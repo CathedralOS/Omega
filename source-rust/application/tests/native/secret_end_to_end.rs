@@ -233,10 +233,27 @@ public machine test_public_and_secret_parity()
         &[
             (
                 "build.omg",
-                r#"use main.omg as main;
+                r#"use {omega}/language/core/hardware/aarch64.omg as arm;
+use main.omg as main;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Package { name: "secret_e2e" };
+    builder.cpu_features.linux_arm64[0] = CpuFeatureSetting::<|arm|::Feature>::Set {
+        feature: |arm|::Feature::Dit,
+        policy: CpuFeaturePolicy::Guaranteed
+    };
+    builder.cpu_features.linux_arm64[1] = CpuFeatureSetting::<|arm|::Feature>::Set {
+        feature: |arm|::Feature::Sb,
+        policy: CpuFeaturePolicy::Guaranteed
+    };
+    builder.cpu_features.macos_arm64[0] = CpuFeatureSetting::<|arm|::Feature>::Set {
+        feature: |arm|::Feature::Dit,
+        policy: CpuFeaturePolicy::Guaranteed
+    };
+    builder.cpu_features.macos_arm64[1] = CpuFeatureSetting::<|arm|::Feature>::Set {
+        feature: |arm|::Feature::Sb,
+        policy: CpuFeaturePolicy::Guaranteed
+    };
     _ = builder.tests.group::<|main|::SecretE2eTests::run>();
 }
 "#,

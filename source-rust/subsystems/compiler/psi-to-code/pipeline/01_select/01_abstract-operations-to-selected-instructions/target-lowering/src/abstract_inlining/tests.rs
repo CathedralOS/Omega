@@ -3062,3 +3062,178 @@ fn pending_value_substs_resolves_chained_updates_and_resets_cleanly() {
     assert_eq!(pending.resolve(first), first);
     assert_eq!(pending.resolve(second), second);
 }
+
+#[test]
+fn inlining_secret_callee_merges_remapped_secret_values_and_skips_boundary_callers() {
+    let caller_id = MachineId::new(40).unwrap();
+    let callee_id = MachineId::new(41).unwrap();
+    let boundary_id = BoundaryMachineId::new(99).unwrap();
+    let u64_int =
+        semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
+            .unwrap();
+    let u64_scalar = semantic_vocabulary::ScalarType::Integer(u64_int);
+    let param_decl = abstract_operations::AbstractParameter {
+        value: test_support::val(1),
+        scalar_type: u64_scalar,
+    };
+
+    let mut callee = test_support::function_with_body(
+        Vec::new(),
+        vec![test_support::entry(
+            1,
+            vec![
+                AbstractOperation::ScalarClassify {
+                    psi_operation: test_support::op(1),
+                    result: AbstractResult {
+                        value: test_support::val(2),
+                        scalar_type: u64_scalar,
+                    },
+                    value: test_support::val(1),
+                },
+                AbstractOperation::IntegerBitwiseXor {
+                    psi_operation: test_support::op(2),
+                    result: test_support::val(3),
+                    left: test_support::val(2),
+                    right: test_support::val(2),
+                    scalar_type: u64_int,
+                },
+                AbstractOperation::Return {
+                    psi_edge: test_support::edge(1),
+                    result: test_support::val(4),
+                    value: test_support::val(3),
+                    scalar_type: u64_scalar,
+                    cleanup_actions: Vec::new(),
+                },
+            ],
+        )],
+    );
+    callee.machine = callee_id;
+    callee.parameters = vec![param_decl].into();
+    callee.result = AbstractFunctionResult::Scalar(AbstractResult {
+        value: test_support::val(4),
+        scalar_type: u64_scalar,
+    });
+    callee.secret_values = abstract_operations::SecretValues {
+        scalars: vec![
+            test_support::val(2),
+            test_support::val(3),
+            test_support::val(4),
+        ]
+        .into(),
+        packed_types: vec![test_support::ty(7)].into(),
+        entry_aarch64_features_bits: 0,
+    };
+
+    // Positive: a pure caller with no scalar secrets of its own must inherit the
+    // remapped secret scalar ValueIds when it inlines a secret callee.
+    let mut pure_caller = test_support::function_with_body(
+        Vec::new(),
+        vec![test_support::entry(
+            1,
+            vec![
+                AbstractOperation::CallStructural {
+                    psi_operation: test_support::op(1),
+                    callee: AbstractCallTarget::Machine(callee_id),
+                    suspension_crossing: None,
+                    opening: None,
+                    arguments: vec![test_support::val(1)],
+                    structural_arguments: Vec::new(),
+                    claim_transfers: Vec::new(),
+                    requirement_obligations: Vec::new(),
+                    crash_continuations: Vec::new(),
+                    result: AbstractStructuralCallResult::Scalar(AbstractResult {
+                        value: test_support::val(2),
+                        scalar_type: u64_scalar,
+                    }),
+                },
+                AbstractOperation::Return {
+                    psi_edge: test_support::edge(1),
+                    result: test_support::val(3),
+                    value: test_support::val(2),
+                    scalar_type: u64_scalar,
+                    cleanup_actions: Vec::new(),
+                },
+            ],
+        )],
+    );
+    pure_caller.machine = caller_id;
+    pure_caller.parameters = vec![param_decl].into();
+    pure_caller.result = AbstractFunctionResult::Scalar(AbstractResult {
+        value: test_support::val(3),
+        scalar_type: u64_scalar,
+    });
+
+    let mut allocator = IdAllocator::from_function(&pure_caller);
+    assert!(
+        inline_entry_call(
+            &mut pure_caller,
+            &callee,
+            &mut DenseIdMap::new(),
+            &[],
+            &mut allocator
+        )
+        .is_some(),
+        "pure caller should inline secret callee"
+    );
+    assert!(
+        pure_caller.has_secret_values(),
+        "caller must preserve secret_values after inlining a secret callee"
+    );
+    let ret_val = match pure_caller.blocks[0].operations.last() {
+        Some(AbstractOperation::Return { value, .. }) => *value,
+        other => panic!("expected Return, got {other:?}"),
+    };
+    assert!(
+        pure_caller
+            .secret_values
+            .scalars
+            .binary_search(&ret_val)
+            .is_ok(),
+        "returned inlined secret value {ret_val:?} must stay in caller.secret_values.scalars ({:?})",
+        pure_caller.secret_values.scalars
+    );
+    assert!(
+        pure_caller
+            .secret_values
+            .packed_types
+            .binary_search(&test_support::ty(7))
+            .is_ok(),
+        "inlined secret packed_types must be merged into caller.secret_values.packed_types"
+    );
+
+    // Negative: a caller containing an opaque BoundaryCall must NOT be eligible
+    // to inline a secret callee (otherwise promoting the caller to secret would
+    // wrap BoundaryCall in an AArch64 DIT frame).
+    let mut boundary_caller = test_support::function_with_body(
+        Vec::new(),
+        vec![test_support::entry(
+            1,
+            vec![
+                AbstractOperation::BoundaryCall {
+                    psi_operation: test_support::op(1),
+                    boundary: boundary_id,
+                    suspension_crossing: None,
+                    arguments: Vec::new(),
+                    structural_arguments: Vec::new(),
+                    completion_claim_sources: Vec::new(),
+                    completion_receipts: Vec::new(),
+                    result: AbstractBoundaryResult::Unit,
+                },
+                AbstractOperation::ReturnUnit {
+                    psi_edge: test_support::edge(2),
+                    cleanup_actions: Vec::new(),
+                },
+            ],
+        )],
+    );
+    boundary_caller.machine = caller_id;
+    let slice_borrows = DenseIdMap::new();
+    assert!(
+        !compatibility::caller_forbids_secret_inlining(&pure_caller, None, &slice_borrows),
+        "pure caller without boundary calls or suspensions may inline secret callees"
+    );
+    assert!(
+        compatibility::caller_forbids_secret_inlining(&boundary_caller, None, &slice_borrows),
+        "boundary-calling caller must forbid inlining secret callees"
+    );
+}

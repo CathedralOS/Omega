@@ -507,6 +507,172 @@ pub(super) struct InlineSite {
     pub(super) copies: BorrowCopies,
 }
 
+pub(super) fn caller_forbids_secret_inlining(
+    caller: &AbstractFunction,
+    lowering_facts: Option<&AdmittedLoweringFacts>,
+    slice_borrows: &DenseIdMap<BoundaryMachineId, StructuralAccess>,
+) -> bool {
+    if lowering_facts.is_some_and(|facts| facts.assembly_hardware_entry(caller.machine).is_some()) {
+        return true;
+    }
+    for block in &caller.blocks {
+        for operation in &block.operations {
+            match operation {
+                AbstractOperation::BoundaryCall {
+                    boundary,
+                    suspension_crossing,
+                    ..
+                } => {
+                    if suspension_crossing.is_some() || !slice_borrows.contains_key(boundary) {
+                        return true;
+                    }
+                }
+                AbstractOperation::CallStructural {
+                    suspension_crossing,
+                    opening,
+                    ..
+                } => {
+                    if suspension_crossing.is_some() || opening.is_some() {
+                        return true;
+                    }
+                }
+                AbstractOperation::RegisterAccess { event, .. } => match event {
+                    RegisterAccessEvent::Aarch64ReadDit
+                    | RegisterAccessEvent::Aarch64EnableDit
+                    | RegisterAccessEvent::Aarch64RestoreDit { .. }
+                    | RegisterAccessEvent::Aarch64SpeculationBarrier => return true,
+                    RegisterAccessEvent::ModelSpecificEntryWrite { .. }
+                    | RegisterAccessEvent::ProcessorHalt
+                    | RegisterAccessEvent::SwapGsBase
+                    | RegisterAccessEvent::SoftwareInterrupt { .. }
+                    | RegisterAccessEvent::InterruptControl { .. }
+                    | RegisterAccessEvent::Read { .. }
+                    | RegisterAccessEvent::Write { .. }
+                    | RegisterAccessEvent::PortRead { .. }
+                    | RegisterAccessEvent::PortWrite { .. }
+                    | RegisterAccessEvent::PortRead16 { .. }
+                    | RegisterAccessEvent::PortWrite16 { .. }
+                    | RegisterAccessEvent::PortRead32 { .. }
+                    | RegisterAccessEvent::PortWrite32 { .. }
+                    | RegisterAccessEvent::ModelSpecificRead { .. }
+                    | RegisterAccessEvent::ModelSpecificWrite { .. }
+                    | RegisterAccessEvent::CpuPause
+                    | RegisterAccessEvent::CpuNop
+                    | RegisterAccessEvent::PrefetchRead { .. }
+                    | RegisterAccessEvent::MemoryFence { .. }
+                    | RegisterAccessEvent::CpuFeatureProbe(_)
+                    | RegisterAccessEvent::TimeStampCounterRead => {}
+                },
+                AbstractOperation::ExternalCompletion { .. }
+                | AbstractOperation::PrivilegeExit { .. }
+                | AbstractOperation::InvokeNoNormal { .. } => return true,
+                AbstractOperation::EstablishActivationClaim { .. }
+                | AbstractOperation::ReleaseActivationClaim { .. }
+                | AbstractOperation::SplitActivationClaim { .. }
+                | AbstractOperation::MergeActivationClaim { .. }
+                | AbstractOperation::EstablishNativeCodeLayout { .. }
+                | AbstractOperation::MachineAddress { .. }
+                | AbstractOperation::ActivateTaskRegister { .. }
+                | AbstractOperation::ReloadSegmentDescriptors { .. }
+                | AbstractOperation::ReadSegmentSelector { .. }
+                | AbstractOperation::ReadTaskRegister { .. }
+                | AbstractOperation::GlobalDescriptorTable { .. }
+                | AbstractOperation::FxState { .. }
+                | AbstractOperation::ObserveStorageLocation { .. }
+                | AbstractOperation::EstablishScalarArray { .. }
+                | AbstractOperation::EstablishStructuralArray { .. }
+                | AbstractOperation::EstablishPrimitiveLocal { .. }
+                | AbstractOperation::PrimitiveLocalStore { .. }
+                | AbstractOperation::PrimitiveScalarRead { .. }
+                | AbstractOperation::StructuralCaseMembership { .. }
+                | AbstractOperation::ByteSequenceSubslice { .. }
+                | AbstractOperation::ByteSequenceRead { .. }
+                | AbstractOperation::ByteSequencePredicate { .. }
+                | AbstractOperation::ByteSequenceEqual { .. }
+                | AbstractOperation::ByteSequenceWrite { .. }
+                | AbstractOperation::StructuralByteSequenceFieldByteStore { .. }
+                | AbstractOperation::ByteSequenceStore { .. }
+                | AbstractOperation::StructuralByteSequenceFieldStore { .. }
+                | AbstractOperation::StructuralByteViewFieldStore { .. }
+                | AbstractOperation::StructuralByteSequenceFieldRead { .. }
+                | AbstractOperation::StructuralByteSequenceFieldLength { .. }
+                | AbstractOperation::ByteSequenceLength { .. }
+                | AbstractOperation::EstablishElementView { .. }
+                | AbstractOperation::ElementViewLength { .. }
+                | AbstractOperation::ElementViewRead { .. }
+                | AbstractOperation::ElementViewWrite { .. }
+                | AbstractOperation::ElementViewSubslice { .. }
+                | AbstractOperation::ElementViewFixedArray { .. }
+                | AbstractOperation::WriteOnlyPrimitiveStore { .. }
+                | AbstractOperation::StructuralScalarFieldStore { .. }
+                | AbstractOperation::MoveStructuralField { .. }
+                | AbstractOperation::MoveStructuralValue { .. }
+                | AbstractOperation::DecomposeStructuralValue { .. }
+                | AbstractOperation::TransformContent { .. }
+                | AbstractOperation::PackedIntegerUnary { .. }
+                | AbstractOperation::PackedIntegerBinary { .. }
+                | AbstractOperation::PackedFloatUnary { .. }
+                | AbstractOperation::PackedFloatBinary { .. }
+                | AbstractOperation::PackedIntegerTernary { .. }
+                | AbstractOperation::PackedFloatTernary { .. }
+                | AbstractOperation::StructuralLeafCopy { .. }
+                | AbstractOperation::StoreStructuralField { .. }
+                | AbstractOperation::AtomicEvent { .. }
+                | AbstractOperation::EstablishCase { .. }
+                | AbstractOperation::EstablishByteSequenceConcatenation { .. }
+                | AbstractOperation::EstablishByteSequenceLiteral { .. }
+                | AbstractOperation::EstablishTrivialAffineLocal { .. }
+                | AbstractOperation::EstablishZeroedStructural { .. }
+                | AbstractOperation::EstablishStructuralLocal { .. }
+                | AbstractOperation::EstablishRecord { .. }
+                | AbstractOperation::SelectMachine { .. }
+                | AbstractOperation::PortWrite { .. }
+                | AbstractOperation::IntegerConstant { .. }
+                | AbstractOperation::WideIntegerConstant { .. }
+                | AbstractOperation::IeeeFloatConstant { .. }
+                | AbstractOperation::FloatResultPolicy { .. }
+                | AbstractOperation::NearestIeeeFloatFusedMultiplyAdd { .. }
+                | AbstractOperation::IeeeFloatCompare { .. }
+                | AbstractOperation::BooleanConstant { .. }
+                | AbstractOperation::StructuralScalarFieldRead { .. }
+                | AbstractOperation::BooleanNot { .. }
+                | AbstractOperation::BooleanEqual { .. }
+                | AbstractOperation::IntegerEqual { .. }
+                | AbstractOperation::IntegerLessThan { .. }
+                | AbstractOperation::IntegerLessOrEqual { .. }
+                | AbstractOperation::IntegerBitwiseNot { .. }
+                | AbstractOperation::IntegerBitOp { .. }
+                | AbstractOperation::IntegerWiden { .. }
+                | AbstractOperation::IntegerExactCast { .. }
+                | AbstractOperation::ScalarRepresentationView { .. }
+                | AbstractOperation::ScalarSelect { .. }
+                | AbstractOperation::ScalarClassify { .. }
+                | AbstractOperation::ScalarDeclassify { .. }
+                | AbstractOperation::IntegerBitwiseAnd { .. }
+                | AbstractOperation::IntegerBitwiseOr { .. }
+                | AbstractOperation::IntegerBitwiseXor { .. }
+                | AbstractOperation::IntegerShift { .. }
+                | AbstractOperation::IntegerArithmetic { .. }
+                | AbstractOperation::TrappingInteger { .. }
+                | AbstractOperation::Jump { .. }
+                | AbstractOperation::Conditional { .. }
+                | AbstractOperation::StructuralCase { .. }
+                | AbstractOperation::Return { .. }
+                | AbstractOperation::ReturnUnit { .. }
+                | AbstractOperation::ReturnStructural { .. }
+                | AbstractOperation::EstablishAccessReference { .. }
+                | AbstractOperation::BorrowAt { .. }
+                | AbstractOperation::UpgradeMutability { .. }
+                | AbstractOperation::EstablishReference { .. }
+                | AbstractOperation::ReleaseReference { .. }
+                | AbstractOperation::EliminateEmpty { .. }
+                | AbstractOperation::Crash { .. } => {}
+            }
+        }
+    }
+    false
+}
+
 pub(super) fn find_next_inline_site(
     caller: &AbstractFunction,
     context: InlineSearchContext<'_>,
@@ -535,6 +701,7 @@ pub(super) fn find_next_inline_site(
         start_block,
         start_op,
     } = scan;
+    let mut caller_forbids_secret: Option<bool> = None;
     for (block_index, block) in caller.blocks.iter().enumerate().skip(start_block) {
         let first_op = if block_index == start_block {
             start_op
@@ -695,6 +862,10 @@ pub(super) fn find_next_inline_site(
                 || (callee.secret_values.entry_aarch64_features_bits
                     & !caller.secret_values.entry_aarch64_features_bits)
                     != 0
+                || (callee.has_secret_values()
+                    && *caller_forbids_secret.get_or_insert_with(|| {
+                        caller_forbids_secret_inlining(caller, Some(lowering_facts), slice_borrows)
+                    }))
             {
                 continue;
             }

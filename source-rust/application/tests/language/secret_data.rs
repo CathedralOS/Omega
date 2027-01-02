@@ -162,16 +162,29 @@ machine polymorphic_module_select_max_public_and_secret_agree()
 public machine main() {}
 "#;
 
+    let arm_import = if matches!(host_target, "linux_arm64" | "macos_arm64") {
+        "use {omega}/language/core/hardware/aarch64.omg as arm;\n"
+    } else {
+        ""
+    };
+    let arm_features = if matches!(host_target, "linux_arm64" | "macos_arm64") {
+        format!(
+            "    builder.cpu_features.{host_target}[0] = CpuFeatureSetting::<|arm|::Feature>::Set {{ feature: |arm|::Feature::Dit, policy: CpuFeaturePolicy::Guaranteed }};\n\
+             builder.cpu_features.{host_target}[1] = CpuFeatureSetting::<|arm|::Feature>::Set {{ feature: |arm|::Feature::Sb, policy: CpuFeaturePolicy::Guaranteed }};\n"
+        )
+    } else {
+        String::new()
+    };
     let app_build = format!(
         r#"use {{omega}}/build/dependency.omg;
-use main.omg as app;
+{arm_import}use main.omg as app;
 
 machine build(builder: @mutable BuildPlan) {{
     builder.product = BuildProduct::Application {{ name: "secret_poly_e2e" }};
     mutable dep: DependencyDescription = |dependency|::from_source(Source::Path {{ location: "../secret_ops" }});
     |dependency|::with_alias(@mutable dep, "secret_ops");
     _ = Build::dependency(builder, dep);
-    Build::bind(builder, {host_target}::ProgramEntry, |app|::main);
+{arm_features}    Build::bind(builder, {host_target}::ProgramEntry, |app|::main);
     _ = builder.tests.group::<|app|::SecretTests::run>();
 }}
 "#
@@ -1035,5 +1048,117 @@ machine build(
             "out_a64",
             "build.omg",
         ],
+    );
+}
+
+#[test]
+fn inlined_secret_helper_preserves_aarch64_dit_and_sb_frame() {
+    let main_source = r#"use {omega}/language/core/secret.omg;
+
+machine xor_secret_pair(
+    a: @[|secret|::Secret<u8>; 4],
+    b: @[|secret|::Secret<u8>; 4]
+) -> [|secret|::Secret<u8>; 4]
+    reaches none
+{
+    [
+        a[0u64] ^ b[0u64],
+        a[1u64] ^ b[1u64],
+        a[2u64] ^ b[2u64],
+        a[3u64] ^ b[3u64]
+    ]
+}
+
+machine wrapper_secret(
+    a: @[|secret|::Secret<u8>; 4],
+    b: @[|secret|::Secret<u8>; 4],
+    out: @mutable [|secret|::Secret<u8>; 4]
+)
+    reaches none
+{
+    $out = xor_secret_pair(a, b);
+}
+
+public machine main()
+    crashes? Trap
+    reaches |secret|::Declassification
+{
+    let a: [|secret|::Secret<u8>; 4] = [0x11u8, 0x22u8, 0x33u8, 0x44u8] as [|secret|::Secret<u8>; 4];
+    let b: [|secret|::Secret<u8>; 4] = [0x01u8, 0x02u8, 0x03u8, 0x04u8] as [|secret|::Secret<u8>; 4];
+    mutable out: [|secret|::Secret<u8>; 4];
+    wrapper_secret(@a, @b, @mutable out);
+    let b0: u8 = |secret|::declassify(out[0u64]);
+    transition b0 == 0x10u8 {
+        true -> {},
+        false -> { crash Trap; }
+    }
+}
+"#;
+    let build_source = r#"use {omega}/language/core/hardware/aarch64.omg as arm;
+use main.omg as app;
+
+machine build(
+    plan: @mutable BuildPlan
+) {
+    plan.product = BuildProduct::Application { name: "inlined_secret_dit" };
+    plan.cpu_features.linux_arm64[0] = CpuFeatureSetting::<|arm|::Feature>::Set {
+        feature: |arm|::Feature::Dit,
+        policy: CpuFeaturePolicy::Guaranteed
+    };
+    plan.cpu_features.linux_arm64[1] = CpuFeatureSetting::<|arm|::Feature>::Set {
+        feature: |arm|::Feature::Sb,
+        policy: CpuFeaturePolicy::Guaranteed
+    };
+    Build::bind(plan, linux_arm64::ProgramEntry, |app|::main);
+}
+"#;
+    let workspace = project::stage(
+        "inlined-secret-dit-frame",
+        &[("main.omg", main_source), ("build.omg", build_source)],
+    );
+    project::assert_omega_succeeds(
+        workspace.path(),
+        &[
+            "build",
+            "--target",
+            "linux_arm64",
+            "--every-validator",
+            "--build-dir",
+            "out_a64",
+            "build.omg",
+        ],
+    );
+    let tsv = std::fs::read_to_string(workspace.path().join("out_a64/omega-symbols.tsv"))
+        .expect("read omega-symbols.tsv");
+    let elf = std::fs::read(workspace.path().join("out_a64/inlined_secret_dit"))
+        .expect("read linux_arm64 ELF");
+    // Locate wrapper_secret (which inlines xor_secret_pair) or xor_secret_pair itself
+    // and verify the emitted AArch64 instructions include `msr DIT, #1` (0xd503415f)
+    // and `sb` (0xd50330ff).
+    let target_line = tsv
+        .lines()
+        .find(|line| line.contains("wrapper_secret"))
+        .or_else(|| tsv.lines().find(|line| line.contains("xor_secret_pair")))
+        .or_else(|| tsv.lines().find(|line| line.starts_with("main\t")))
+        .expect("expected wrapper_secret, xor_secret_pair, or main symbol");
+    let cols: Vec<&str> = target_line.split('\t').collect();
+    let text_offset: usize = cols[2].parse().expect("text_offset");
+    let byte_count: usize = cols[3].parse().expect("byte_count");
+    let code_start = 0x1000usize + text_offset;
+    let slice = &elf[code_start..code_start + byte_count];
+    let mut saw_enable_dit = false;
+    let mut saw_sb = false;
+    for chunk in slice.chunks_exact(4) {
+        let word = u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+        if word == 0xd503_415f {
+            saw_enable_dit = true;
+        }
+        if word == 0xd503_30ff {
+            saw_sb = true;
+        }
+    }
+    assert!(
+        saw_enable_dit && saw_sb,
+        "inlined secret function must keep AArch64 DIT+SB frame (dit={saw_enable_dit}, sb={saw_sb}, line={target_line})"
     );
 }
