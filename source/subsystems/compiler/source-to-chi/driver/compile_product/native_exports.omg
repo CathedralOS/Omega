@@ -207,13 +207,17 @@ machine encode(
                                 true -> field.byte_size *| 8,
                                 false -> scalar.width
                             };
-                            scalar.width != 0 && width >= scalar.width && |encoder|::write_field(
+                            let wrote: bool8 = scalar.width != 0 && width >= scalar.width && |encoder|::write_field(
                                 @plans.placements[begin..end],
                                 plan.target.little_endian,
                                 |encoder|::Scalar { raw: scalar.raw, width: width },
                                 bytes,
                                 occupied
-                            ) && encode(typed, operands, plans, plan, first, bytes, occupied, index + 1)
+                            );
+                            match wrote {
+                                false -> false,
+                                true -> encode(typed, operands, plans, plan, first, bytes, occupied, index + 1)
+                            }
                         }
                     }
                 }
