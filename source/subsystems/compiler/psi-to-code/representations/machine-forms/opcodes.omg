@@ -92,7 +92,7 @@ public const OP_ATOMIC_FENCE: u8 = 78u8;
 public const CPU_FEATURE_ARCH_X86_64: u8 = 0u8;
 public const CPU_FEATURE_ARCH_AARCH64: u8 = 1u8;
 public const CPU_FEATURE_X86_MAX: u8 = 28u8;
-public const CPU_FEATURE_AARCH64_MAX: u8 = 13u8;
+public const CPU_FEATURE_AARCH64_MAX: u8 = 15u8;
 
 // Atomic read-modify-write sub-opcodes (matching `atomic_operations.omg`).
 public const ATOMIC_RMW_FETCH_ADD: u8 = 1u8;
