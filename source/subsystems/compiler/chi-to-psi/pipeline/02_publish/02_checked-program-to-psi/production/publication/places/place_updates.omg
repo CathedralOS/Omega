@@ -98,21 +98,96 @@ machine has_open_vacancy(
     machine same_path_segments(
         input: @|canonical_publish|::CanonicalPublishInput,
         first_seg: u64,
-        count: u64,
+        match_count: u64,
+        full_count: u64,
         path: @|projection|::Projection,
         offset: u64
     ) -> bool8
-        requires offset <= count && count <= 16u64 && first_seg <= input.path_segs.length && count <= input.path_segs.length - first_seg
-        terminates by count - offset
+        requires offset <= match_count && match_count <= full_count && full_count <= 16u64 && first_seg <= input.path_segs.length
+        requires match_count <= input.path_segs.length - first_seg
+        terminates by match_count - offset
     {
-        let outcome: bool8 = match offset == count {
+        let outcome: bool8 = match offset == match_count {
             true -> true,
             false -> {
                 let emitted: |canonical_publish|::PublishedPathSeg = input.path_segs[first_seg + offset];
-                let wanted: |canonical_publish|::PublishedPathSeg = path.segments[offset];
-                match emitted.tag == wanted.tag && emitted.u64_a == wanted.u64_a && emitted.u64_b == wanted.u64_b {
-                    true -> same_path_segments(input, first_seg, count, path, offset + 1u64),
+                let wanted: |canonical_publish|::PublishedPathSeg = path.segments[(full_count - 1u64) - offset];
+                let seg_equal: bool8 = match emitted.tag == wanted.tag {
+                    false -> false,
+                    true ->
+                        match emitted.tag == |declaration|::SEG_RUNTIME_INDEX {
+                            true -> emitted.u64_a == wanted.u64_a,
+                            false -> emitted.u64_a == wanted.u64_a && emitted.u64_b == wanted.u64_b
+                        }
+                };
+                match seg_equal {
+                    true -> same_path_segments(input, first_seg, match_count, full_count, path, offset + 1u64),
                     false -> false
+                }
+            }
+        };
+        outcome
+    }
+
+    machine matches_field_op_target(
+        input: @|canonical_publish|::CanonicalPublishInput,
+        sop: |canonical_publish|::PublishedStructOp,
+        destination: u64,
+        path: @|projection|::Projection,
+        field_id: u64
+    ) -> bool8
+        requires path.count <= 16u64
+    {
+        let seg_start: u64 = sop.first_a as u64;
+        let seg_count: u64 = sop.count_a as u64;
+        let exact_match: bool8 = sop.id_a == destination && sop.id_b == field_id && seg_count == path.count && seg_start <= input.path_segs.length
+            && seg_count <= input.path_segs.length - seg_start && same_path_segments(input, seg_start, seg_count, path.count, path, 0u64);
+        let split_leaf_match: bool8 = !exact_match && sop.id_a == destination && field_id == 0u64 && sop.id_b != 0u64 && path.count >= 1u64 && path.segments[0].tag == |declaration|::SEG_FIELD
+            && path.segments[0].u64_a == sop.id_b && seg_count == path.count - 1u64 && seg_start <= input.path_segs.length && seg_count <= input.path_segs.length - seg_start
+            && same_path_segments(input, seg_start, seg_count, path.count, path, 0u64);
+        let full_path_split_restore_match: bool8 = !exact_match && !split_leaf_match && sop.id_a == destination && sop.id_b == 0u64 && field_id != 0u64
+            && seg_count == path.count + 1u64 && seg_start <= input.path_segs.length && path.count < input.path_segs.length - seg_start && input.path_segs[seg_start + path.count].tag == |declaration|::SEG_FIELD
+            && input.path_segs[seg_start + path.count].u64_a == field_id && same_path_segments(input, seg_start, path.count, path.count, path, 0u64);
+        exact_match || split_leaf_match || full_path_split_restore_match
+    }
+
+    machine matches_value_move_target(
+        input: @|canonical_publish|::CanonicalPublishInput,
+        sop: |canonical_publish|::PublishedStructOp,
+        destination: u64,
+        path: @|projection|::Projection,
+        field_id: u64
+    ) -> bool8
+        requires path.count <= 16u64
+    {
+        let arg_slot: u64 = sop.first_a as u64;
+        let outcome: bool8 = match sop.count_a == 1u32 && arg_slot < input.struct_arg_count && arg_slot < input.struct_args.length {
+            false -> false,
+            true -> {
+                let source_arg: |canonical_publish|::PublishedStructArg = input.struct_args[arg_slot];
+                let seg_start: u64 = source_arg.first_seg as u64;
+                let seg_count: u64 = source_arg.seg_count as u64;
+                match {
+                    source_arg.place_id != destination || source_arg.access != |declaration|::ACCESS_OWNED || seg_start > input.path_segs.length -> false,
+                    field_id == 0u64 ->
+                        seg_count == path.count && path.count <= input.path_segs.length - seg_start && same_path_segments(
+                            input,
+                            seg_start,
+                            path.count,
+                            path.count,
+                            path,
+                            0u64
+                        ),
+                    _ ->
+                        seg_count == path.count + 1u64 && path.count < input.path_segs.length - seg_start && input.path_segs[seg_start + path.count].tag == |declaration|::SEG_FIELD
+                            && input.path_segs[seg_start + path.count].u64_a == field_id && same_path_segments(
+                            input,
+                            seg_start,
+                            path.count,
+                            path.count,
+                            path,
+                            0u64
+                        )
                 }
             }
         };
@@ -139,14 +214,10 @@ machine has_open_vacancy(
                     false -> scan_back(input, block_first_op, prev, destination, path, field_id),
                     true -> {
                         let sop: |canonical_publish|::PublishedStructOp = input.struct_ops[scalar_op.constant];
-                        let seg_start: u64 = sop.first_a as u64;
-                        let seg_count: u64 = sop.count_a as u64;
-                        let same_target: bool8 = sop.id_a == destination && sop.id_b == field_id && seg_count == path.count && seg_start <= input.path_segs.length
-                            && seg_count <= input.path_segs.length - seg_start && same_path_segments(input, seg_start, seg_count, path, 0u64);
                         match {
-                            !same_target -> scan_back(input, block_first_op, prev, destination, path, field_id),
-                            sop.op_tag == |structural|::OP_MOVE_STRUCTURAL_FIELD -> true,
-                            sop.op_tag == |stores|::OP_STORE_STRUCTURAL_FIELD -> false,
+                            sop.op_tag == |structural|::OP_MOVE_STRUCTURAL_FIELD && matches_field_op_target(input, sop, destination, path, field_id) -> true,
+                            sop.op_tag == |structural|::OP_MOVE_STRUCTURAL_VALUE && matches_value_move_target(input, sop, destination, path, field_id) -> true,
+                            sop.op_tag == |stores|::OP_STORE_STRUCTURAL_FIELD && matches_field_op_target(input, sop, destination, path, field_id) -> false,
                             _ -> scan_back(input, block_first_op, prev, destination, path, field_id)
                         }
                     }

@@ -310,13 +310,8 @@ machine emit_projection(
                 write && (|typed_table|::type_kind(@typed.pool, source) != |typed_table|::TY_KIND_REFERENCE || (|typed_table|::type_data_b(@typed.pool, source) != |typed_table|::REF_ACCESS_MUTABLE && |typed_table|::type_data_b(@typed.pool, source) != |typed_table|::REF_ACCESS_WRITE_ONLY)) && !|place_uses|::writable_record_root(program, |lowered_ir|::insts_at(program, root), place, workspace, arenas) ->
                     invalid,
                 aggregate || (write && !bytes && path.segments[0].tag == |declaration|::SEG_FIXED_INDEX) ->
-                    match write && !bytes && root_place.access == |declaration|::ACCESS_MUTABLE_BORROW && |place_updates|::has_open_vacancy(
-                            @workspace.input,
-                            state.first_op,
-                            place,
-                            @path,
-                            0u64
-                        ) {
+                    match write && !bytes && (root_place.access == |declaration|::ACCESS_MUTABLE_BORROW || root_place.access == |declaration|::ACCESS_OWNED)
+                            && |place_updates|::has_open_vacancy(@workspace.input, state.first_op, place, @path, 0u64) {
                         true -> |place_updates|::emit_vacant_store(program, slot, place, @path, 0u64, state, workspace, arenas),
                         false -> |place_updates|::emit_replacement(typed, program, slot, place, @path, state, workspace, arenas)
                     },
@@ -1110,13 +1105,10 @@ machine copyable_array(
 ) -> bool8 {
     let key: u64 = (array_type as u64) -| 1;
     let storage_id: u64 = source.storage;
-    let whole_or_referent: bool8 = |projection|::whole(source) != 0u64 || (source.id != 0u64 && source.prefix == 0u32 && source.scalar_source == 0u32
-        && (source.access == |declaration|::ACCESS_SHARED_BORROW || source.access == |declaration|::ACCESS_MUTABLE_BORROW) && |returned_borrow|::is_referent_place(
-        source,
-        input
-    ));
+    let whole_or_projected: bool8 = |projection|::whole(source) != 0u64 || (source.id != 0u64 && source.prefix == 0u32 && source.scalar_source == 0u32
+        && source.seg_count <= 16u32 && (source.access == |declaration|::ACCESS_SHARED_BORROW || source.access == |declaration|::ACCESS_MUTABLE_BORROW));
     let outcome: bool8 = match {
-        array_type == 0 || key >= map.ids.length || !whole_or_referent || |storage|::id_at(map, key) != storage_id -> false,
+        array_type == 0 || key >= map.ids.length || !whole_or_projected || |storage|::id_at(map, key) != storage_id -> false,
         storage_id == 0 || storage_id > input.structural_type_count || storage_id > input.structural_types.length -> false,
         _ -> {
             let shape: |canonical_publish|::PublishedStructuralTypeSpec = input.structural_types[storage_id - 1];
@@ -1449,7 +1441,8 @@ machine emit_place(
                                 _ -> invalid
                             }
                         },
-                        !|projection|::nominal(@typed.pool, record) || |projection|::whole(source) == 0 -> invalid,
+                        !|projection|::nominal(@typed.pool, record) || source.id == 0u64 || source.prefix != 0u32 || source.scalar_source != 0u32 || (!reference && |projection|::whole(source) == 0u64) || source.seg_count > 16u32 ->
+                            invalid,
                         key >= arenas.storage_types.ids.length || source.storage == 0 || |storage|::id_at(@arenas.storage_types, key) != source.storage ->
                             invalid,
                         storage_slot >= workspace.input.structural_type_count || storage_slot >= workspace.input.structural_types.length -> invalid,
@@ -1462,12 +1455,15 @@ machine emit_place(
                             let readable_deref: bool8 = source.access == |declaration|::ACCESS_SHARED_BORROW || source.access == |declaration|::ACCESS_MUTABLE_BORROW;
                             let target_row: |canonical_publish|::PublishedStructuralTypeSpec = workspace.input.structural_types[storage_slot];
                             let movable_multiplicity: bool8 = target_row.multiplicity == |declaration|::MULTIPLICITY_AFFINE || target_row.multiplicity == |declaration|::MULTIPLICITY_LINEAR;
+                            mutable deref_path: |projection|::Projection;
+                            let deref_root: u64 = |projection|::projected_root(@workspace.input, source, @mutable deref_path);
                             match {
-                                !reference || instruction.type_id != record || target_row.id != source.storage -> invalid,
+                                !reference || instruction.type_id != record || target_row.id != source.storage || deref_root == 0u64 || deref_path.count > 16u64 ->
+                                    invalid,
                                 target_row.multiplicity == |declaration|::MULTIPLICITY_UNRESTRICTED && readable_deref ->
-                                    |place_uses|::capture_field(record, |declaration|::ACCESS_OWNED, slot, source.id, @empty, state, workspace, arenas),
+                                    |place_uses|::capture_field(record, |declaration|::ACCESS_OWNED, slot, deref_root, @deref_path, state, workspace, arenas),
                                 movable_multiplicity && source.access == |declaration|::ACCESS_MUTABLE_BORROW && !|place_uses|::next_inst_borrows(program, slot) ->
-                                    |place_uses|::move_field(record, slot, source.id, @empty, 0u64, state, workspace, arenas),
+                                    |place_uses|::move_field(record, slot, deref_root, @deref_path, 0u64, state, workspace, arenas),
                                 _ -> invalid
                             }
                         },

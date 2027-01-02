@@ -1351,8 +1351,16 @@ machine copy_array_referent(
                 access != |declaration|::ACCESS_SHARED_BORROW && access != |declaration|::ACCESS_MUTABLE_BORROW -> invalid,
                 source.access != access || !|places|::copyable_array(array_type, source, @workspace.input, @arenas.storage_types) -> invalid,
                 _ -> {
-                    mutable empty: |projection|::Projection;
-                    |place_uses|::capture_field(array_type, |declaration|::ACCESS_OWNED, slot, source.id, @empty, state, workspace, arenas)
+                    mutable deref_path: |projection|::Projection;
+                    let use_direct: bool8 = source.seg_count == 0u32 || |returned_borrow|::is_referent_place(source, @workspace.input);
+                    let deref_root: u64 = match use_direct {
+                        true -> source.id,
+                        false -> |projection|::projected_root(@workspace.input, source, @mutable deref_path)
+                    };
+                    match deref_root == 0u64 || deref_path.count > 16u64 {
+                        true -> invalid,
+                        false -> |place_uses|::capture_field(array_type, |declaration|::ACCESS_OWNED, slot, deref_root, @deref_path, state, workspace, arenas)
+                    }
                 }
             }
         }

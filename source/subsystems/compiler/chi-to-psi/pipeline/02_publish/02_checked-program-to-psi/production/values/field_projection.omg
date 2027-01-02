@@ -522,7 +522,8 @@ public machine lend(
                     invalid,
                 origin_access == 0 || !reborrow_access_allowed(origin_ref_access, loan.arg_b) || !deref_reborrow(typed, program, source - 1, type_id, origin_ref_access) ->
                     invalid,
-                whole(values[position]) == 0 || values[position].access != origin_access || values[position].storage != loan_storage_id -> invalid,
+                values[position].id == 0u64 || values[position].prefix != 0u32 || values[position].scalar_source != 0u32 || values[position].seg_count > 16u32 || values[position].access != origin_access || values[position].storage != loan_storage_id ->
+                    invalid,
                 _ -> {
                     mutable narrowed: Place = values[position];
                     narrowed.access = access;
