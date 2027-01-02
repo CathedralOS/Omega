@@ -16,7 +16,6 @@ mod contained;
 mod psi;
 mod retained_artifacts;
 
-pub(crate) use omega::compiler_invocation;
 pub(crate) use omega::observation::{PsiTermination, TerminalOutcome};
 pub(crate) use omega::provider_loader;
 

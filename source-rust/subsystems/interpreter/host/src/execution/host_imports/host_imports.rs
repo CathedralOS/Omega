@@ -46,7 +46,6 @@ macro_rules! import_signature_via_clone {
 
 #[path = "clock/clock.rs"]
 pub(super) mod clock;
-pub(super) mod compiler_invocation;
 mod embedding;
 #[path = "filesystem/filesystem.rs"]
 mod filesystem;
@@ -204,8 +203,6 @@ impl HostBoundarySelections {
         for declaration in &program.module().interfaces.boundary_machines {
             if (terminal_semantics::hosted_program_launcher(program.module(), declaration)
                 .is_some()
-                || terminal_semantics::hosted_compiler_invocation(program.module(), declaration)
-                    .is_some()
                 || terminal_semantics::hosted_provider_loader(program.module(), declaration)
                     .is_some())
                 && !selections.imports.contains(&declaration.id)
@@ -494,7 +491,6 @@ pub struct HostContext<'host> {
     host_directory: Option<std::sync::Arc<std::path::Path>>, // Set only for `HostDirectory`; also sets the native sponsor's cwd.
     mapped_directories: Option<platform_custody::directory_mappings::DirectoryMappings>, // Set only for `Mapped`; mutually exclusive with native sponsor.
     program_launch: program_launch::TerminalProgramLaunchDelegation,
-    compiler_invocation: compiler_invocation::TerminalCompilerInvocationDelegation<'host>,
     provider_loader: provider_loader::TerminalProviderLoaderDelegation,
     target_profile: Option<TargetProfile>,
     guest_arguments: Option<Vec<std::sync::Arc<str>>>,
@@ -514,14 +510,6 @@ impl<'host> HostContext<'host> {
         program_launch: program_launch::TerminalProgramLaunchDelegation,
     ) -> Self {
         self.program_launch = program_launch;
-        self
-    }
-
-    pub(crate) fn with_compiler_invocation(
-        mut self,
-        compiler_invocation: compiler_invocation::TerminalCompilerInvocationDelegation<'host>,
-    ) -> Self {
-        self.compiler_invocation = compiler_invocation;
         self
     }
 
@@ -622,8 +610,6 @@ impl<'host> HostContext<'host> {
             host_directory,
             mapped_directories,
             program_launch: program_launch::TerminalProgramLaunchDelegation::Unprovided,
-            compiler_invocation:
-                compiler_invocation::TerminalCompilerInvocationDelegation::Unprovided,
             provider_loader: provider_loader::TerminalProviderLoaderDelegation::Unprovided,
             target_profile: None,
             guest_arguments: None,
@@ -827,17 +813,6 @@ pub(super) fn bind<'host>(
                 declaration,
                 &context.program_launch,
                 context.mapped_directories.as_ref(),
-            )?
-        {
-            instance.bind_import(*slot, adapter)?;
-            installed.synchronous.push(*slot);
-            continue;
-        }
-        if let Some(declaration) = instance.import(*slot)
-            && let Some(adapter) = compiler_invocation::CompilerInvocationImport::admit(
-                program,
-                declaration,
-                context.compiler_invocation,
             )?
         {
             instance.bind_import(*slot, adapter)?;

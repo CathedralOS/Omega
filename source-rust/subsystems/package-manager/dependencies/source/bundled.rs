@@ -16,8 +16,16 @@ use build_consent::source_acquisition::{
 use package_compilation::toolchain_library;
 use std::path::PathBuf;
 
+pub(super) const BUNDLED_COMPILER_PACKAGE_NAME: &str = "compiler";
+pub(super) const BUNDLED_COMPILER_PACKAGE_DIRECTORY: &str = "subsystems/compiler/library";
+
+pub(super) fn is_bundled_compiler_source_directory(directory: &str) -> bool {
+    directory.starts_with("subsystems/") || directory.starts_with("foundation/")
+}
+
 pub(super) struct BundledPackages {
     library_root: PathBuf,
+    compiler_source_root: Option<PathBuf>,
     library_identity: String,
     library: SourceContentDigest,
     directories: Box<[(PackageName, SourceRelativePath)]>, // Sorted by `PackageName` for binary search in `lookup_catalog_name`.
@@ -29,6 +37,7 @@ impl BundledPackages {
     fn open_for(initial_package_name: Option<&str>) -> Result<Self, String> {
         let snapshot = toolchain_library::open_catalog(initial_package_name)?;
         let library_root = snapshot.normalized.root;
+        let compiler_source_root = toolchain_library::compiler_source_root().ok();
         let library_identity = snapshot.normalized.content_identity;
         let library =
             SourceContentDigest::parse_hex(&library_identity).map_err(|error| error.to_string())?;
@@ -56,6 +65,7 @@ impl BundledPackages {
         }
         Ok(Self {
             library_root,
+            compiler_source_root,
             library_identity,
             library,
             directories,
@@ -136,12 +146,17 @@ impl BuildSourceAcquisitions<'_> {
                 .bundled
                 .as_ref()
                 .expect("opened the installed package catalog");
-            let slot = lookup_catalog_name(&catalog.directories, name).map_err(|_| {
-                format!(
+            let Ok(slot) = lookup_catalog_name(&catalog.directories, name) else {
+                if name.as_str() == BUNDLED_COMPILER_PACKAGE_NAME
+                    && catalog.compiler_source_root.is_some()
+                {
+                    return Ok(None);
+                }
+                return Err(format!(
                     "the installed library does not supply bundled package named {}",
                     name.as_str()
-                )
-            })?;
+                ));
+            };
             let directory = &catalog.directories[slot].1;
             let lineage = SourceLineage::Bundled {
                 library: catalog.library.clone(),
@@ -183,6 +198,106 @@ impl BuildSourceAcquisitions<'_> {
         }
     }
 
+    fn acquire_bundled_compiler_directory(
+        &mut self,
+        directory: SourceRelativePath,
+        limits: LocalSourceLimits,
+    ) -> Result<AcquiredBuildSource, String> {
+        let (source_root, library) = {
+            let catalog = self
+                .bundled
+                .as_ref()
+                .expect("opened the installed package catalog");
+            let source_root = catalog.compiler_source_root.clone().ok_or_else(|| {
+                "the installed toolchain does not supply bundled compiler library sources"
+                    .to_owned()
+            })?;
+            (source_root, catalog.library.clone())
+        };
+        let lineage = SourceLineage::Bundled {
+            library,
+            directory: directory.clone(),
+        };
+        if let Some(retained) = self.find_source(&lineage, &PackageSourceNavigation::Root) {
+            let mut acquired = retained.clone();
+            let bounded = limits.compiler_bounded();
+            if matches!(
+                retained.resolution,
+                ImmutableSourceResolution::Bundled { .. }
+            ) && retained.limits.max_bytes <= bounded.max_bytes
+                && retained.limits.max_entries <= bounded.max_entries
+                && retained.limits.max_depth <= bounded.max_depth
+            {
+                acquired.limits = bounded;
+            } else {
+                acquired.check_bundled_limits(limits)?;
+            }
+            return Ok(acquired);
+        }
+        let limits = limits.compiler_bounded();
+        let capture = toolchain_library::capture_member(&source_root, directory.as_str(), limits)
+            .map_err(|error| {
+            format!(
+                "cannot acquire bundled compiler package at {}: {error}",
+                directory.as_str()
+            )
+        })?;
+        let content = SourceContentDigest::derive(capture.normalized().content_identity.as_bytes());
+        let root_name = PackageName::parse(BUNDLED_COMPILER_PACKAGE_NAME)?;
+        let mut acquired = AcquiredBuildSource {
+            capture,
+            successor_capture: None,
+            lineage,
+            limits,
+            resolution: ImmutableSourceResolution::Bundled { content },
+            root_request: PackageRootSourceRequest::Bundled { name: root_name },
+            navigation: PackageSourceNavigation::Root,
+            selection: PackageSourceSelectionEvidence::Root,
+        };
+        acquired.check_bundled_limits(limits)?;
+        Ok(acquired)
+    }
+
+    pub(super) fn acquire_bundled_relative(
+        &mut self,
+        owner: &SourceContentDigest,
+        base: &SourceRelativePath,
+        location: &str,
+        limits: LocalSourceLimits,
+    ) -> Result<AcquiredBuildSource, String> {
+        let is_compiler_member = is_bundled_compiler_source_directory(base.as_str());
+        if is_compiler_member {
+            let catalog_library = self
+                .bundled
+                .as_ref()
+                .ok_or("bundled source has no installed package catalog")?
+                .library
+                .clone();
+            if &catalog_library != owner {
+                return Err(
+                    "relative package request belongs to a different installed library".into(),
+                );
+            }
+            let normalized =
+                super::workspace_path::normalize_member_path(Some(base.as_str()), location)?;
+            if !is_bundled_compiler_source_directory(normalized.as_str()) {
+                return Err(format!(
+                    "bundled compiler relative path escaped compiler source tree: {}",
+                    normalized.as_str()
+                ));
+            }
+            let directory = SourceRelativePath::parse(normalized.as_str())
+                .map_err(|error| error.to_string())?;
+            return self.acquire_bundled_compiler_directory(directory, limits);
+        }
+        let catalog = self
+            .bundled
+            .as_ref()
+            .ok_or("bundled source has no installed package catalog")?;
+        let name = catalog.relative_name(owner, base, location)?;
+        self.acquire_bundled(&name, limits)
+    }
+
     pub(super) fn acquire_bundled(
         &mut self,
         name: &PackageName,
@@ -200,12 +315,17 @@ impl BuildSourceAcquisitions<'_> {
                 .bundled
                 .as_ref()
                 .expect("opened the installed package catalog");
-            let slot = lookup_catalog_name(&catalog.directories, name).map_err(|_| {
-                format!(
+            let Ok(slot) = lookup_catalog_name(&catalog.directories, name) else {
+                if name.as_str() == BUNDLED_COMPILER_PACKAGE_NAME {
+                    let directory = SourceRelativePath::parse(BUNDLED_COMPILER_PACKAGE_DIRECTORY)
+                        .map_err(|error| error.to_string())?;
+                    return self.acquire_bundled_compiler_directory(directory, limits);
+                }
+                return Err(format!(
                     "the installed library does not supply bundled package named {}",
                     name.as_str()
-                )
-            })?;
+                ));
+            };
             let directory = &catalog.directories[slot].1;
             let lineage = SourceLineage::Bundled {
                 library: catalog.library.clone(),

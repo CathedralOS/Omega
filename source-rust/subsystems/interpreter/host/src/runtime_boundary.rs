@@ -3,9 +3,8 @@
 
 use crate::embedding::HostedTerminalProgram;
 use crate::{
-    TerminalCompilerInvocationDelegation, TerminalDomainExitDelegation,
-    TerminalFilesystemDelegation, TerminalNativeServiceDelegation, TerminalProgramLaunchDelegation,
-    TerminalRuntimeError, TerminalRuntimeRequest,
+    TerminalDomainExitDelegation, TerminalFilesystemDelegation, TerminalNativeServiceDelegation,
+    TerminalProgramLaunchDelegation, TerminalRuntimeError, TerminalRuntimeRequest,
 };
 
 fn bare_request(
@@ -29,7 +28,6 @@ fn bare_request(
         standard_input: None,
         clock: None,
         program_launch: TerminalProgramLaunchDelegation::Unprovided,
-        compiler_invocation: TerminalCompilerInvocationDelegation::Unprovided,
         provider_loader: Default::default(),
         guest_arguments: Vec::new(),
         containment: None,

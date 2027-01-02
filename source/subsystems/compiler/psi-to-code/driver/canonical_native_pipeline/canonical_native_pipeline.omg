@@ -1968,6 +1968,7 @@ data FnScanTotals [copy] {
 
 machine scan_pass0_functions(
     entry_machine_id: u64,
+    is_shared_component: bool8,
     ad_fns: @[|abstract_ir|::AdmittedFunctionInput],
     ad_blks: @[|abstract_ir|::AdmittedBlockInput],
     ad_ops: @[|abstract_ir|::AdmittedOpInput],
@@ -2024,7 +2025,7 @@ machine scan_pass0_functions(
                 true -> {
                     out_facts[fn_cursor] = |ipra_pass|::StreamFunctionFacts {
                         machine_id: fn_row.machine_id,
-                        is_hw_entry: fn_row.machine_id == entry_machine_id || fn_row.assembly_verbatim,
+                        is_hw_entry: fn_row.machine_id == entry_machine_id || fn_row.assembly_verbatim || is_shared_component,
                         has_any_call: scanned.has_any_call,
                         virtual_register_count: 0u64
                     };
@@ -2043,6 +2044,7 @@ machine scan_pass0_functions(
             };
             scan_pass0_functions(
                 entry_machine_id,
+                is_shared_component,
                 ad_fns,
                 ad_blks,
                 ad_ops,
@@ -2310,6 +2312,7 @@ machine build_hosted_ipra_session(
                     let facts_sl: @mutable [|ipra_pass|::StreamFunctionFacts] = |dynamic_buffer|::as_mut_slice::<|ipra_pass|::StreamFunctionFacts>(@mutable bufs.facts);
                     let written: Pass0Demand = scan_pass0_functions(
                         input.entry_machine_id,
+                        input.component.function_count != 0u64,
                         ad_fns,
                         ad_blks,
                         ad_ops,
@@ -3262,6 +3265,7 @@ machine run_hosted_stream_encode_phase(
                             mutable dummy_facts: [|ipra_pass|::StreamFunctionFacts; 0] = [];
                             let demand: Pass0Demand = scan_pass0_functions(
                                 input.entry_machine_id,
+                                input.component.function_count != 0u64,
                                 ad_fns,
                                 ad_blks,
                                 ad_ops,

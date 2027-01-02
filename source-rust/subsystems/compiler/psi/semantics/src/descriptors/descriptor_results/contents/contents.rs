@@ -1148,6 +1148,30 @@ impl DescriptorContentsQuery {
             && !projection.is_resident_extent_view()
         {
             let mut query = self.clone();
+            let raw_path_result =
+                projection.validate_captured_storage_address(&mut position_exists);
+            let single_byte_element = |path: &[StructuralPathSegment]| {
+                matches!(
+                    path,
+                    [StructuralPathSegment::RuntimeIndex { .. }
+                        | StructuralPathSegment::FixedIndex(_)]
+                )
+            };
+            if let Some(Some(_)) = self.access_byte_carrier_indexed(index, root_type) {
+                let is_single_element = match &raw_path_result {
+                    Ok(Some(raw_path)) => single_byte_element(raw_path),
+                    _ => matches!(
+                        projection
+                            .captured_element_bound_path(&mut position_exists)
+                            .as_deref(),
+                        Some([terminal_psi::ReferenceOriginProjection::Element])
+                    ),
+                };
+                if is_single_element {
+                    query.validate_indexed(index, root_type)?;
+                    return Some(query);
+                }
+            }
             let mut selected = self.selected_type_indexed(index, root_type)??;
             if through_contents
                 && let StructuralTypeShape::Reference { referent, .. } = index.find(selected)?.shape
@@ -1157,9 +1181,7 @@ impl DescriptorContentsQuery {
                 ));
                 selected = referent;
             }
-            let suffix = if let Ok(Some(raw_path)) =
-                projection.validate_captured_storage_address(&mut position_exists)
-            {
+            let suffix = if let Ok(Some(raw_path)) = raw_path_result {
                 (!raw_path.iter().any(|segment| {
                     matches!(
                         segment,
@@ -1171,6 +1193,29 @@ impl DescriptorContentsQuery {
                 .then_some(raw_path)
                 .and_then(|raw_path| {
                     descriptor_contents_query_indexed(index, self.root, selected, &raw_path, None)
+                        .or_else(|| {
+                            matches!(
+                                raw_path.last(),
+                                Some(
+                                    StructuralPathSegment::RuntimeIndex { .. }
+                                        | StructuralPathSegment::FixedIndex(_)
+                                )
+                            )
+                            .then(|| &raw_path[..raw_path.len() - 1])
+                            .and_then(|prefix_path| {
+                                let prefix_query = descriptor_contents_query_indexed(
+                                    index,
+                                    self.root,
+                                    selected,
+                                    prefix_path,
+                                    None,
+                                )?;
+                                prefix_query
+                                    .access_byte_carrier_indexed(index, selected)
+                                    .flatten()
+                                    .map(|_| prefix_query)
+                            })
+                        })
                 })
             } else {
                 projection
@@ -1182,6 +1227,25 @@ impl DescriptorContentsQuery {
                             selected,
                             &origin_path,
                         )
+                        .or_else(|| {
+                            matches!(
+                                origin_path.last(),
+                                Some(terminal_psi::ReferenceOriginProjection::Element)
+                            )
+                            .then(|| &origin_path[..origin_path.len() - 1])
+                            .and_then(|prefix_path| {
+                                let prefix_query = descriptor_contents_query_for_origin_path(
+                                    index.types(),
+                                    self.root,
+                                    selected,
+                                    prefix_path,
+                                )?;
+                                prefix_query
+                                    .access_byte_carrier_indexed(index, selected)
+                                    .flatten()
+                                    .map(|_| prefix_query)
+                            })
+                        })
                     })
             };
             if let Some(suffix) = suffix {
@@ -1287,7 +1351,7 @@ impl ByteSequenceAccess {
 
 pub(crate) fn storage_use_keeps_query(
     operation: &terminal_psi::OperationKind,
-    query: &DescriptorContentsQuery,
+    _query: &DescriptorContentsQuery,
     bytes: Option<Option<terminal_psi::ByteSequenceCarrier>>,
 ) -> bool {
     bytes.is_some_and(|bytes| {
@@ -1297,21 +1361,15 @@ pub(crate) fn storage_use_keeps_query(
                 // byte access still resolves and checks the backing.
                 || (matches!(operation, terminal_psi::OperationKind::StructuralLeafCopy { .. })
                     && carrier.is_shared_readable_view())
-                // Moving a whole borrowed byte view into a call or local
-                // transfers its descriptor intact; later byte reads and
+                // Moving or passing a borrowed byte view (whole value or struct
+                // field) transfers its descriptor intact; later byte reads and
                 // writes still resolve and check the backing.
-                || (query.steps.is_empty()
-                    && carrier.is_borrowed()
+                || (carrier.is_borrowed()
                     && (matches!(
                         operation,
                         terminal_psi::OperationKind::MoveStructuralValue { .. }
-                    ) || matches!(
-                        operation,
-                        terminal_psi::OperationKind::StoreStructuralField {
-                            path,
-                            field: None,
-                            ..
-                        } if path.is_empty()
+                            | terminal_psi::OperationKind::MoveStructuralField { .. }
+                            | terminal_psi::OperationKind::StoreStructuralField { .. }
                     ) || matches!(
                         operation,
                         terminal_psi::call_structural_argument_variants!(_arguments)
@@ -2996,4 +3054,172 @@ fn inline_layout_treats_target_sum_direct_fields_as_inline_storage() {
     assert_eq!(layout.tail_start, 0);
     assert!(!layout.crosses_other_address);
     assert!(!layout.crosses_referent);
+}
+
+#[cfg(test)]
+#[test]
+fn byte_sequence_element_index_access_bound_preserves_byte_carrier_and_rejects_non_byte_element() {
+    use semantic_vocabulary::{
+        BlockId, IntegerSign, IntegerType, ObligationId, StructuralFieldId, ValueId,
+    };
+    use terminal_psi::{
+        BindingRelevance, ByteSequenceCarrier, OperationKind, StructuralAccess,
+        StructuralFieldDeclaration, StructuralFieldType, StructuralMultiplicity,
+        StructuralRecordStorage, TerminalIdentityIndex,
+    };
+
+    let bytes_field_id = StructuralFieldId::new(1).unwrap();
+    let bytes_field_identity = TerminalIdentityIndex(10);
+    let scalar_id = StructuralTypeId::new(1).unwrap();
+    let byte_slice_id = StructuralTypeId::new(2).unwrap();
+    let holder_record_id = StructuralTypeId::new(3).unwrap();
+    let ref_id = StructuralTypeId::new(4).unwrap();
+    let ref_array_id = StructuralTypeId::new(5).unwrap();
+    let decl = |id, shape| StructuralTypeDeclaration {
+        declaration_identity: Default::default(),
+        id,
+        identity: TerminalIdentityIndex(id.get() as u32),
+        quotient_carrier: None,
+        owns_linear_claim: false,
+        multiplicity: StructuralMultiplicity::Unrestricted,
+        no_code_affine_cleanup: true,
+        descriptor_cleanup: false,
+        has_erased_lifetimes: false,
+        nominal_cleanup: None,
+        shape,
+        scalar_restriction: None,
+        requires: Vec::new(),
+    };
+    let types = [
+        decl(
+            scalar_id,
+            StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(
+                IntegerType::new(IntegerSign::Unsigned, 8).unwrap(),
+            )),
+        ),
+        decl(
+            byte_slice_id,
+            StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
+                access: Some(StructuralAccess::MutableBorrow),
+            }),
+        ),
+        decl(
+            holder_record_id,
+            StructuralTypeShape::Record {
+                fields: vec![StructuralFieldDeclaration {
+                    declaration_identity: Default::default(),
+                    inline_carrier: None,
+                    id: bytes_field_id,
+                    identity: bytes_field_identity,
+                    relevance: BindingRelevance::Relevant,
+                    field_type: StructuralFieldType::Structural(byte_slice_id),
+                    storage: None,
+                }],
+                storage: StructuralRecordStorage::Packed,
+            },
+        ),
+        decl(
+            ref_id,
+            StructuralTypeShape::Reference {
+                referent: scalar_id,
+                access: StructuralAccess::SharedBorrow,
+            },
+        ),
+        decl(
+            ref_array_id,
+            StructuralTypeShape::FixedArray {
+                element: ref_id,
+                length: terminal_psi::ArrayExtent::Literal(4),
+            },
+        ),
+    ];
+    let index = crate::descriptors::descriptor_lifetimes::StructuralTypeIndex::new(&types);
+    let root_place = PlaceId::new(1).unwrap();
+    let block = BlockId::new(1).unwrap();
+    let position = (block, 0);
+    let runtime_index = StructuralPathSegment::RuntimeIndex {
+        index: ValueId::new(1).unwrap(),
+        obligation: ObligationId::new(1).unwrap(),
+    };
+    let runtime_index_projection =
+        Projection::new(std::slice::from_ref(&runtime_index)).at(position);
+
+    // Positive 1: indexing directly into a mutable ByteSequence keeps the
+    // enclosing byte-carrier query instead of failing to project an element.
+    let direct_bytes_query = DescriptorContentsQuery {
+        root: root_place,
+        steps: Vec::new(),
+    };
+    let bounded_direct = direct_bytes_query
+        .access_bound(
+            &index,
+            byte_slice_id,
+            &runtime_index_projection,
+            false,
+            |_| true,
+        )
+        .expect("ByteSequence runtime element index resolves to byte carrier");
+    assert_eq!(bounded_direct, direct_bytes_query);
+
+    // Positive 2: projecting a struct field followed by a runtime byte-element
+    // index resolves to the struct's byte-slice field query.
+    let field_and_element_projection = Projection::new(&[
+        StructuralPathSegment::Field(bytes_field_identity),
+        runtime_index,
+    ])
+    .at(position);
+    let holder_query = DescriptorContentsQuery {
+        root: root_place,
+        steps: Vec::new(),
+    };
+    let bounded_field = holder_query
+        .access_bound(
+            &index,
+            holder_record_id,
+            &field_and_element_projection,
+            false,
+            |_| true,
+        )
+        .expect("record ByteSequence field runtime element index resolves to field carrier");
+    assert_eq!(
+        bounded_field.steps,
+        vec![DescriptorContentsStep::Address(
+            DescriptorPathSegment::Field(bytes_field_id)
+        )]
+    );
+
+    // Positive 3: moving a borrowed byte-view struct field retains its query.
+    let move_field_op = OperationKind::MoveStructuralField {
+        source: root_place,
+        path: vec![StructuralPathSegment::Field(bytes_field_identity)],
+        field: None,
+    };
+    assert!(storage_use_keeps_query(
+        &move_field_op,
+        &bounded_field,
+        Some(Some(ByteSequenceCarrier::BorrowedView {
+            access: Some(StructuralAccess::MutableBorrow),
+        })),
+    ));
+
+    // Negative twin: a non-byte fixed array of references never uses the
+    // ByteSequence element collapse; it preserves the explicit Element step.
+    let ref_array_query = DescriptorContentsQuery {
+        root: root_place,
+        steps: Vec::new(),
+    };
+    let bounded_non_byte = ref_array_query
+        .access_bound(
+            &index,
+            ref_array_id,
+            &runtime_index_projection,
+            false,
+            |_| true,
+        )
+        .expect("fixed array runtime index produces element step");
+    assert_ne!(bounded_non_byte, ref_array_query);
+    assert_eq!(
+        bounded_non_byte.steps,
+        vec![DescriptorContentsStep::any_element(ref_id)]
+    );
 }

@@ -26,9 +26,12 @@ under `compiler/` offline from the same verified toolchain as `core/`:
   dependency on the compiler, Psi, or native backends.
 - `{omega}/compiler/psi.omg` — portable `PSITERM\0` artifact header inspection,
   read-only views, query descriptors, and explicit admission request descriptors.
-- `{omega}/compiler/compiler.omg` — explicit `CompilerInvocation` interface for
-  admitting Chi and compiling to Psi or native code through the installed
-  toolchain's compiler without granting ambient authority or Build exemptions.
+- `{omega}/compiler/compiler.omg` — pure `reaches none` target, session,
+  diagnostic, and result vocabulary types shared by Chi/Psi callers.
+- `Source::Bundled { name: "compiler" }` — pure-Omega in-process compiler
+  library (`{compiler}/compiler.omg`) for admitting Chi and compiling to Psi,
+  native shared libraries, or verified `OMGCMPD\0` provider images under
+  `OsPageMemory` reach only (no shared compiler library or ambient host service).
 
 See [compiler libraries](../../wiki/spec/packages/toolchain.md#compiler-libraries)
 and [Chi](../../wiki/spec/chi/chi.md).

@@ -1,20 +1,18 @@
 // End-to-end acceptance tests for standalone native in-process Chi JIT
-// compilation (`omega-as-library`) and zero-`Unsafe`, zero-`dlopen` W^X
-// execution:
+// compilation via the pure-Omega bundled compiler library
+// (`Source::Bundled { name: "compiler" }`) and zero-`Unsafe`, zero-`dlopen`
+// W^X execution:
 //
-// 1. Removed ad-hoc `omega chi` CLI is rejected; the in-process
-//    `ToolchainCompilerInvocationHost` library compiles multi-export Chi
-//    byte-slice modules (`find_byte(@[u8], u8, u64)` + `xor_bytes(@mutable [u8],
-//    u8)`) into self-contained native images and verified schema-4 `OMGCMPD\0`
-//    component descriptions, refusing invalid Chi fail-closed.
+// 1. Removed ad-hoc `omega chi` CLI is rejected.
 // 2. A real standalone native Omega executable built with `omega build` (zero
-//    `Unsafe` reach, zero `dlopen`, zero subprocesses, zero `--run-allow`) calls
-//    `{omega}/compiler/compiler.omg::CompilerInvocation` directly in-process via
-//    `libomega_compiler` (`open_session`, `admit_chi_bytes`, `compile_chi_to_psi`,
-//    `compile_chi_to_native`, `compile_chi_to_provider`), verifies `OMGCMPD\0`
-//    BLAKE3 realization identity, rejects a tampered description digest, decodes
-//    the ELF64 container, installs v1 into W^X OS pages via linear
-//    `CodePlacement`, resolves `find_byte` and `xor_bytes` via
+//    `Unsafe` reach, zero `dlopen`, zero subprocesses, zero `CompilerInvocation`,
+//    zero `libomega_compiler.so`, zero `LD_LIBRARY_PATH`) imports
+//    `Source::Bundled { name: "compiler" }` under `OsPageMemory` reach only,
+//    calls `{compiler}/compiler.omg` directly in-process (`open_session`,
+//    `admit_chi_bytes`, `compile_chi_to_psi`, `compile_chi_to_provider`),
+//    verifies `OMGCMPD\0` BLAKE3 realization identity, rejects a tampered
+//    description digest, decodes the ELF64 container, installs v1 into W^X OS
+//    pages via linear `CodePlacement`, resolves `find_byte` and `xor_bytes` via
 //    `resolve_installed_entry`, refuses private helper `find_byte_loop`, invokes
 //    both natively on `@[u8]` and `@mutable [u8]` slices (verifying exact return
 //    values and in-place mutation), retires & releases v1 cleanly, compiles and
@@ -31,18 +29,11 @@ use chi::{
     MachineSpec,
 };
 use chi_wire::encode_chi;
-use component_description::decode_component_description_with_artifact;
-use omega::compiler_invocation::ToolchainCompilerInvocationHost;
 use platform_custody::temporary_directory::TemporaryDirectory;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use target::TargetProfile;
-use terminal_runtime::embedding::decode_self_contained_native_image;
-use terminal_runtime::{
-    CompilerChiInput, CompilerInvocationHost, CompilerStatusCode, CompilerTargetArchitecture,
-    CompilerTargetEnvironment, CompilerTargetOperatingSystem,
-};
 
 fn omega_binary() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_omega"))
@@ -387,61 +378,14 @@ fn build_chi_byte_ops_wire_module(match_bias: u64, xor_key_mask: u8) -> Vec<u8> 
     encode_chi(storage.view()).expect("encode byte_ops Chi wire bytes")
 }
 
-fn host_compiler_target() -> CompilerTargetEnvironment {
-    match TargetProfile::host() {
-        TargetProfile::LinuxX64 => CompilerTargetEnvironment {
-            architecture: CompilerTargetArchitecture::X86_64,
-            operating_system: CompilerTargetOperatingSystem::Linux,
-        },
-        TargetProfile::LinuxArm64 => CompilerTargetEnvironment {
-            architecture: CompilerTargetArchitecture::Arm64,
-            operating_system: CompilerTargetOperatingSystem::Linux,
-        },
-        TargetProfile::MacosArm64 => CompilerTargetEnvironment {
-            architecture: CompilerTargetArchitecture::Arm64,
-            operating_system: CompilerTargetOperatingSystem::MacOs,
-        },
-        TargetProfile::MacosX64 => CompilerTargetEnvironment {
-            architecture: CompilerTargetArchitecture::X86_64,
-            operating_system: CompilerTargetOperatingSystem::MacOs,
-        },
-        TargetProfile::WindowsX64 => CompilerTargetEnvironment {
-            architecture: CompilerTargetArchitecture::X86_64,
-            operating_system: CompilerTargetOperatingSystem::Windows,
-        },
-        TargetProfile::WindowsArm64 => CompilerTargetEnvironment {
-            architecture: CompilerTargetArchitecture::Arm64,
-            operating_system: CompilerTargetOperatingSystem::Windows,
-        },
-        TargetProfile::UefiX64
-        | TargetProfile::CrossPlatformCli
-        | TargetProfile::LocalUnchecked
-        | TargetProfile::AlphaBootstrap
-        | TargetProfile::Wasm32Wasi
-        | TargetProfile::Wasm32Freestanding
-        | TargetProfile::Wasm32WasiP2
-        | TargetProfile::Wasm64Wasi
-        | TargetProfile::Wasm64Freestanding
-        | TargetProfile::LinuxRiscv64
-        | TargetProfile::IosArm64
-        | TargetProfile::IosArm64Simulator => {
-            panic!(
-                "unsupported host target profile: {:?}",
-                TargetProfile::host()
-            )
-        }
-    }
-}
-
 #[test]
-fn omega_chi_cli_is_removed_and_in_process_compiler_library_compiles_provider() {
-    let scratch =
-        TemporaryDirectory::create("omega-chi-in-process-library", false).expect("scratch");
+fn omega_chi_cli_is_removed() {
+    let scratch = TemporaryDirectory::create("omega-chi-cli-removed", false).expect("scratch");
     let chi_path = scratch.path().join("byte_ops.chi");
     let chi_wire = build_chi_byte_ops_wire_module(0, 0);
     fs::write(&chi_path, &chi_wire).unwrap();
 
-    // 1. Removed ad-hoc `omega chi` CLI command MUST be rejected.
+    // Removed ad-hoc `omega chi` CLI command MUST be rejected.
     let cli_reject = run_omega(
         scratch.path(),
         &["chi", "admit", chi_path.to_str().unwrap()],
@@ -451,89 +395,6 @@ fn omega_chi_cli_is_removed_and_in_process_compiler_library_compiles_provider() 
         "removed `omega chi` CLI command MUST be rejected:\n{}",
         format_output(&cli_reject)
     );
-
-    // 2. Direct in-process `ToolchainCompilerInvocationHost` library compilation.
-    let host = ToolchainCompilerInvocationHost::new();
-    let target_env = host_compiler_target();
-    let session = host.open_session(target_env);
-    assert!(session > 0, "open_session must return nonzero token");
-
-    let admit = host.admit_chi_bytes(session, target_env, &chi_wire);
-    assert_eq!(admit.status, CompilerStatusCode::Succeeded);
-
-    let psi = host.compile_chi_to_psi(
-        session,
-        target_env,
-        CompilerChiInput::WireBytes(&chi_wire),
-        true,
-    );
-    assert_eq!(psi.status, CompilerStatusCode::Succeeded);
-    assert!(psi.output_bytes.starts_with(b"PSITERM\0"));
-
-    let native = host.compile_chi_to_native(
-        session,
-        target_env,
-        CompilerChiInput::WireBytes(&chi_wire),
-        true,
-    );
-    assert_eq!(native.status, CompilerStatusCode::Succeeded);
-    assert!(!native.output_bytes.is_empty());
-
-    let provider = host.compile_chi_to_provider(
-        session,
-        target_env,
-        CompilerChiInput::WireBytes(&chi_wire),
-        true,
-    );
-    assert_eq!(provider.status, CompilerStatusCode::Succeeded);
-    assert!(provider.description_bytes.starts_with(b"OMGCMPD\0"));
-
-    let (verified_desc, _artifact) =
-        decode_component_description_with_artifact(&provider.description_bytes)
-            .expect("OMGCMPD description must verify");
-    assert!(verified_desc.realization_identity.is_some());
-
-    let host_profile = TargetProfile::host();
-    let decoded = decode_self_contained_native_image(host_profile, &provider.native_bytes)
-        .expect("self-contained native provider image must decode");
-    let expected_find = if matches!(
-        host_profile,
-        TargetProfile::MacosArm64 | TargetProfile::MacosX64
-    ) {
-        "_find_byte"
-    } else {
-        "find_byte"
-    };
-    let expected_xor = if matches!(
-        host_profile,
-        TargetProfile::MacosArm64 | TargetProfile::MacosX64
-    ) {
-        "_xor_bytes"
-    } else {
-        "xor_bytes"
-    };
-    assert!(
-        decoded.find_export(expected_find).is_some(),
-        "expected public export `{expected_find}`"
-    );
-    assert!(
-        decoded.find_export(expected_xor).is_some(),
-        "expected public export `{expected_xor}`"
-    );
-    assert!(
-        decoded.find_export("find_byte_loop").is_none()
-            && decoded.find_export("_find_byte_loop").is_none(),
-        "private helper `find_byte_loop` must never be exported"
-    );
-
-    // 3. Fail-closed negative twin: corrupted CHI0 bytes fail admission.
-    let bad = host.compile_chi_to_provider(
-        session,
-        target_env,
-        CompilerChiInput::WireBytes(b"NOT_CHI_WIRE_BYTES"),
-        true,
-    );
-    assert_eq!(bad.status, CompilerStatusCode::AdmissionRefused);
 }
 
 #[cfg(target_os = "linux")]
@@ -571,28 +432,26 @@ fn standalone_native_binary_jits_chi_byte_slice_scanner_with_zero_unsafe() {
     fs::write(&v1_chi_path, build_chi_byte_ops_wire_module(0, 0)).unwrap();
     fs::write(&v2_chi_path, build_chi_byte_ops_wire_module(1000, 0x55)).unwrap();
 
-    // Build a standalone native Omega application with ZERO `Unsafe`, ZERO `dlopen`,
-    // and ZERO subprocesses: it calls `{omega}/compiler/compiler.omg::CompilerInvocation`
-    // directly in-process via `libomega_compiler.so`.
+    // Build a single self-contained native Omega application with ZERO `Unsafe`,
+    // ZERO `dlopen`, ZERO subprocesses, ZERO `CompilerInvocation`, and ZERO
+    // `libomega_compiler.so`: it imports the pure-Omega compiler directly via
+    // `Source::Bundled { name: "compiler" }` under `OsPageMemory` reach only.
     let app_dir = scratch.path().join("native_jit_app");
     fs::create_dir_all(&app_dir).unwrap();
 
     let build_source = r#"use main.omg as app;
 use {omega}/build/dependency.omg;
-use {omega}/compiler/compiler.omg as compiler;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/process/process_exit.omg as proc_exit;
-use {system}/provider/compiler_invocation.omg as compiler_host;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Application { name: "native_chi_jit_runner" };
-    let allowed: [BoundaryServiceReference; 7] = [
+    let allowed: [BoundaryServiceReference; 6] = [
         Build::service::<|proc_exit|::ProcessExit>(builder),
         Build::service::<|vm|::OsPageMemory>(builder),
-        Build::service::<|compiler|::CompilerInvocation>(builder),
         Build::service::<|fs_auth|::FilesystemContentRead>(builder),
         Build::service::<|fs_auth|::FilesystemContentWrite>(builder),
         Build::service::<|fs_auth|::FilesystemMetadataMutation>(builder),
@@ -600,12 +459,11 @@ machine build(
     ];
     let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
     _ = |dependency|::add(builder, system, @allowed[..]);
-    Build::select_provider::<|compiler|::CompilerInvocation, |compiler_host|::NativeCompilerInvocation>(builder, linux_x86_64);
-    Build::select_provider::<|compiler|::CompilerInvocation, |compiler_host|::NativeCompilerInvocation>(builder, linux_arm64);
-    Build::select_provider::<|compiler|::CompilerInvocation, |compiler_host|::NativeCompilerInvocation>(builder, macos_arm64);
-    Build::select_provider::<|compiler|::CompilerInvocation, |compiler_host|::NativeCompilerInvocation>(builder, macos_x86_64);
-    Build::select_provider::<|compiler|::CompilerInvocation, |compiler_host|::NativeCompilerInvocation>(builder, windows_x86_64);
-    Build::select_provider::<|compiler|::CompilerInvocation, |compiler_host|::NativeCompilerInvocation>(builder, windows_arm64);
+    let vm_only: [BoundaryServiceReference; 1] = [
+        Build::service::<|vm|::OsPageMemory>(builder)
+    ];
+    let compiler: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "compiler" });
+    _ = |dependency|::add(builder, compiler, @vm_only[..]);
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
@@ -619,8 +477,8 @@ machine build(
     let v2_chi_lit = v2_chi_path.to_str().unwrap();
 
     let main_source = format!(
-        r#"use {{omega}}/compiler/chi.omg as chi;
-use {{omega}}/compiler/compiler.omg as compiler;
+        r#"use {{compiler}}/compiler.omg as compiler;
+use {{omega}}/compiler/chi.omg as chi;
 use {{omega}}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {{omega}}/language/core/process/process_exit.omg as proc_exit;
 use {{omega}}/language/core/types/never.omg;
@@ -691,7 +549,6 @@ public machine main()
     terminates?
     reaches |proc_exit|::ProcessExit
         + |vm|::OsPageMemory
-        + |compiler|::CompilerInvocation
         + |fs_auth|::FilesystemContentRead
         + |fs_auth|::FilesystemContentWrite
         + |fs_auth|::FilesystemMetadataMutation
@@ -705,16 +562,12 @@ public machine main()
     mutable diag_records: [|compiler|::CompileDiagnostic; 4];
     mutable diag_text: [u8; 1024];
 
-    // 1. Open in-process compiler session via `libomega_compiler.so` (zero subprocess!).
+    // 1. Open in-process pure-Omega compiler session (zero shared library, zero subprocess!).
     let host_target: |compiler|::TargetEnvironment = |compiler|::TargetEnvironment {{
         architecture: |compiler|::TargetArchitecture::{compiler_arch},
         operating_system: |compiler|::TargetOperatingSystem::Linux
     }};
     let session: |compiler|::CompilerSession = |compiler|::open_session(host_target);
-    match session.session_token > 0u64 {{
-        true -> {{}},
-        false -> {{ fail_with(1i32); }}
-    }};
 
     // 2. Fail-closed in-process admission check on corrupted Chi wire bytes.
     let bad_chi: [u8; 8] = [0x4eu8, 0x4fu8, 0x54u8, 0x5fu8, 0x43u8, 0x48u8, 0x49u8, 0x30u8];
@@ -949,6 +802,8 @@ public machine main()
         &app_dir,
         &[
             "build",
+            "--target",
+            target_name,
             "--build-dir",
             build_dir.to_str().unwrap(),
             "build.omg",
@@ -961,10 +816,8 @@ public machine main()
     );
     let build_stderr = String::from_utf8_lossy(&build_out.stderr);
     assert!(
-        !build_stderr.contains("native_image.omg")
-            && !build_stderr.contains("native_call.omg")
-            && !build_stderr.contains("compiler_invocation.omg"),
-        "expected warning-free compilation of provider/compiler runtime modules, got:\n{}",
+        !build_stderr.contains("native_image.omg") && !build_stderr.contains("native_call.omg"),
+        "expected warning-free compilation of provider runtime modules, got:\n{}",
         build_stderr
     );
 
@@ -975,19 +828,20 @@ public machine main()
         exe_path.display()
     );
 
-    let lib_dir = omega_binary()
-        .parent()
-        .expect("omega binary parent directory")
-        .to_path_buf();
-    let lib_path = lib_dir.join("libomega_compiler.so");
+    // Verify zero `libomega_compiler` dynamic linkage!
+    let ldd_out = Command::new("ldd")
+        .arg(&exe_path)
+        .output()
+        .expect("run ldd on standalone native Chi JIT binary");
+    let ldd_text = String::from_utf8_lossy(&ldd_out.stdout);
     assert!(
-        lib_path.is_file(),
-        "expected built in-process compiler library at {} (build with `cargo build --release -p omega-compiler-cabi`)",
-        lib_path.display()
+        !ldd_text.contains("libomega_compiler"),
+        "standalone native Chi JIT binary must NOT link libomega_compiler.so:\n{ldd_text}"
     );
 
+    // Run directly with ZERO `LD_LIBRARY_PATH`!
     let run_out = Command::new(&exe_path)
-        .env("LD_LIBRARY_PATH", &lib_dir)
+        .env_remove("LD_LIBRARY_PATH")
         .output()
         .expect("execute standalone native Chi JIT binary");
     assert!(

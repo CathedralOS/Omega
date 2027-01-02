@@ -1,10 +1,11 @@
 use virtual_memory/virtual_memory.omg;
-use {omega}/language/core/collections/slice.omg as slices;
 use {omega}/language/core/cryptography/blake3_portable.omg as blake3;
 use {omega}/language/core/memory/backing.omg;
 use {omega}/language/core/memory/each.omg;
 use {omega}/language/core/memory/region.omg;
 use {omega}/language/core/memory/resident.omg;
+
+const MAPPED_HASH_CHUNK_BYTES: u64 = 0x400u64;
 
 public data MappedHashResult [copy] {
     case Ok(digest: [u8; 32]);
@@ -59,6 +60,34 @@ public machine write_mapped_bytes(
     outcome
 }
 
+machine copy_mapped_bytes_loop(
+    source_bytes: @[u8],
+    destination_bytes: @mutable [u8],
+    byte_index: u64
+)
+    requires byte_index <= source_bytes.length && source_bytes.length <= destination_bytes.length
+    terminates by source_bytes.length - byte_index
+    reaches none
+{
+    transition byte_index < source_bytes.length {
+        false -> {},
+        true -> copy_mapped_bytes_step(source_bytes, destination_bytes, byte_index)
+    }
+
+    machine copy_mapped_bytes_step(
+        source_bytes: @[u8],
+        destination_bytes: @mutable [u8],
+        byte_index: u64
+    )
+        requires byte_index < source_bytes.length && source_bytes.length <= destination_bytes.length
+        terminates by source_bytes.length - byte_index
+        reaches none
+    {
+        destination_bytes[byte_index] = source_bytes[byte_index];
+        copy_mapped_bytes_loop(source_bytes, destination_bytes, byte_index + 1u64)
+    }
+}
+
 machine copy_into_mapping(
     mapping: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::ZeroFilled, |virtual_memory|::OsPageTicket>,
     image_bytes: @[u8]
@@ -68,7 +97,13 @@ machine copy_into_mapping(
     let { base, length as granted_length, region as rw_region, ticket } = move mapping;
     mutable live: |each|::EachAt<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::Access::ReadWrite, u8, base> in |resident|::Resident::Live<|resident|::Movable>, base, 1u64, 0u64, granted_length> in |each|::EachAt::Custody = |resident|::adopt_zeroed::<|region|::ActiveVirtual, |region|::Access::ReadWrite, u8, base, 1u64, granted_length, granted_length>(move rw_region);
     let destination: @mutable [u8] = |resident|::borrow_slice_mut::<u8, base, 1u64, granted_length>(base, granted_length, @mutable live);
-    let copied: bool8 = |slices|::copy_bytes_range(image_bytes, destination, 0u64, 0u64, image_bytes.length);
+    let copied: bool8 = match image_bytes.length <= destination.length {
+        false -> false,
+        true -> {
+            copy_mapped_bytes_loop(image_bytes, destination, 0u64);
+            true
+        }
+    };
     let vacated: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::UnknownFill, base, granted_length> in |region|::Region::Backed & |region|::Region::Vacant = |resident|::retire_plain::<|region|::ActiveVirtual, |region|::Access::ReadWrite, |resident|::Movable, u8, base, 1u64, granted_length, granted_length>(move live);
     let _raw: |virtual_memory|::RawMapping = |virtual_memory|::discard_mapping(|backing|::AcquiredRegion {
         base: base,
@@ -101,6 +136,79 @@ public machine hash_mapped_bytes(
     outcome
 }
 
+machine copy_mapped_chunk(
+    mapped_slice: @[u8],
+    chunk_buffer: @mutable [u8],
+    base_offset: u64,
+    chunk_length: u64,
+    chunk_index: u64
+)
+    requires chunk_index <= chunk_length
+        && chunk_length <= chunk_buffer.length
+        && base_offset <= mapped_slice.length
+        && chunk_length <= mapped_slice.length - base_offset
+    terminates by chunk_length - chunk_index
+    reaches none
+{
+    transition chunk_index < chunk_length {
+        false -> {},
+        true -> copy_mapped_chunk_step(mapped_slice, chunk_buffer, base_offset, chunk_length, chunk_index)
+    }
+
+    machine copy_mapped_chunk_step(
+        mapped_slice: @[u8],
+        chunk_buffer: @mutable [u8],
+        base_offset: u64,
+        chunk_length: u64,
+        chunk_index: u64
+    )
+        requires chunk_index < chunk_length
+            && chunk_length <= chunk_buffer.length
+            && base_offset <= mapped_slice.length
+            && chunk_length <= mapped_slice.length - base_offset
+        terminates by chunk_length - chunk_index
+        reaches none
+    {
+        chunk_buffer[chunk_index] = mapped_slice[base_offset + chunk_index];
+        copy_mapped_chunk(mapped_slice, chunk_buffer, base_offset, chunk_length, chunk_index + 1u64)
+    }
+}
+
+machine hash_mapped_chunks(
+    hasher: @mutable |blake3|::Hasher,
+    mapped_slice: @[u8],
+    byte_offset: u64
+)
+    requires byte_offset <= mapped_slice.length
+    terminates by mapped_slice.length - byte_offset
+    reaches none
+{
+    transition byte_offset < mapped_slice.length {
+        false -> {},
+        true -> hash_mapped_chunks_step(hasher, mapped_slice, byte_offset)
+    }
+
+    machine hash_mapped_chunks_step(
+        hasher: @mutable |blake3|::Hasher,
+        mapped_slice: @[u8],
+        byte_offset: u64
+    )
+        requires byte_offset < mapped_slice.length
+        terminates by mapped_slice.length - byte_offset
+        reaches none
+    {
+        let remaining_bytes: u64 = mapped_slice.length - byte_offset;
+        let chunk_length: u64 = match remaining_bytes < MAPPED_HASH_CHUNK_BYTES {
+            true -> remaining_bytes,
+            false -> MAPPED_HASH_CHUNK_BYTES
+        };
+        mutable chunk_buffer: [u8; 1024];
+        copy_mapped_chunk(mapped_slice, @mutable chunk_buffer[..], byte_offset, chunk_length, 0u64);
+        |blake3|::update_span(hasher, @chunk_buffer[..], 0u64, chunk_length);
+        hash_mapped_chunks(hasher, mapped_slice, byte_offset + chunk_length)
+    }
+}
+
 machine hash_readonly_mapping(
     mapping: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::Access::ReadWrite, |region|::ZeroFilled, |virtual_memory|::OsPageTicket>
 ) -> MappedHashResult
@@ -114,7 +222,9 @@ machine hash_readonly_mapping(
         granted_length,
         @live
     );
-    let digest: [u8; 32] = |blake3|::hash_slice(mapped_slice);
+    mutable hasher: |blake3|::Hasher = |blake3|::init();
+    hash_mapped_chunks(@mutable hasher, mapped_slice, 0u64);
+    let digest: [u8; 32] = |blake3|::finalize(@hasher);
     let vacated: |region|::Region<|region|::ActiveVirtual, |region|::Access::ReadOnly, |region|::UnknownFill, base, granted_length> in |region|::Region::Backed & |region|::Region::Vacant = |resident|::retire_plain::<|region|::ActiveVirtual, |region|::Access::ReadOnly, |resident|::Movable, u8, base, 1u64, granted_length, granted_length>(move live);
     let _raw: |virtual_memory|::RawMapping = |virtual_memory|::discard_readonly_mapping(|backing|::AcquiredRegion {
         base: base,

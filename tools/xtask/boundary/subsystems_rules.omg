@@ -5,14 +5,14 @@ use support.omg;
 use {xtask_shared}/byte_buffer.omg;
 
 public const RULE_COUNT: u64 = 21u64;
-public const TOTAL_SUBSYSTEM_RULES: u64 = 31u64;
+public const TOTAL_SUBSYSTEM_RULES: u64 = 32u64;
 
 public machine subsystem_rule_owner(
     rule_index: u64
 ) -> @[u8]
     reaches none
 {
-    let owners: [@[u8]; 31] = [
+    let owners: [@[u8]; 32] = [
         "source/subsystems/compiler/facade",
         "source/subsystems/compiler/build",
         "source/subsystems/source",
@@ -43,7 +43,8 @@ public machine subsystem_rule_owner(
         "source/subsystems/interpreter",
         "source/subsystems/package-manager",
         "source/subsystems/compiler/chi/internal",
-        "source/subsystems/compiler/chi"
+        "source/subsystems/compiler/chi",
+        "source/subsystems/compiler/library"
     ];
     transition rule_index < TOTAL_SUBSYSTEM_RULES {
         true -> owners[rule_index],
@@ -67,7 +68,7 @@ public machine subsystem_rule_reason(
 ) -> @[u8]
     reaches none
 {
-    let reasons: [@[u8]; 31] = [
+    let reasons: [@[u8]; 32] = [
         "the compiler facade orchestrates build planning, Psi inspection, and native compilation without depending on the interpreter or package manager",
         "Build may depend on Build packages, foundation data and declared input contracts",
         "omega_source must not depend on compiler, interpreter, or package-manager subsystems",
@@ -98,7 +99,8 @@ public machine subsystem_rule_reason(
         "omega_interpreter must not depend on omega_source, compiler_source_to_chi, compiler_chi_to_psi, or compiler_psi_to_code",
         "omega_package_manager must not depend on compiler pipelines or interpreter",
         "compiler_chi_internal must stay wire-free and independent of public compiler_chi and compiler stages",
-        "portable Chi IR, admission, and wire packages must not depend on omega_source, source-to-chi, chi-to-psi, psi-to-code, or interpreter"
+        "portable Chi IR, admission, and wire packages must not depend on omega_source, source-to-chi, chi-to-psi, psi-to-code, or interpreter",
+        "the bundled pure-Omega compiler library composes Chi admission, Chi-to-Psi checking, and canonical native shared emission without depending on frontend source parsing, interpreter, or package manager"
     ];
     transition rule_index < TOTAL_SUBSYSTEM_RULES {
         true -> reasons[rule_index],
@@ -112,7 +114,7 @@ public machine subsystem_rule_allows(
 ) -> bool8
     reaches none
 {
-    let allowed_tables: [@[u8]; 31] = [
+    let allowed_tables: [@[u8]; 32] = [
         "|omega|system|wire|omega_arena|compiler_build_manifest_planner|build_inputs|psi_artifact_codec|psi_artifact_wire|psi_publication_records|backend_target|native_driver_saved_psi_to_native|",
         "|omega|system|wire|omega_arena|omega_record_storage|omega_source_text|compiler_foundation|bounded_process_capture_and_syscalls|",
         "|omega|omega_source_text|wire|",
@@ -143,7 +145,8 @@ public machine subsystem_rule_allows(
         "|omega|system|wire|compiler_foundation|compiler_psi|omega_bignum|interpreter_byte_sequences|interpreter_memory_extents|interpreter_storage_access|interpreter_host_numerics|interpreter_numeric_imports|interpreter_atomics_and_call_args|",
         "|omega|system|wire|omega_arena|compiler_foundation|omega_source|package_manager_local_capture_policy_and_identity|package_manager_lockfile_primitives|package_manager_review_build_session|package_manager_review_candidate|package_manager_review_compare|package_manager_review_inspect|package_manager_subject_text_framing|package_manager_transaction_review_and_state|package_review_decision|pm_candidate_review_and_roster|pm_dependency_declarations_edit|pm_dependency_graph_reconcile|pm_lockfile_compilation_text|pm_lockfile_decisions|pm_lockfile_target_and_acceptance|pm_lockfile_text_and_framing|pm_publication_transaction|pm_review_document_and_report|review_evidence|source_acquisition_selection|",
         "|omega|",
-        "|omega|system|wire|"
+        "|omega|system|wire|",
+        "|omega|system|compiler_chi|compiler_chi_to_psi|canonical_native_pipeline|backend_target|"
     ];
     transition rule_index < TOTAL_SUBSYSTEM_RULES {
         true -> |support|::pipe_contains(allowed_tables[rule_index], package_name),

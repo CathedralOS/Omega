@@ -4,7 +4,6 @@ use audio/bindings.omg as audio_bindings;
 use window/desktop_bindings.omg as desktop_services;
 use loader/bindings.omg as image_loader;
 use executable_installation/bindings.omg as executable_installation_bindings;
-use provider/compiler_bindings.omg;
 use executable_installation/executable_installation.omg as executable_installation_api;
 use executable_installation/native_call.omg as executable_installation_native_call;
 use executable_installation/platforms/alpha_bootstrap/executable_memory.omg as alpha_executable_memory_impl;
@@ -92,7 +91,6 @@ machine build<'selection>(
     |window_providers|::configure(builder);
     |image_loader|::configure(builder);
     |executable_installation_bindings|::configure(builder);
-    |compiler_bindings|::configure(builder);
     |file_mappings|::configure(builder);
     |directory_changes|::configure(builder);
     configure_bootstrap(builder);

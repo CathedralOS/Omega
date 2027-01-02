@@ -661,12 +661,7 @@ impl<'operation> BuildSourceAcquisitions<'operation> {
             DependencySourceRequest::Path { location, .. }
                 if let SourceLineage::Bundled { library, directory } = requester.lineage =>
             {
-                let catalog = self
-                    .bundled
-                    .as_ref()
-                    .ok_or("bundled source has no installed package catalog")?;
-                let name = catalog.relative_name(library, directory, location)?;
-                self.acquire_bundled(&name, requester.limits)?
+                self.acquire_bundled_relative(library, directory, location, requester.limits)?
             }
             DependencySourceRequest::Path { location, .. } => {
                 if let SourceLineage::ExternalLocal(lineage) = requester.lineage {
@@ -1392,11 +1387,18 @@ impl AcquiredBuildSource {
                 return Err("a workspace declaration does not name a Product source owner".into());
             }
         };
+        let is_transitive_bundled_compiler_member = matches!(
+            &self.lineage,
+            SourceLineage::Bundled { directory, .. }
+                if super::bundled::is_bundled_compiler_source_directory(directory.as_str())
+                    && directory.as_str() != super::bundled::BUNDLED_COMPILER_PACKAGE_DIRECTORY
+        );
         if let PackageRootSourceRequest::Bundled { name: requested } = &self.root_request
             && (!matches!(
                 declaration,
                 package_compilation::build_declarations::BuildDeclaration::Package(_)
-            ) || name.as_str() != requested.as_str())
+            ) || (!is_transitive_bundled_compiler_member
+                && name.as_str() != requested.as_str()))
         {
             return Err(format!(
                 "bundled package requested as {} must return a Package with that name; its Build declared {}",
