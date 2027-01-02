@@ -40,6 +40,7 @@ machine packed_timing_form(
     let admitted: bool8 = |timing|::packed_integer_allowed(
         row.opcode == |forms|::OP_PACKED_INTEGER_UNARY,
         row.opcode == |forms|::OP_PACKED_INTEGER_BINARY,
+        row.opcode == |forms|::OP_PACKED_INTEGER_TERNARY,
         selector
     );
     let valid: bool8 = admitted && row.register_class == |selected|::SEL_REG_CLASS_VEC128 && |forms|::valid_packed_selector(
@@ -59,6 +60,7 @@ machine timing_form(
     let outcome: |timing|::TimingForm = match row.opcode {
         |forms|::OP_PACKED_INTEGER_UNARY -> packed_timing_form(row),
         |forms|::OP_PACKED_INTEGER_BINARY -> packed_timing_form(row),
+        |forms|::OP_PACKED_INTEGER_TERNARY -> packed_timing_form(row),
         |forms|::OP_MOV_IMM64 -> |timing|::TimingForm::Move,
         |forms|::OP_COPY_I64 -> |timing|::TimingForm::Move,
         |forms|::OP_ZEXT_U8 -> |timing|::TimingForm::Move,

@@ -761,6 +761,7 @@ machine lower_operation_entry(
                             && !source_operation.packed_result_secret)) && (!source_operation.packed_result_secret || |timing|::packed_integer_allowed(
                             operation_kind == |abstract_ir|::ADMIT_OP_PACKED_INTEGER_UNARY,
                             operation_kind == |abstract_ir|::ADMIT_OP_PACKED_INTEGER_BINARY,
+                            operation_kind == |abstract_ir|::ADMIT_OP_PACKED_INTEGER_TERNARY,
                             source_operation.auxiliary_kind
                         )) && source_operation.psi_operation != 0u64 && source_operation.obligation == 0u64 && source_operation.overflow_policy == 0u8
                             && !source_operation.has_immediate && !source_operation.immediate_negative && source_operation.call_target_id == 0u64

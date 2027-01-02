@@ -1267,6 +1267,16 @@ pub(super) fn bind_definition_constants(
         let TypeParameterKind::Const { type_reference } = parameter.kind else {
             continue;
         };
+        if let Some(ty) = context.type_reference_type(type_reference)
+            && let Some(row) = context.typed.type_pool.row(ty)
+            && row.kind == typed_trees::side_table::TypeKind::Data
+            && context.resolved.intrinsic(row.data_first)
+                == Some(symbol_resolved_trees::side_table::IntrinsicDeclaration::Secrecy)
+        {
+            // Secrecy modality parameters (`const S: Secrecy`) are compile-time
+            // type classifications that are erased in contract propositions.
+            continue;
+        }
         let argument = arguments.get(index).ok_or_else(invalid)?;
         let integer = context
             .type_reference_type(type_reference)

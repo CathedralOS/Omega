@@ -868,3 +868,172 @@ public machine release_secret(
         assert_eq!(actual, expected_reach, "{heading}\n{row}");
     }
 }
+
+#[test]
+fn generic_secrecy_mathematical_definitions_verify_for_public_and_secret() {
+    let main_source = r#"use {omega}/language/core/secret.omg as secret;
+
+public data Pair<const S: |secret|::Secrecy> [copy]
+    requires self.a < 1000u64 && self.b < 1000u64
+{
+    a: |secret|::Classified<u64, S>;
+    b: |secret|::Classified<u64, S>;
+}
+
+let in_half<const S: |secret|::Secrecy>(x: Pair<S>): bool =
+    embed(x.a) < 500 && embed(x.b) < 500;
+
+let valid_pair<const S: |secret|::Secrecy>(x: Pair<S>): bool =
+    in_half::<S>(x);
+
+public machine add_pair<const S: |secret|::Secrecy>(
+    x: Pair<S>,
+    y: Pair<S>
+) -> Pair<S>
+    requires valid_pair::<S>(x) && valid_pair::<S>(y)
+    ensures embed(result.a) == embed(x.a) + embed(y.a)
+    reaches none
+{
+    Pair::<S> { a: x.a + y.a, b: x.b + y.b }
+}
+
+public machine main()
+    reaches |secret|::Declassification
+    crashes? Trap
+{
+    let p1: Pair<|secret|::Secrecy::Public> = Pair::<|secret|::Secrecy::Public> { a: 10u64, b: 20u64 };
+    let p2: Pair<|secret|::Secrecy::Public> = add_pair::<|secret|::Secrecy::Public>(p1, p1);
+    let s1: Pair<|secret|::Secrecy::Secret> = Pair::<|secret|::Secrecy::Secret> {
+        a: 15u64 as |secret|::Secret<u64>,
+        b: 25u64 as |secret|::Secret<u64>
+    };
+    let s2: Pair<|secret|::Secrecy::Secret> = add_pair::<|secret|::Secrecy::Secret>(s1, s1);
+    let s2a: u64 = |secret|::declassify(s2.a);
+    transition p2.a == 20u64 && s2a == 30u64 {
+        true -> {},
+        false -> { crash Trap; }
+    }
+}
+"#;
+    let build_source = build_manifest::hosted_application_manifest(
+        "secrecy_math_const_poly",
+        "|app|::main",
+        &["linux_x86_64"],
+        &[],
+        &[],
+        &[],
+        "",
+    );
+    let workspace = project::stage(
+        "secrecy-math-const-poly",
+        &[("main.omg", main_source), ("build.omg", &build_source)],
+    );
+    project::assert_omega_succeeds(
+        workspace.path(),
+        &[
+            "--check",
+            "--verify",
+            "--target",
+            "linux_x86_64",
+            "build.omg",
+        ],
+    );
+    project::assert_omega_succeeds(
+        workspace.path(),
+        &["run", "--target", "linux_x86_64", "build.omg"],
+    );
+}
+
+#[test]
+fn secret_packed_crypto_clmul_builds_with_every_validator_on_x86_and_arm64() {
+    let main_source = r#"use {omega}/language/core/secret.omg as secret;
+use {omega}/language/core/hardware/x86_64.omg as x86;
+use {omega}/language/core/hardware/aarch64.omg as arm;
+
+asm machine clmul_step_secret(
+    destination: @write [|secret|::Secret<u8>; 16],
+    left: @[|secret|::Secret<u8>; 16],
+    right: @[|secret|::Secret<u8>; 16]
+)
+    crashes? Trap(|x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Pclmulqdq))
+        || (|arm|::cpu_supports(|arm|::Feature::Neon) && !|arm|::cpu_supports(|arm|::Feature::Pmull))
+    reaches none
+{
+    vclmul_step $destination, left, right;
+    ret;
+}
+
+public machine main()
+    crashes? Trap
+    reaches |secret|::Declassification
+{
+    let a_pub: [u8; 16] = [3u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 5u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    let b_pub: [u8; 16] = [7u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 11u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    let a: [|secret|::Secret<u8>; 16] = a_pub as [|secret|::Secret<u8>; 16];
+    let b: [|secret|::Secret<u8>; 16] = b_pub as [|secret|::Secret<u8>; 16];
+    let out: [|secret|::Secret<u8>; 16];
+    clmul_step_secret(@write out, @a, @b);
+    let b0: u8 = |secret|::declassify(out[0u64]);
+    transition b0 == 46u8 {
+        true -> {},
+        false -> { crash Trap; }
+    }
+}
+"#;
+    let build_source = r#"use {omega}/language/core/hardware/x86_64.omg as x86;
+use {omega}/language/core/hardware/aarch64.omg as arm;
+use main.omg as app;
+
+machine build(
+    plan: @mutable BuildPlan
+) {
+    plan.product = BuildProduct::Application { name: "secret_clmul" };
+    plan.cpu_features.linux_x86_64[0] = CpuFeatureSetting::<|x86|::Feature>::Set {
+        feature: |x86|::Feature::Pclmulqdq,
+        policy: CpuFeaturePolicy::Guaranteed
+    };
+    plan.cpu_features.linux_arm64[0] = CpuFeatureSetting::<|arm|::Feature>::Set {
+        feature: |arm|::Feature::Pmull,
+        policy: CpuFeaturePolicy::Guaranteed
+    };
+    plan.cpu_features.linux_arm64[1] = CpuFeatureSetting::<|arm|::Feature>::Set {
+        feature: |arm|::Feature::Dit,
+        policy: CpuFeaturePolicy::Guaranteed
+    };
+    plan.cpu_features.linux_arm64[2] = CpuFeatureSetting::<|arm|::Feature>::Set {
+        feature: |arm|::Feature::Sb,
+        policy: CpuFeaturePolicy::Guaranteed
+    };
+    Build::bind(plan, linux_x86_64::ProgramEntry, |app|::main);
+    Build::bind(plan, linux_arm64::ProgramEntry, |app|::main);
+}
+"#;
+    let workspace = project::stage(
+        "secret-packed-crypto-clmul",
+        &[("main.omg", main_source), ("build.omg", build_source)],
+    );
+    project::assert_omega_succeeds(
+        workspace.path(),
+        &[
+            "build",
+            "--target",
+            "linux_x86_64",
+            "--every-validator",
+            "--build-dir",
+            "out_x64",
+            "build.omg",
+        ],
+    );
+    project::assert_omega_succeeds(
+        workspace.path(),
+        &[
+            "build",
+            "--target",
+            "linux_arm64",
+            "--every-validator",
+            "--build-dir",
+            "out_a64",
+            "build.omg",
+        ],
+    );
+}

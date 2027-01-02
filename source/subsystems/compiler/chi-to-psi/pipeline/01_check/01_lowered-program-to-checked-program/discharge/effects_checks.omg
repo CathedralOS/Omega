@@ -2790,6 +2790,7 @@ machine packed_flow(
     let kind: u8 = match tag {
         143u8 -> |secret_flow|::PACKED_INTEGER_UNARY,
         142u8 -> |secret_flow|::PACKED_INTEGER_BINARY,
+        156u8 -> |secret_flow|::PACKED_INTEGER_TERNARY,
         _ -> 0u8
     };
     let args: @[u32] = |dynamic_buffer|::as_slice::<u32>(@program.args);

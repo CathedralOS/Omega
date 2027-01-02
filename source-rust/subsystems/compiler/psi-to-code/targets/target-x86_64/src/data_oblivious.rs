@@ -303,6 +303,11 @@ pub fn check_x86_64_doit_instruction(
         | Kind::PackedShiftLeftBytesU8x16Reg { .. }
         | Kind::PackedShiftRightBytesU8x16Reg { .. }
         | Kind::PackedShuffleU32x4Reg { .. }
+        | Kind::PackedClmulStepU64x2Reg
+        | Kind::PackedClmulProductU64x2Reg { .. }
+        | Kind::PackedUnaryRoundReg { .. }
+        | Kind::PackedBinaryRoundReg { .. }
+        | Kind::PackedTernaryRoundReg { .. }
         | Kind::PackedCopy128Reg
         | Kind::PackedFromGpr64ZeroExtend
         | Kind::PackedFromGpr64Pair

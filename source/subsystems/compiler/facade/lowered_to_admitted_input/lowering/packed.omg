@@ -516,7 +516,7 @@ public machine lower_packed_operation(
             let lanes: u8 = |lowered_types|::packed_lanes(@lowered.types.pool, instruction.type_id, false);
             let secret: bool8 = lanes == |lowered_types|::SECRET_LANES;
             // Check the authored operation before any split, copy or expansion.
-            let allowed: bool8 = |timing|::packed_integer_allowed(wire_tag == 143u8, wire_tag == 142u8, selector);
+            let allowed: bool8 = |timing|::packed_integer_allowed(wire_tag == 143u8, wire_tag == 142u8, wire_tag == 156u8, selector);
             match {
                 !secret && (left.secret || right.secret || third.secret) -> |bridge_tables|::BRIDGE_ERR_INVALID_OPERAND,
                 secret && (!allowed || layout.byte_size != 16u64 || (tables.target_arch != |abstract_ir|::TARGET_ARCH_AARCH64 && tables.target_arch != |abstract_ir|::TARGET_ARCH_X86_64)) ->

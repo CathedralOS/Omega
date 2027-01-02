@@ -255,6 +255,34 @@ fn checked_packed_integer_preserves_secret_lanes() {
             .any(|message| message.contains("unadmitted secret packed operation")),
         "{errors:?}"
     );
+
+    // Data-oblivious hardware crypto packed instructions preserve secret lanes
+    // when the destination is secret, and still reject secret-to-public release.
+    let clmul_secret = r#"
+        asm machine clmul_step_secret(
+            destination: @write [|secret|::Secret<u8>; 16],
+            left: @[|secret|::Secret<u8>; 16],
+            right: @[|secret|::Secret<u8>; 16]
+        )
+            crashes? Trap
+        {
+            vclmul_step $destination, left, right;
+            ret;
+        }
+        machine main()
+            crashes? Trap
+        {
+            let plain: [u8; 16] = [1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8, 16u8];
+            let row: [|secret|::Secret<u8>; 16] = plain as [|secret|::Secret<u8>; 16];
+            let result: [|secret|::Secret<u8>; 16];
+            clmul_step_secret(@write result, @row, @row);
+        }
+    "#;
+    assert_checks_clean(clmul_secret);
+    let clmul_leak = clmul_secret
+        .replace("@write [|secret|::Secret<u8>", "@write [u8")
+        .replace("let result: [|secret|::Secret<u8>", "let result: [u8");
+    assert_rejected(&clmul_leak, "packed secret clmul release");
 }
 
 #[test]
