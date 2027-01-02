@@ -374,18 +374,36 @@ pub(crate) fn lower_selected_module<Workers: optimization_core::function_ranges:
     // The alias walk uses a non-Sync cycle detector. Discover sparse
     // accesses in parallel and give one owner all containment queries.
     // Each worker consumes the results (including errors) at the original site.
+    let live_blocks_per_machine: Vec<Option<native_execution_scope::live_blocks::LiveBlocks>> =
+        machines
+            .iter()
+            .map(|machine| {
+                scope.map(|scope| {
+                    native_execution_scope::live_blocks::LiveBlocks::compute(
+                        scope.target_context().target(),
+                        machine,
+                    )
+                })
+            })
+            .collect();
     let prepare_atomics = || {
         let accesses = optimization_core::function_ranges::ordered::<Workers, _, _>(
             ranges.iter().cloned(),
             |range| {
                 let mut accesses = Vec::new();
-                for &machine in &machines[range] {
-                    for operation in machine.operations() {
-                        if matches!(
-                            operation.kind,
-                            terminal_psi::OperationKind::AtomicAccess { .. }
-                        ) {
-                            accesses.push((machine, operation));
+                for (offset, &machine) in machines[range.clone()].iter().enumerate() {
+                    let live = live_blocks_per_machine[range.start + offset].as_ref();
+                    for (block_index, block) in machine.blocks.iter().enumerate() {
+                        if live.is_some_and(|live| !live.reachable[block_index]) {
+                            continue;
+                        }
+                        for operation in &block.operations {
+                            if matches!(
+                                operation.kind,
+                                terminal_psi::OperationKind::AtomicAccess { .. }
+                            ) {
+                                accesses.push((machine, operation));
+                            }
                         }
                     }
                 }
@@ -437,16 +455,18 @@ pub(crate) fn lower_selected_module<Workers: optimization_core::function_ranges:
         std::ops::Range<usize>,
         storage::atomic_events::PreparedEvents,
     )| {
-        let chunk = &machines[range];
+        let chunk = &machines[range.clone()];
         // Reuse worker-local slabs and tables from offset zero across machines.
         let mut values = ValueTypeTable::default();
         let mut machine_scratch = machine::MachineLoweringScratch::default();
         let mut functions = Vec::with_capacity(chunk.len());
-        for &machine in chunk {
+        for (offset, &machine) in chunk.iter().enumerate() {
             values.reset(machine);
+            let live = live_blocks_per_machine[range.start + offset].as_ref();
             let mut function = lower_machine(
                 module,
                 machine,
+                live,
                 &structural_types,
                 &type_index,
                 &mut atomics,

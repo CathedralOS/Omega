@@ -39,6 +39,7 @@ pub(super) struct MachineLoweringScratch<'module> {
 pub(super) fn lower_machine<'module>(
     module: &'module terminal_psi::TerminalModule,
     machine: &'module TerminalMachine,
+    live_blocks: Option<&native_execution_scope::live_blocks::LiveBlocks>,
     structural_types: &[StructuralTypeDeclaration],
     type_index: &terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'_>,
     atomics: &mut crate::abstract_lowering::operations::storage::atomic_events::PreparedEvents,
@@ -78,7 +79,10 @@ pub(super) fn lower_machine<'module>(
     }
     let mut return_sources = None;
 
-    for block in &machine.blocks {
+    for (block_index, block) in machine.blocks.iter().enumerate() {
+        if live_blocks.is_some_and(|live| !live.reachable[block_index]) {
+            continue;
+        }
         let mut operations = Vec::with_capacity(block.operations.len() + 1);
         for operation in &block.operations {
             lower_operation(
@@ -107,6 +111,7 @@ pub(super) fn lower_machine<'module>(
             structural_types,
             value_types,
             inhabitation,
+            live_blocks.and_then(|live| live.folded_conditionals[block_index]),
             &mut return_sources,
             &mut operations,
         )?;
@@ -138,7 +143,10 @@ pub(super) fn lower_machine<'module>(
     {
         secret_values.push(scalar_result.id);
     }
-    for block in &machine.blocks {
+    for (block_index, block) in machine.blocks.iter().enumerate() {
+        if live_blocks.is_some_and(|live| !live.reachable[block_index]) {
+            continue;
+        }
         for parameter in &block.parameters {
             if parameter.secrecy == semantic_vocabulary::ScalarSecrecy::Secret {
                 secret_values.push(parameter.id);
@@ -153,6 +161,7 @@ pub(super) fn lower_machine<'module>(
                 operation.kind,
                 terminal_psi::OperationKind::PackedIntegerUnary { .. }
                     | terminal_psi::OperationKind::PackedIntegerBinary { .. }
+                    | terminal_psi::OperationKind::PackedIntegerTernary { .. }
             ) {
                 let result = operation
                     .result

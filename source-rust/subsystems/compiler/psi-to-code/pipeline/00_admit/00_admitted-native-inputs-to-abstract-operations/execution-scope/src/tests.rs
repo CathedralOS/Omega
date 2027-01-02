@@ -1152,3 +1152,175 @@ fn scope_and_binding_preserve_machine_order_and_first_refusal() {
     assert_eq!(slab_scope.emitted, expected_scope.emitted);
     assert_eq!(slab_scope.direct_only, expected_scope.direct_only);
 }
+
+#[test]
+fn dead_foreign_cpu_supports_arm_prunes_mismatched_assembly_body() {
+    use semantic_vocabulary::BooleanWidth;
+    use terminal_psi::{RegisterTargetApplicability, SuccessorEdge};
+
+    let bool_ty = ScalarType::BooleanBits(BooleanWidth::BYTE);
+    let cond = ValueDeclaration {
+        id: ValueId::new(1).unwrap(),
+        scalar_type: bool_ty,
+        qualifications: Default::default(),
+        secrecy: Default::default(),
+    };
+    let result_true = ValueDeclaration {
+        id: ValueId::new(2).unwrap(),
+        scalar_type: scalar_type(),
+        qualifications: Default::default(),
+        secrecy: Default::default(),
+    };
+    let result_false = ValueDeclaration {
+        id: ValueId::new(3).unwrap(),
+        scalar_type: scalar_type(),
+        qualifications: Default::default(),
+        secrecy: Default::default(),
+    };
+    let b1 = BlockId::new(1).unwrap();
+    let b2 = BlockId::new(2).unwrap();
+    let b3 = BlockId::new(3).unwrap();
+
+    let mut dispatcher = machine(
+        1,
+        OperationKind::IntegerConstant {
+            value: IntegerValue::Unsigned(0),
+        },
+    );
+    dispatcher.blocks = vec![
+        Block {
+            assembly_exit: None,
+            id: b1,
+            parameters: Default::default(),
+            erased_scalar_formals: Vec::new().into(),
+            erased_proof_formals: Vec::new().into(),
+            structural_parameters: Default::default(),
+            operations: vec![Operation::unsuspended(
+                OperationId::new(1).unwrap(),
+                OperationResult::Scalar(cond),
+                OperationKind::CpuSupports {
+                    feature: target::CpuFeature::X86_64(target::X86TargetFeature::AesNi),
+                },
+            )]
+            .into(),
+            terminator: Terminator::Conditional {
+                condition: cond.id,
+                when_true: SuccessorEdge {
+                    edge: EdgeId::new(1).unwrap(),
+                    target: b2,
+                    arguments: Vec::new().into(),
+                    structural_arguments: Vec::new().into(),
+                    erased_arguments: Vec::new().into(),
+                    erased_proof_arguments: Vec::new().into(),
+                    cleanup_actions: Vec::new().into(),
+                }
+                .into(),
+                when_false: SuccessorEdge {
+                    edge: EdgeId::new(2).unwrap(),
+                    target: b3,
+                    arguments: Vec::new().into(),
+                    structural_arguments: Vec::new().into(),
+                    erased_arguments: Vec::new().into(),
+                    erased_proof_arguments: Vec::new().into(),
+                    cleanup_actions: Vec::new().into(),
+                }
+                .into(),
+            },
+        },
+        Block {
+            assembly_exit: None,
+            id: b2,
+            parameters: Default::default(),
+            erased_scalar_formals: Vec::new().into(),
+            erased_proof_formals: Vec::new().into(),
+            structural_parameters: Default::default(),
+            operations: vec![Operation::unsuspended(
+                OperationId::new(2).unwrap(),
+                OperationResult::Scalar(result_true),
+                call(2),
+            )]
+            .into(),
+            terminator: Terminator::Return {
+                edge: EdgeId::new(3).unwrap(),
+                value: result_true.id,
+                cleanup_actions: Vec::new().into(),
+            },
+        },
+        Block {
+            assembly_exit: None,
+            id: b3,
+            parameters: Default::default(),
+            erased_scalar_formals: Vec::new().into(),
+            erased_proof_formals: Vec::new().into(),
+            structural_parameters: Default::default(),
+            operations: vec![Operation::unsuspended(
+                OperationId::new(3).unwrap(),
+                OperationResult::Scalar(result_false),
+                call(3),
+            )]
+            .into(),
+            terminator: Terminator::Return {
+                edge: EdgeId::new(4).unwrap(),
+                value: result_false.id,
+                cleanup_actions: Vec::new().into(),
+            },
+        },
+    ]
+    .into();
+
+    let mut x86_body = machine(
+        2,
+        OperationKind::IntegerConstant {
+            value: IntegerValue::Unsigned(11),
+        },
+    );
+    x86_body.assembly_target_requirement = RegisterTargetApplicability::X86_64;
+
+    let portable_body = machine(
+        3,
+        OperationKind::IntegerConstant {
+            value: IntegerValue::Unsigned(22),
+        },
+    );
+
+    let mut module = TerminalModule::for_entry(machine_id(1));
+    module.machines = vec![dispatcher, x86_body, portable_body];
+
+    // On ARM64, the x86_64 `CpuSupports` query is statically false so the
+    // x86-only assembly callee is pruned instead of failing target admission.
+    let arm_reach = scope(module.clone(), "linux_arm64").unwrap();
+    assert!(!arm_reach.emitted.contains_machine(machine_id(2)));
+    assert!(arm_reach.emitted.contains_machine(machine_id(3)));
+
+    // On x86-64, both arms remain live (runtime feature check).
+    let x86_reach = scope(module.clone(), "linux_x86_64").unwrap();
+    assert!(x86_reach.emitted.contains_machine(machine_id(2)));
+    assert!(x86_reach.emitted.contains_machine(machine_id(3)));
+
+    // Inverting the condition puts the x86-only callee in the statically-taken
+    // arm on ARM64, which must still fail closed.
+    let inv = ValueDeclaration {
+        id: ValueId::new(4).unwrap(),
+        scalar_type: bool_ty,
+        qualifications: Default::default(),
+        secrecy: Default::default(),
+    };
+    module.machines[0].blocks[0]
+        .operations
+        .push(Operation::unsuspended(
+            OperationId::new(4).unwrap(),
+            OperationResult::Scalar(inv),
+            OperationKind::BooleanNot { operand: cond.id },
+        ));
+    if let Terminator::Conditional { condition, .. } = &mut module.machines[0].blocks[0].terminator
+    {
+        *condition = inv.id;
+    }
+    let Err(NativeExecutionScopeError::TargetContext(reason)) = scope(module, "linux_arm64") else {
+        panic!("inverted condition makes x86-64 assembly live on linux_arm64");
+    };
+    assert!(
+        reason.contains("requires x86_64") && reason.contains("linux_arm64"),
+        "{reason}"
+    );
+}

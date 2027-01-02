@@ -33,6 +33,7 @@
 
 #[path = "assembly_returns/assembly_returns.rs"]
 mod assembly_returns;
+pub mod live_blocks;
 
 use native_execution_reach::{ExecutionReach, ReachedCallback};
 use semantic_vocabulary::{BoundaryMachineId, MachineId};
@@ -389,7 +390,11 @@ impl TargetReach {
         let scan =
             |body: &terminal_psi::TerminalMachine,
              emit: &mut dyn FnMut(Edge) -> Result<(), NativeExecutionScopeError>| {
-                for block in &body.blocks {
+                let live = live_blocks::LiveBlocks::compute(target, body);
+                for (block_index, block) in body.blocks.iter().enumerate() {
+                    if !live.reachable[block_index] {
+                        continue;
+                    }
                     if profile.is_wasm() && block.assembly_exit.is_some() {
                         return Err(NativeExecutionScopeError::TargetContext(format!(
                         "checked inline assembly exits are not supported on WebAssembly target `{target}`"
@@ -633,12 +638,35 @@ impl TargetReach {
                             | OperationKind::AtomicFence { .. } => {}
                         }
                     }
-                    for (_, cleanup) in block.terminator.cleanup_rosters() {
-                        for action in cleanup {
-                            if let terminal_psi::TerminalAffineCleanupAction::InvokeOwned(cleanup) =
-                                action
-                            {
-                                emit(Edge::Machine(cleanup.cleanup_machine, false))?;
+                    match (&block.terminator, live.folded_conditionals[block_index]) {
+                        (
+                            Terminator::Conditional {
+                                when_true,
+                                when_false,
+                                ..
+                            },
+                            Some(taken),
+                        ) => {
+                            let edge = if taken { when_true } else { when_false };
+                            for action in &edge.cleanup_actions {
+                                if let terminal_psi::TerminalAffineCleanupAction::InvokeOwned(
+                                    cleanup,
+                                ) = action
+                                {
+                                    emit(Edge::Machine(cleanup.cleanup_machine, false))?;
+                                }
+                            }
+                        }
+                        _ => {
+                            for (_, cleanup) in block.terminator.cleanup_rosters() {
+                                for action in cleanup {
+                                    if let terminal_psi::TerminalAffineCleanupAction::InvokeOwned(
+                                        cleanup,
+                                    ) = action
+                                    {
+                                        emit(Edge::Machine(cleanup.cleanup_machine, false))?;
+                                    }
+                                }
                             }
                         }
                     }

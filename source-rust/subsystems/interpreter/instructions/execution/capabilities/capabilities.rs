@@ -658,6 +658,8 @@ fn check_reach(
         blocks.push(machine.entry);
         visited_blocks.clear();
         visited_blocks.resize(block_count, false);
+        let mut known_bools: std::collections::HashMap<semantic_vocabulary::ValueId, bool> =
+            std::collections::HashMap::new();
         while let Some(block_id) = blocks.pop() {
             // The first block with this id, as `TerminalMachine::block` finds it.
             let first = usize::try_from(block_id.get().saturating_sub(1))
@@ -717,6 +719,39 @@ fn check_reach(
                         .map_err(|reason| {
                             TerminalInterpretError::ScalarApplicationEvaluation(reason.into())
                         })?;
+                    }
+                }
+                if let Some(scalar) = operation.result.scalar() {
+                    let evaluated =
+                        if let OperationKind::BooleanConstant { value } = &operation.kind {
+                            Some(*value)
+                        } else if let OperationKind::BooleanNot { operand } = &operation.kind {
+                            known_bools.get(operand).map(|value| !value)
+                        } else if let OperationKind::BooleanEqual { left, right } = &operation.kind
+                        {
+                            match (known_bools.get(left), known_bools.get(right)) {
+                                (Some(left), Some(right)) => Some(left == right),
+                                _ => None,
+                            }
+                        } else if let OperationKind::CpuSupports { feature } = &operation.kind {
+                            target.and_then(|target_name| {
+                                let foreign = match feature {
+                                    language_core::cpu_features::CpuFeature::X86_64(_) => {
+                                        !terminal_psi::RegisterTargetApplicability::X86_64
+                                            .accepts_target_name(target_name)
+                                    }
+                                    language_core::cpu_features::CpuFeature::Aarch64(_) => {
+                                        !terminal_psi::RegisterTargetApplicability::Aarch64
+                                            .accepts_target_name(target_name)
+                                    }
+                                };
+                                foreign.then_some(false)
+                            })
+                        } else {
+                            None
+                        };
+                    if let Some(value) = evaluated {
+                        known_bools.insert(scalar.id, value);
                     }
                 }
                 if let OperationKind::ReadScalarApplication { application } = operation.kind {
@@ -1078,6 +1113,7 @@ fn check_reach(
                     })?;
                 }
             }
+            let mut folded_conditional = None;
             match block_terminator.as_ref() {
                 Terminator::InvokeNoNormal { callee, .. } => pending.push(*callee),
                 Terminator::ExternalCompletion { boundary, kind, .. } => {
@@ -1094,11 +1130,16 @@ fn check_reach(
                 }
                 Terminator::Jump { target, .. } => blocks.push(*target),
                 Terminator::Conditional {
+                    condition,
                     when_true,
                     when_false,
-                    ..
                 } => {
-                    blocks.extend([when_true.target, when_false.target]);
+                    folded_conditional = known_bools.get(condition).copied();
+                    match folded_conditional {
+                        Some(true) => blocks.push(when_true.target),
+                        Some(false) => blocks.push(when_false.target),
+                        None => blocks.extend([when_true.target, when_false.target]),
+                    }
                 }
                 Terminator::StructuralCase { cases, .. } => {
                     blocks.extend(cases.iter().map(|edge| edge.target))
@@ -1109,12 +1150,31 @@ fn check_reach(
                 | Terminator::ReturnStructural { .. }
                 | Terminator::Crash { .. } => {}
             }
-            pending.extend(
-                block_terminator
-                    .cleanup_rosters()
-                    .flat_map(|(_, actions)| actions)
-                    .filter_map(|action| action.invoked_machine()),
-            );
+            match (block_terminator.as_ref(), folded_conditional) {
+                (
+                    Terminator::Conditional {
+                        when_true,
+                        when_false,
+                        ..
+                    },
+                    Some(taken),
+                ) => {
+                    let edge = if taken { when_true } else { when_false };
+                    pending.extend(
+                        edge.cleanup_actions
+                            .iter()
+                            .filter_map(|action| action.invoked_machine()),
+                    );
+                }
+                _ => {
+                    pending.extend(
+                        block_terminator
+                            .cleanup_rosters()
+                            .flat_map(|(_, actions)| actions)
+                            .filter_map(|action| action.invoked_machine()),
+                    );
+                }
+            }
         }
         // Record the first caller ordinal that schedules each newly queued
         // callee so `TerminalImportPaths::call_path` walks a rooted tree.

@@ -126,7 +126,6 @@ struct CachedMachineAuthority {
 pub(crate) struct AuthorityGraph<'a> {
     input: &'a crate::AdmissionSource<'a>,
     functions: FunctionIndex<'a>, // Indexed by `MachineId`; zero-alloc when plan functions are already strictly sorted.
-    calls: terminal_semantics::synchronous_calls::SynchronousCallGraph<'a>,
     target_profile: target::TargetProfile,
     installed_scopes: InstalledScopeIndex<'a>, // Indexed by `(MachineId, OperationId)` for O(log N) install-site lookup.
     has_install_boundary: bool, // Fast-path guard so we skip boundary-declaration lookups when no `Install` boundary exists.
@@ -140,7 +139,7 @@ impl<'a> AuthorityGraph<'a> {
     /// they could not be built.
     pub(crate) fn new(
         input: &'a crate::AdmissionSource<'a>,
-        analyses: Option<&'a terminal_semantics::ModuleAnalyses<'_>>,
+        _analyses: Option<&'a terminal_semantics::ModuleAnalyses<'_>>,
         target_profile: target::TargetProfile,
         installed: &'a crate::AdmittedInstalledInterruptCohort,
     ) -> Result<Self, String> {
@@ -152,7 +151,6 @@ impl<'a> AuthorityGraph<'a> {
                 plan.entry
             ));
         }
-        let calls = crate::adapters::admission_call_graph(input.module(), analyses, Vec::new())?;
         if installed.psi() != plan.psi {
             return Err("authority review installation belongs to another Terminal program".into());
         }
@@ -209,7 +207,6 @@ impl<'a> AuthorityGraph<'a> {
         Ok(Self {
             input,
             functions,
-            calls,
             target_profile,
             installed_scopes,
             has_install_boundary,
@@ -224,16 +221,60 @@ impl<'a> AuthorityGraph<'a> {
         if let Some(cached) = self.root_reach_cache.borrow().get(key) {
             return Ok(cached.clone());
         }
-        let (reached, _) = self.calls.from_root_with_callback_invocations(root)?;
+        // Walk the target-scoped `AbstractFunction` bodies so statically
+        // unreachable target-specific conditional arms already pruned in
+        // Stage 00 do not pull absent machines into authority review, while
+        // any live call to an absent machine still fails closed in `scan`.
+        let mut stack = vec![root];
+        let mut seen_machines = IdSet::default();
+        let mut seen_boundaries = IdSet::default();
+        let mut machines = Vec::new();
+        let mut boundaries = Vec::new();
+        while let Some(machine) = stack.pop() {
+            if !seen_machines.insert(machine) {
+                continue;
+            }
+            machines.push(machine);
+            let Some(function) = self.functions.get(machine) else {
+                continue;
+            };
+            for operation in function.operations() {
+                if let Some(invocation) = operation.module_invocation() {
+                    stack.push(invocation.callee);
+                }
+                for (_, cleanup) in operation.cleanup_rosters() {
+                    for action in cleanup {
+                        if let terminal_psi::TerminalAffineCleanupAction::InvokeOwned(cleanup) =
+                            action
+                        {
+                            stack.push(cleanup.cleanup_machine);
+                        }
+                    }
+                }
+                if let AbstractOperation::BoundaryCall { boundary, .. }
+                | AbstractOperation::ExternalCompletion { boundary, .. } = operation
+                {
+                    if seen_boundaries.insert(*boundary) {
+                        boundaries.push(*boundary);
+                    }
+                } else if let AbstractOperation::EstablishNativeCodeLayout {
+                    machine: target, ..
+                }
+                | AbstractOperation::MachineAddress {
+                    machine: target, ..
+                }
+                | AbstractOperation::RegisterAccess {
+                    event: terminal_psi::RegisterAccessEvent::ModelSpecificEntryWrite { target, .. },
+                    ..
+                } = operation
+                {
+                    stack.push(*target);
+                }
+            }
+        }
         let entry = CachedRootReach {
-            boundaries: std::sync::Arc::from(reached.boundaries),
-            machines: std::sync::Arc::from(
-                reached
-                    .machines
-                    .into_iter()
-                    .map(|terminal_machine| terminal_machine.id)
-                    .collect::<Vec<_>>(),
-            ),
+            boundaries: std::sync::Arc::from(boundaries),
+            machines: std::sync::Arc::from(machines),
         };
         self.root_reach_cache
             .borrow_mut()

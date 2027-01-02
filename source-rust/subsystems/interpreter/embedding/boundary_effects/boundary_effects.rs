@@ -690,6 +690,9 @@ impl TerminalProcessorStateEnvironment {
     }
 
     pub(crate) fn runtime_cpu_supports(&self, feature: CpuFeature) -> Option<bool> {
+        if !self.accepts_cpu_architecture(feature.architecture()) {
+            return Some(false);
+        }
         self.cpu_features?.supports(feature)
     }
 
