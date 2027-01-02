@@ -2390,3 +2390,40 @@ public machine test_generalized_mathematical_match_scc_and_admission()
     );
     assert_true(split_identity.status == |mathematical_definitions|::MATCH_ERR_DECLARATION_IDENTITY_MISMATCH);
 }
+
+public machine test_pass2_non_recursive_variant_carrier_routing()
+    satisfies Stage05RankingsAndTheoremsTests::run
+    crashes? Trap
+{
+    // Positive 1: Non-recursive variant sum carrying a mathematical payload (e.g. `Nat`) routes to Pass-2.
+    assert_true(|rankings_and_theorems|::should_route_law_or_helper_to_pass2(|quotient_relations|::Pass2CarrierRoutingInput {
+        has_quotient_or_payload_recursive_carrier: false,
+        has_non_recursive_variant_formal: true,
+        variant_formal_carries_math_payload: true,
+        targets_recursive_or_record_carrier: false
+    }));
+
+    // Positive 2: Plain unit enum paired with a recursive/record mathematical carrier (e.g. returning `Nat`) routes to Pass-2.
+    assert_true(|rankings_and_theorems|::should_route_law_or_helper_to_pass2(|quotient_relations|::Pass2CarrierRoutingInput {
+        has_quotient_or_payload_recursive_carrier: false,
+        has_non_recursive_variant_formal: true,
+        variant_formal_carries_math_payload: false,
+        targets_recursive_or_record_carrier: true
+    }));
+
+    // Negative: Plain runtime enum with no mathematical payload or recursive carrier stays in runtime lowering.
+    assert_true(!|rankings_and_theorems|::should_route_law_or_helper_to_pass2(|quotient_relations|::Pass2CarrierRoutingInput {
+        has_quotient_or_payload_recursive_carrier: false,
+        has_non_recursive_variant_formal: true,
+        variant_formal_carries_math_payload: false,
+        targets_recursive_or_record_carrier: false
+    }));
+
+    // Negative: Pure Pass-1 recursive carrier without variant sum stays in Pass-1.
+    assert_true(!|rankings_and_theorems|::should_route_law_or_helper_to_pass2(|quotient_relations|::Pass2CarrierRoutingInput {
+        has_quotient_or_payload_recursive_carrier: false,
+        has_non_recursive_variant_formal: false,
+        variant_formal_carries_math_payload: false,
+        targets_recursive_or_record_carrier: true
+    }));
+}

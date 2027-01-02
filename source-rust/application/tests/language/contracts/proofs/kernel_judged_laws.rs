@@ -1466,3 +1466,103 @@ machine direction_invert_negates_value(direction: StepDirection)
     );
     assert!(!accepted && report.contains("cannot prove"), "{report}");
 }
+
+#[test]
+fn non_recursive_variant_sum_nat_helpers_and_refusal() {
+    const VALID: &str = "\
+use {omega}/language/core/math/nat.omg as nat;
+use {omega}/language/core/proof/foundation.omg as proof;
+
+public data PrimePiece {
+    case Sphere;
+    case Handle;
+    case Quotient(order_minus_two: |nat|::Nat);
+}
+
+public data PieceList {
+    case Empty;
+    case Cons(head: PrimePiece, tail: PieceList);
+}
+
+public data UnitTag {
+    case LeftTag;
+    case RightTag;
+}
+
+public machine unit_tag_weight(tag: UnitTag) -> |nat|::Nat {
+    let outcome: |nat|::Nat = match tag {
+        UnitTag::LeftTag -> |nat|::Nat::Zero,
+        UnitTag::RightTag -> |nat|::Nat::Succ { prev: |nat|::Nat::Zero }
+    };
+    outcome
+}
+
+public machine piece_betti(piece: PrimePiece) -> |nat|::Nat {
+    let outcome: |nat|::Nat = match piece {
+        PrimePiece::Sphere -> |nat|::Nat::Zero,
+        PrimePiece::Handle -> |nat|::Nat::Succ { prev: |nat|::Nat::Zero },
+        PrimePiece::Quotient { order_minus_two as _ } -> |nat|::Nat::Zero
+    };
+    outcome
+}
+
+public machine list_append(left: PieceList, right: PieceList) -> PieceList
+    terminates by left
+{
+    let outcome: PieceList = match left {
+        PieceList::Empty -> right,
+        PieceList::Cons { head, tail } -> PieceList::Cons { head: head, tail: list_append(tail, right) }
+    };
+    outcome
+}
+
+public machine list_betti(items: PieceList) -> |nat|::Nat
+    terminates by items
+{
+    let outcome: |nat|::Nat = match items {
+        PieceList::Empty -> |nat|::Nat::Zero,
+        PieceList::Cons { head, tail } -> |nat|::add(piece_betti(head), list_betti(tail))
+    };
+    outcome
+}
+
+public machine unit_tag_add_zero(tag: UnitTag)
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::add(unit_tag_weight(tag), |nat|::Nat::Zero), unit_tag_weight(tag))
+{
+    |nat|::add_zero_right(unit_tag_weight(tag));
+}
+
+public machine list_betti_append(left: PieceList, right: PieceList)
+    terminates by left
+    ensures |proof|::Identity::<|nat|::Nat>(list_betti(list_append(left, right)), |nat|::add(list_betti(left), list_betti(right)))
+{
+    transition left {
+        PieceList::Empty -> empty_case(),
+        PieceList::Cons { head, tail } -> cons_case(head, tail, right)
+    }
+
+    machine empty_case() {
+    }
+
+    machine cons_case(head: PrimePiece, tail: PieceList, right: PieceList) {
+        list_betti_append(tail, right);
+        |nat|::add_assoc(piece_betti(head), list_betti(tail), list_betti(right));
+    }
+}
+";
+    let (accepted, report) = project::check(
+        "non_recursive_variant_sum_nat_helpers_valid",
+        &[("main.omg", VALID)],
+        &["--check", "--verify", "main.omg"],
+    );
+    assert!(accepted, "{report}");
+
+    // Fail-closed: omitting the inductive hypothesis must be refused.
+    let missing_ih = VALID.replace("        list_betti_append(tail, right);\n", "");
+    let (accepted, report) = project::check(
+        "non_recursive_variant_sum_nat_helpers_missing_ih",
+        &[("main.omg", &missing_ih)],
+        &["--check", "--verify", "main.omg"],
+    );
+    assert!(!accepted && report.contains("cannot prove"), "{report}");
+}
