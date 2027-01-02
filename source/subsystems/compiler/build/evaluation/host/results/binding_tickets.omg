@@ -598,7 +598,7 @@ public data Selection [copy] {
     case Provider(index: u64, form: ProviderForm);
     case Root(index: u64);
     case Service(occurrence: u32, identity: u32);
-    case ProductService(occurrence: u32, path: |paths|::PathSpan);
+    case ProductService(occurrence: u32, path: |paths|::PathSpan, source_id: u64);
     case EnableUnsafe(occurrence: u32, atom: u8);
     case BoundaryAcceptance(occurrence: u32, path: |paths|::PathSpan);
     case RepresentationSelection(occurrence: u32, path: |paths|::PathSpan);
@@ -1220,11 +1220,25 @@ public machine install_product_service(
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
+    install_product_service_from_source(host, buffers, prepare, describe, occurrence, path, 0u64)
+}
+
+public machine install_product_service_from_source(
+    host: @mutable Activation,
+    buffers: @mutable ActivationBuffers,
+    prepare: Site,
+    describe: Site,
+    occurrence: u32,
+    path: @[u8],
+    source_id: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
     let start: u64 = host.service_bytes;
     let span: |paths|::PathSpan = |paths|::PathSpan { offset: start, len: path.length };
     let outcome: bool8 = match {
         occurrence == 0 || path.length == 0 || start > host.service_paths.length || path.length > host.service_paths.length - start -> false,
-        !register(host, buffers, Pair { prepare: prepare, commit: describe, selection: Selection::ProductService { occurrence: occurrence, path: span } }) ->
+        !register(host, buffers, Pair { prepare: prepare, commit: describe, selection: Selection::ProductService { occurrence: occurrence, path: span, source_id: source_id } }) ->
             false,
         _ -> {
             let end: u64 = start + path.length;
@@ -1866,22 +1880,24 @@ machine commit(
                 _ -> Result::Refused
             }
         },
-        Selection::ProductService { occurrence, path } -> {
+        Selection::ProductService { occurrence, path, source_id } -> {
             let structural_type: u64 = match arguments {
                 Arguments::Describe { structural_type as ty,.. } -> ty,
                 _ -> 0
             };
             match pending {
-                Selection::ProductService { occurrence as origin, path as prepared } -> {
+                Selection::ProductService { occurrence as origin, path as prepared, source_id as prepared_source_id } -> {
                     match {
-                        structural_type == 0 || occurrence != origin || path.offset != prepared.offset || path.len != prepared.len -> Result::Refused,
+                        structural_type == 0 || occurrence != origin || source_id != prepared_source_id || path.offset != prepared.offset || path.len != prepared.len ->
+                            Result::Refused,
                         host.service_bytes > host.service_paths.length || path.len == 0 -> Result::Refused,
                         _ -> {
-                            let issued: |options|::OptionIssueResult = |options|::issue_deferred_service(
+                            let issued: |options|::OptionIssueResult = |options|::issue_deferred_service_from_source(
                                 @host.service_paths[..host.service_bytes],
                                 @mutable host.deferred[..],
                                 @mutable host.deferred_count,
                                 path,
+                                source_id,
                                 structural_type
                             );
                             match issued.status == |options|::OPT_OK && issued.structural_type == structural_type {

@@ -347,7 +347,26 @@ public machine test_workspace_catalogs_and_dependency_options()
         tool_span,
         11u64
     );
-    expect(deferred_marker.status == |dependency_options|::OPT_OK);
+    expect(deferred_marker.status == |dependency_options|::OPT_OK && deferred[0u64].source_id == 0u64);
+    let helper_deferred: |dependency_options|::OptionIssueResult = |dependency_options|::issue_deferred_service_from_source(
+        pool,
+        @mutable deferred[..],
+        @mutable deferred_count,
+        tool_span,
+        35u64,
+        11u64
+    );
+    expect(helper_deferred.status == |dependency_options|::OPT_OK && helper_deferred.opaque_identity != deferred_marker.opaque_identity && deferred_count == 2u64
+        && deferred[1u64].source_id == 35u64);
+    let helper_dedup: |dependency_options|::OptionIssueResult = |dependency_options|::issue_deferred_service_from_source(
+        pool,
+        @mutable deferred[..],
+        @mutable deferred_count,
+        tool_span,
+        35u64,
+        11u64
+    );
+    expect(helper_dedup.status == |dependency_options|::OPT_OK && helper_dedup.opaque_identity == helper_deferred.opaque_identity && deferred_count == 2u64);
 
     mutable option_sets: [|dependency_options|::IssuedOptionRow; 16];
     mutable option_set_count: u64 = 0u64;

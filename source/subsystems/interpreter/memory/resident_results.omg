@@ -168,6 +168,7 @@ machine supply(
                     let cases: u64 = interpreter.case_count;
                     let bytes: u64 = interpreter.byte_field_count;
                     let root: u64 = interpreter.next_root_id;
+                    let retained_roots: u64 = |storage|::retained_scoped_root_count(interpreter);
                     let home: |storage|::PlaceBinding = |storage|::PlaceBinding {
                         kind: |storage|::PLACE_HOME,
                         access: |tags|::ACCESS_MUTABLE_BORROW,
@@ -182,7 +183,7 @@ machine supply(
                         interpreter,
                         call.result_place,
                         loan
-                    );
+                    ) && |storage|::retain_scoped_result_root(interpreter, home.root_id);
                     // A discarded result can retire atomically with this reply.
                     // Otherwise resume at the next ordinary metered operation.
                     let result: |engine|::OpOutcome = match {
@@ -206,6 +207,7 @@ machine supply(
                                 |storage|::PlaceSlot { id: 0u64, binding: |storage|::empty_place() }
                             );
                             interpreter.next_root_id = root;
+                            |storage|::truncate_retained_scoped_roots(interpreter, retained_roots);
                             interpreter.cell_count = cells;
                             interpreter.case_count = cases;
                             interpreter.byte_field_count = bytes;

@@ -525,3 +525,118 @@ public machine test_release_keeps_later_places_and_rejects_a_second_release(
     |fixtures|::require_ok(|storage|::frame_get_place(@b.vm, 10).binding.root_id == 43 && b.vm.place_top == 2);
     |fixtures|::require_ok(|storage|::frame_release_place(@mutable b.vm, 10) && revoked(@b.vm));
 }
+
+// Positive twin: scoped host-result roots established inside a callee frame
+// survive callee `pop_frame` (both when byte views are unchanged and when
+// views mutated), while ordinary callee-local roots are still reclaimed.
+public machine test_scoped_result_roots_survive_callee_pop_frame_while_locals_retire(
+    b: @mutable |fixtures|::EngineTestBufs
+)
+    satisfies ResidentResultTests::run
+    terminates?
+    crashes? Trap
+{
+    let summary: |module_inspection|::ModuleSummary = prepare(b, 9, 100);
+    let root_frame: |storage|::CallFrame = |fixtures|::vm_frame(@b.vm, 0);
+    |fixtures|::require_ok(|dynamic_buffer|::ensure_len_zeroed_in_place::<|storage|::CallFrame>(@mutable b.vm.frames, 2u64));
+    let callee_frame: |storage|::CallFrame = |storage|::CallFrame {
+        machine_idx: root_frame.machine_idx,
+        machine_id: root_frame.machine_id,
+        blocks_start: root_frame.blocks_start,
+        blocks_end: root_frame.blocks_end,
+        block_id: root_frame.block_id,
+        block_offset: root_frame.block_offset,
+        op_offset: root_frame.op_offset,
+        ops_remaining: root_frame.ops_remaining,
+        root_base: 41u64,
+        cell_base: b.vm.cell_count,
+        case_base: b.vm.case_count,
+        byte_field_base: b.vm.byte_field_count,
+        cell_epoch: b.vm.cell_compaction_epoch,
+        case_epoch: b.vm.case_compaction_epoch,
+        byte_field_epoch: b.vm.byte_field_compaction_epoch,
+        byte_field_mutation_epoch: b.vm.byte_field_mutation_epoch,
+        scalar_base: b.vm.scalar_top,
+        place_base: b.vm.place_top,
+        ..
+    };
+    |fixtures|::set_vm_frame(@mutable b.vm, 1u64, callee_frame);
+    b.vm.frame_depth = 2u64;
+    b.vm.waiting.depth = 2u64;
+
+    // Supply the scoped result (root 42) inside the callee frame, then also
+    // allocate an unretained callee-local root (root 43).
+    |fixtures|::require_ok(supply(b, @summary, 17).kind == 0 && b.vm.next_root_id == 42u64);
+    |fixtures|::require_ok(|storage|::retained_scoped_root_count(@b.vm) == 1u64);
+    let local_root: u64 = |storage|::fresh_root_id(@mutable b.vm);
+    let disabled_path: |storage|::PathKey = |storage|::path_append(|storage|::empty_path(), |storage|::SEG_KIND_FIELD, 4u64);
+    let nested_parent: |storage|::PathKey = |storage|::path_append(|storage|::empty_path(), |storage|::SEG_KIND_FIELD, 7u64);
+    let private_fs_path: |storage|::PathKey = |storage|::path_append(nested_parent, |storage|::SEG_KIND_FIELD, 3u64);
+    |fixtures|::require_ok(local_root == 43u64 && |storage|::cell_set(@mutable b.vm, local_root, disabled_path, |scalar_values|::bool_val(true)));
+
+    // Popping the callee frame must keep root 42's settings cells intact and
+    // reclaim unretained local root 43.
+    |fixtures|::require_ok(|storage|::pop_frame(@mutable b.vm, 1u64, 0u64));
+    |fixtures|::require_ok(b.vm.frame_depth == 1u64 && b.vm.cell_count == 2u64);
+    |fixtures|::require_ok(!|storage|::cell_get(@b.vm, local_root, disabled_path).found);
+    let disabled_cell: |storage|::ScalarLookupResult = |storage|::cell_get(@b.vm, 42u64, disabled_path);
+    let private_fs_cell: |storage|::ScalarLookupResult = |storage|::cell_get(@b.vm, 42u64, private_fs_path);
+    |fixtures|::require_ok(disabled_cell.found && private_fs_cell.found && disabled_cell.val.lo == 0u64 && private_fs_cell.val.lo == 0u64);
+
+    // Also exercise the mutated-views path with more retained scoped roots
+    // than byte fields (`follow_backing` fuel must cover retained roots too).
+    let second_scoped_root: u64 = |storage|::fresh_root_id(@mutable b.vm);
+    |fixtures|::require_ok(second_scoped_root == 44u64 && |storage|::retain_scoped_result_root(@mutable b.vm, second_scoped_root));
+    |fixtures|::require_ok(|storage|::cell_set(@mutable b.vm, second_scoped_root, disabled_path, |scalar_values|::bool_val(true)));
+    let second_callee: |storage|::CallFrame = |storage|::CallFrame {
+        root_base: 41u64,
+        cell_base: 0u64,
+        case_base: 0u64,
+        byte_field_base: 0u64,
+        cell_epoch: b.vm.cell_compaction_epoch,
+        case_epoch: b.vm.case_compaction_epoch,
+        byte_field_epoch: b.vm.byte_field_compaction_epoch,
+        byte_field_mutation_epoch: b.vm.byte_field_mutation_epoch,
+        scalar_base: b.vm.scalar_top,
+        place_base: b.vm.place_top,
+        ..
+    };
+    |fixtures|::set_vm_frame(@mutable b.vm, 1u64, second_callee);
+    b.vm.frame_depth = 2u64;
+    let dead_local_root: u64 = |storage|::fresh_root_id(@mutable b.vm);
+    |fixtures|::require_ok(|storage|::cell_set(@mutable b.vm, dead_local_root, disabled_path, |scalar_values|::bool_val(true)));
+    let view_binding: |storage|::PlaceBinding = |storage|::PlaceBinding {
+        kind: |storage|::PLACE_ELEM_VIEW,
+        root_id: 41u64,
+        access: |tags|::ACCESS_SHARED_BORROW,
+        ..
+    };
+    |fixtures|::require_ok(|storage|::byte_field_set(@mutable b.vm, 41u64, disabled_path, view_binding));
+    |fixtures|::require_ok(|storage|::pop_frame(@mutable b.vm, 1u64, 0u64));
+    |fixtures|::require_ok(!|storage|::cell_get(@b.vm, dead_local_root, disabled_path).found);
+    |fixtures|::require_ok(|storage|::cell_get(@b.vm, 42u64, disabled_path).found && |storage|::cell_get(@b.vm, 42u64, private_fs_path).found);
+    |fixtures|::require_ok(|storage|::cell_get(@b.vm, second_scoped_root, disabled_path).found && |storage|::cell_get(@b.vm, second_scoped_root, disabled_path).val.lo == 1u64);
+}
+
+// Negative twin (fail-closed): invalid root IDs are refused, failed/exhausted
+// supply rolls back retained root tracking, and reset clears retained roots.
+public machine test_retained_scoped_roots_fail_closed_and_rollback(
+    b: @mutable |fixtures|::EngineTestBufs
+)
+    satisfies ResidentResultTests::run
+    terminates?
+    crashes? Trap
+{
+    let exhausted_summary: |module_inspection|::ModuleSummary = prepare(b, 9, 0);
+    |fixtures|::require_ok(b.vm.next_root_id == 41u64);
+    |fixtures|::require_ok(!|storage|::retain_scoped_result_root(@mutable b.vm, 0u64));
+    |fixtures|::require_ok(!|storage|::retain_scoped_result_root(@mutable b.vm, 42u64));
+    |fixtures|::require_ok(|storage|::retained_scoped_root_count(@b.vm) == 0u64);
+    |fixtures|::require_ok(supply(b, @exhausted_summary, 17).event in |engine|::RunEvent::WorkExhausted);
+    |fixtures|::require_ok(|storage|::retained_scoped_root_count(@b.vm) == 0u64 && b.vm.next_root_id == 41u64);
+
+    let ok_summary: |module_inspection|::ModuleSummary = prepare(b, 9, 100);
+    |fixtures|::require_ok(supply(b, @ok_summary, 17).kind == 0 && |storage|::retained_scoped_root_count(@b.vm) == 1u64);
+    |storage|::reset_run_buffers(@mutable b.vm);
+    |fixtures|::require_ok(|storage|::retained_scoped_root_count(@b.vm) == 0u64);
+}

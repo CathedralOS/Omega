@@ -377,9 +377,6 @@ machine install_pair(
             let starts: @[u32] = |companion_names|::raw_starts(names);
             let lengths: @[u16] = |companion_names|::raw_lengths(names);
             match {
-                // The Product currently retains the entry Build's import page.
-                // A helper's alias cannot be resolved against that page.
-                operand.source_span.source_id != 0 -> false,
                 name == 0 || name >(names.count as u64) || name > starts.length || name > lengths.length -> false,
                 operand.source_span.span.start >= operand.source_span.span.end || operand.source_span.span.end >= operand.subject.written.start -> false,
                 operand.subject.written.start >= operand.subject.written.end || operand.provider.name != 0 -> false,
@@ -390,13 +387,14 @@ machine install_pair(
                     let offset: u64 = starts[name - 1] as u64;
                     let size: u64 = lengths[name - 1] as u64;
                     let end: u64 = offset + size;
-                    size != 0 && end <= (names.byte_len as u64) && end <= raw.length && |tickets|::install_product_service(
+                    size != 0 && end <= (names.byte_len as u64) && end <= raw.length && |tickets|::install_product_service_from_source(
                         host,
                         buffers,
                         prepare,
                         site(row),
                         occurrence,
-                        @raw[offset..end]
+                        @raw[offset..end],
+                        operand.source_span.source_id as u64
                     )
                 }
             }

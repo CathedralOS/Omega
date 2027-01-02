@@ -4,6 +4,7 @@ use {compiler_facade}/source/build_edit.omg as literals;
 use {compiler_facade}/source/source_imports.omg as import_paths;
 use {compiler_facade_build_entry}/build_entry.omg as admission;
 use {build_entry}/product/service_declarations.omg;
+use {build_entry}/host/dependencies/dependency_ceilings.omg as ceilings;
 use {build_entry}/host/dependencies/package_closure.omg as packages;
 use {build_inputs}/dependency_graph.omg as graph;
 use {build_entry}/host/bundled/bundled_entry.omg as entered;
@@ -1261,6 +1262,147 @@ public machine capture_services(
             )
     };
     outcome
+}
+
+// Resolve every newly added deferred service against the exact Build page
+// (`source_id == 0` in `roots`, or authored helper page `source_id >= 1` in
+// `additional`) before the workspace buffers are reused by the next child.
+public machine capture_services_with_additional(
+    inputs: @Workspace,
+    inputs_pool: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    additional: @|packed|::Block,
+    graph: @mutable |packages|::Closure,
+    packages_bufs: @mutable |packages|::ClosureBuffers,
+    first: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let length: u64 = inputs.source_length;
+    let import_count: u64 = roots.import_count;
+    let used: u64 = roots.used as u64;
+    let total: u64 = graph.ceilings.count;
+    let services_len: u64 = |ceilings|::services_slice(@packages_bufs.ceilings).length;
+    let outcome: bool8 = match {
+        first == total -> true,
+        first > total || total > services_len -> false,
+        length == 0 || length > inputs_pool.length || inputs.files[0].source.start != 0 || inputs.files[0].source.len != length -> false,
+        import_count > roots.imports.length || used > roots.members.length -> false,
+        _ -> capture_services_loop(inputs, inputs_pool, length, roots, import_count, used, additional, graph, packages_bufs, first, total)
+    };
+    outcome
+
+    machine capture_services_loop(
+        inputs: @Workspace,
+        inputs_pool: @[u8],
+        root_length: u64,
+        roots: @|parser|::ParsedRootItems,
+        root_import_count: u64,
+        root_member_used: u64,
+        additional: @|packed|::Block,
+        graph: @mutable |packages|::Closure,
+        packages_bufs: @mutable |packages|::ClosureBuffers,
+        index: u64,
+        limit: u64
+    ) -> bool8
+        requires index <= limit
+        requires root_length <= inputs_pool.length
+        requires root_import_count <= roots.imports.length && root_member_used <= roots.members.length
+        reaches |virtual_memory|::OsPageMemory
+        terminates by limit - index
+    {
+        let services_view: @[|ceilings|::Service] = |ceilings|::services_slice(@packages_bufs.ceilings);
+        let outcome: bool8 = match {
+            index == limit -> true,
+            index >= services_view.length -> false,
+            services_view[index].identity in |ceilings|::Identity::Reflected ->
+                capture_services_loop(
+                    inputs,
+                    inputs_pool,
+                    root_length,
+                    roots,
+                    root_import_count,
+                    root_member_used,
+                    additional,
+                    graph,
+                    packages_bufs,
+                    index + 1u64,
+                    limit
+                ),
+            !(services_view[index].identity in |ceilings|::Identity::Deferred) -> false,
+            services_view[index].source_id == 0u64 ->
+                match |service_declarations|::capture_one(
+                        @inputs_pool[..root_length],
+                        0u64,
+                        1u32,
+                        @|parser|::root_imports_slice(roots)[..root_import_count],
+                        @|parser|::root_members_slice(roots)[..root_member_used],
+                        @mutable graph.ceilings,
+                        @mutable packages_bufs.ceilings,
+                        index
+                    ) {
+                    false -> false,
+                    true ->
+                        capture_services_loop(
+                            inputs,
+                            inputs_pool,
+                            root_length,
+                            roots,
+                            root_import_count,
+                            root_member_used,
+                            additional,
+                            graph,
+                            packages_bufs,
+                            index + 1u64,
+                            limit
+                        )
+                },
+            _ -> {
+                let source_id: u64 = services_view[index].source_id;
+                match source_id >= inputs.retained || source_id >= inputs.files.length {
+                    true -> false,
+                    false -> {
+                        let file: |custody|::SourceFile = inputs.files[source_id];
+                        let body_start: u64 = file.source.start;
+                        let body_len: u64 = file.source.len;
+                        let view: |packed|::View = |packed|::view(additional);
+                        let page_index: u64 = source_id - 1u64;
+                        let generation: u32 = |packed|::source_generation(view, page_index);
+                        let page_valid: bool8 = file.source_id.index == source_id && file.origin == |custody|::SOURCE_ORIGIN_USER && file.dependency_scope == |provenance|::DEP_SCOPE_BUILD
+                            && file.resolution_stratum == |custody|::STRATUM_BASE && body_len > 0u64 && body_start <= inputs_pool.length && body_len <= inputs_pool.length - body_start
+                            && generation != 0u32;
+                        match page_valid && |service_declarations|::capture_one(
+                                @inputs_pool[body_start..body_start + body_len],
+                                source_id,
+                                generation,
+                                |packed|::page_imports(view, page_index),
+                                |packed|::page_members(view, page_index),
+                                @mutable graph.ceilings,
+                                @mutable packages_bufs.ceilings,
+                                index
+                            ) {
+                            false -> false,
+                            true ->
+                                capture_services_loop(
+                                    inputs,
+                                    inputs_pool,
+                                    root_length,
+                                    roots,
+                                    root_import_count,
+                                    root_member_used,
+                                    additional,
+                                    graph,
+                                    packages_bufs,
+                                    index + 1u64,
+                                    limit
+                                )
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
 }
 
 public data Discovery [copy] {
