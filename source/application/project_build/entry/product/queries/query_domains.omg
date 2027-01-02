@@ -176,7 +176,7 @@ machine select(
     let outcome: bool8 = match {
         domain.arguments.count != 0 || path.start.generation != generation || at == 0 || at > table.used || at > table.names.length -> false,
         path.count != 1 && path.count != 2 -> false,
-        path.count == 2 && (domain.name.qualifier.kind != |ids|::IDENT_KIND_MISSING || at >= table.used || at >= table.names.length) -> false,
+        path.count == 2 && (at >= table.used || at >= table.names.length) -> false,
         carrier == 0 || (carrier as u64) > product.symbol_name.length || count > product.file_aliases.length -> false,
         _ -> {
             let owner_name: u32 = |symbols|::symbol_name_get(product, (carrier - 1) as u64);
@@ -191,7 +191,7 @@ machine select(
             // A local domain can attach to an imported carrier. Only an
             // absent qualifier selects this page. A rejected import stays rejected.
             let scope: u32 = match domain.name.qualifier.kind == |ids|::IDENT_KIND_MISSING {
-                true -> |symbols|::ROOT_SYMBOL,
+                true -> product.active_module,
                 false -> {
                     let alias: u32 = name(domain.name.qualifier, generation, file, source, product);
                     module_scope(@|symbols|::file_aliases_slice(product)[..count], file.source_id.index, alias, 0, 0)

@@ -1640,3 +1640,306 @@ public machine test_constrained_and_borrowed_returns_emit_canonical_result_dispa
     |machines|::machine_page_release(move page);
     |trees|::syntax_tree_tables_release(move tables);
 }
+
+public machine test_file_qualified_owner_domain_and_active_module_local_domain(
+    product: @mutable |symbols|::ResolvedSyntaxSideTable
+)
+    satisfies QuerySignatureTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let source: @[u8] = "|install|::InstalledEntry in |install|::InstalledEntry::Verified & InstalledEntry::Local & Other::Verified";
+    check(source.length == 106u64);
+    mutable file: |custody|::SourceFile;
+    file.origin = |custody|::SOURCE_ORIGIN_USER;
+    file.dependency_scope = |provenance|::DEP_SCOPE_PRODUCT;
+    file.source_id.index = 4;
+    file.has_package_identity = true;
+    file.package_identity.digest[0] = 1;
+    file.source.len = source.length;
+
+    mutable tables: |trees|::SyntaxTreeTables = create_tables();
+    |trees|::clear(@mutable tables);
+    tables.type_references.used = 7;
+    |types|::tref_names_set(@mutable tables.type_references, 0, name(11, 25));
+    |types|::tref_names_set(@mutable tables.type_references, 1, name(40, 54));
+    |types|::tref_names_set(@mutable tables.type_references, 2, name(56, 64));
+    |types|::tref_names_set(@mutable tables.type_references, 3, name(67, 81));
+    |types|::tref_names_set(@mutable tables.type_references, 4, name(83, 88));
+    |types|::tref_names_set(@mutable tables.type_references, 5, name(91, 96));
+    |types|::tref_names_set(@mutable tables.type_references, 6, name(98, 106));
+
+    let base_path: |syntax|::PageHandleSpan = |syntax|::PageHandleSpan {
+        start: |syntax|::PageHandle { arena_index: 1, generation: 7 },
+        count: 1
+    };
+    let qualified_domain_path: |syntax|::PageHandleSpan = |syntax|::PageHandleSpan {
+        start: |syntax|::PageHandle { arena_index: 2, generation: 7 },
+        count: 2
+    };
+    let local_domain_path: |syntax|::PageHandleSpan = |syntax|::PageHandleSpan {
+        start: |syntax|::PageHandle { arena_index: 4, generation: 7 },
+        count: 2
+    };
+    let mismatched_owner_path: |syntax|::PageHandleSpan = |syntax|::PageHandleSpan {
+        start: |syntax|::PageHandle { arena_index: 6, generation: 7 },
+        count: 2
+    };
+
+    let basic: |syntax|::PageHandle = |types|::insert(
+        @mutable tables.type_references,
+        7,
+        |types|::TypeReferenceNode::Named {
+            name: |types|::StaticName { qualifier: name(1, 8), path: base_path, .. }
+        }
+    );
+
+    tables.type_references.constraint_count = 3;
+    |types|::tref_constraints_set(
+        @mutable tables.type_references,
+        0,
+        |types|::DomainConstraint {
+            name: |types|::StaticName { qualifier: name(30, 37), path: qualified_domain_path, .. },
+            ..
+        }
+    );
+    |types|::tref_constraints_set(@mutable tables.type_references, 1, |types|::DomainConstraint { name: |types|::StaticName { path: local_domain_path,.. },.. });
+    |types|::tref_constraints_set(
+        @mutable tables.type_references,
+        2,
+        |types|::DomainConstraint {
+            name: |types|::StaticName { qualifier: name(30, 37), path: mismatched_owner_path, .. },
+            ..
+        }
+    );
+
+    let both_constraints: |syntax|::PageHandleSpan = |syntax|::PageHandleSpan {
+        start: |syntax|::PageHandle { arena_index: 1, generation: 7 },
+        count: 2
+    };
+    let qualified_only_constraints: |syntax|::PageHandleSpan = |syntax|::PageHandleSpan {
+        start: |syntax|::PageHandle { arena_index: 1, generation: 7 },
+        count: 1
+    };
+    let local_only_constraints: |syntax|::PageHandleSpan = |syntax|::PageHandleSpan {
+        start: |syntax|::PageHandle { arena_index: 2, generation: 7 },
+        count: 1
+    };
+    let mismatched_constraints: |syntax|::PageHandleSpan = |syntax|::PageHandleSpan {
+        start: |syntax|::PageHandle { arena_index: 3, generation: 7 },
+        count: 1
+    };
+
+    let both_ref: |syntax|::PageHandle = |types|::insert(
+        @mutable tables.type_references,
+        7,
+        |types|::TypeReferenceNode::Constrained { base_type: basic, constraints: both_constraints }
+    );
+    let qualified_only_ref: |syntax|::PageHandle = |types|::insert(
+        @mutable tables.type_references,
+        7,
+        |types|::TypeReferenceNode::Constrained { base_type: basic, constraints: qualified_only_constraints }
+    );
+    let local_only_ref: |syntax|::PageHandle = |types|::insert(
+        @mutable tables.type_references,
+        7,
+        |types|::TypeReferenceNode::Constrained { base_type: basic, constraints: local_only_constraints }
+    );
+    let mismatched_ref: |syntax|::PageHandle = |types|::insert(
+        @mutable tables.type_references,
+        7,
+        |types|::TypeReferenceNode::Constrained { base_type: basic, constraints: mismatched_constraints }
+    );
+
+    let active_scope: u32 = |symbols|::insert_symbol_raw(product, |symbols|::KIND_MODULE, |symbols|::SYMBOL_NONE, 0, false, 0, 0, 0);
+    let install_scope: u32 = |symbols|::insert_symbol_raw(product, |symbols|::KIND_MODULE, |symbols|::SYMBOL_NONE, 0, false, 0, 0, 0);
+    let record: u32 = insert(product, "InstalledEntry", install_scope, |symbols|::KIND_DATA, 0, 25);
+    let verified: u32 = insert(product, "InstalledEntry::Verified", install_scope, |symbols|::KIND_DOMAIN, 1, 64);
+    let local_dom: u32 = insert(product, "InstalledEntry::Local", active_scope, |symbols|::KIND_DOMAIN, 2, 88);
+    let owner_name: u32 = |symbols|::lookup_name_id(@product.names, "InstalledEntry");
+    let install_alias_name: u32 = |symbols|::intern_name(@mutable product.names, "install");
+    product.active_module = active_scope;
+    product.has_file_selection = true;
+    product.file_alias_count = 1;
+    check(|symbols|::ensure_file_alias_len(product, 1u64));
+    mutable install_alias: |symbols|::FileAlias = |symbols|::FileAlias {
+        importer: 4,
+        name: install_alias_name,
+        scope: install_scope,
+        same_instance: true,
+        ..
+    };
+    |symbols|::file_aliases_set(product, 0, install_alias);
+    check(active_scope > |symbols|::ROOT_SYMBOL && (active_scope as u64) <= product.module_filename.length);
+    check(install_scope > active_scope && (install_scope as u64) <= product.module_filename.length);
+    |symbols|::module_filename_set(
+        product,
+        (active_scope - 1) as u64,
+        |symbols|::intern_name(@mutable product.names, "executable_installation/native_call.omg")
+    );
+    |symbols|::module_filename_set(
+        product,
+        (install_scope - 1) as u64,
+        |symbols|::intern_name(@mutable product.names, "executable_installation/executable_installation.omg")
+    );
+    check(|symbols|::domain_push(
+        product,
+        |symbols|::MembershipDomain {
+            symbol: verified,
+            owner_name: owner_name,
+            owner_scope: install_scope,
+            leaf_name: |symbols|::intern_name(@mutable product.names, "Verified"),
+            ..
+        }
+    ));
+    check(|symbols|::domain_push(
+        product,
+        |symbols|::MembershipDomain {
+            symbol: local_dom,
+            owner_name: owner_name,
+            owner_scope: install_scope,
+            leaf_name: |symbols|::intern_name(@mutable product.names, "Local"),
+            ..
+        }
+    ));
+
+    mutable typed: |typing|::TypedSyntaxSideTable = create_typed();
+    |typing|::init_typed_side_table(@mutable typed);
+    check(|symbols|::ensure_type_sym_len(product, 1u64));
+    check(|typing|::ensure_type_ref_len(@mutable typed, 5u64));
+    check(record > 0 && (record as u64) <= typed.sym_types.length);
+    check(basic.arena_index == 1 && both_ref.arena_index == 2 && qualified_only_ref.arena_index == 3 && local_only_ref.arena_index == 4 && mismatched_ref.arena_index == 5);
+    let record_ty: u32 = |typing|::intern_type(@mutable typed.pool, |typing|::TY_KIND_DATA, record, 0, 0);
+    |symbols|::type_syms_set(product, 0, record);
+    |typing|::type_ref_types_set(@mutable typed, 0, record_ty);
+    |typing|::type_ref_types_set(@mutable typed, 1, record_ty);
+    |typing|::type_ref_types_set(@mutable typed, 2, record_ty);
+    |typing|::type_ref_types_set(@mutable typed, 3, record_ty);
+    |typing|::type_ref_types_set(@mutable typed, 4, record_ty);
+    |typing|::sym_types_set(@mutable typed, (record - 1) as u64, record_ty);
+
+    mutable output: [u8; 4096];
+    mutable writer: |encoding|::Writer = |encoding|::start();
+    let qualified_result: |applications|::ParamResult = |applications|::parameter_reason(
+        @file,
+        source,
+        both_ref,
+        7,
+        true,
+        @tables,
+        product,
+        @typed,
+        record_ty,
+        @mutable output[..],
+        @mutable writer
+    );
+    check(qualified_result.err == 0u8);
+    check(equal(
+        @output[..],
+        qualified_result.span,
+        "constrained(named(name(nominal\\(package-owner\\(32:0100000000000000000000000000000000000000000000000000000000000000\\)\\,path\\(executable_installation/executable_installation.omg::InstalledEntry\\)\\))),declared-domain(name(declared-domain\\(name\\(nominal\\\\\\(package-owner\\\\\\(32:0100000000000000000000000000000000000000000000000000000000000000\\\\\\)\\\\\\,path\\\\\\(executable_installation/executable_installation.omg::InstalledEntry::Verified\\\\\\)\\\\\\)\\)\\))),declared-domain(name(declared-domain\\(name\\(nominal\\\\\\(package-owner\\\\\\(32:0100000000000000000000000000000000000000000000000000000000000000\\\\\\)\\\\\\,path\\\\\\(executable_installation/native_call.omg::InstalledEntry::Local\\\\\\)\\\\\\)\\)\\))))"
+    ));
+
+    writer = |encoding|::start();
+    let callable_result: |applications|::ParamResult = |applications|::parameter_reason(
+        @file,
+        source,
+        both_ref,
+        7,
+        false,
+        @tables,
+        product,
+        @typed,
+        record_ty,
+        @mutable output[..],
+        @mutable writer
+    );
+    check(callable_result.err == 0u8);
+    check(equal(
+        @output[..],
+        callable_result.span,
+        "constrained(named(name(nominal\\(package-owner\\(32:0100000000000000000000000000000000000000000000000000000000000000\\)\\,path\\(executable_installation/executable_installation.omg::InstalledEntry\\)\\))),declared-domain(name(package:0100000000000000000000000000000000000000000000000000000000000000:product::executable_installation::InstalledEntry::Local)),declared-domain(name(package:0100000000000000000000000000000000000000000000000000000000000000:product::executable_installation::InstalledEntry::Verified)))"
+    ));
+
+    // Negative twin 1: file-qualified 2-segment domain with mismatched owner fails closed.
+    writer = |encoding|::start();
+    let mismatched_result: |applications|::ParamResult = |applications|::parameter_reason(
+        @file,
+        source,
+        mismatched_ref,
+        7,
+        true,
+        @tables,
+        product,
+        @typed,
+        record_ty,
+        @mutable output[..],
+        @mutable writer
+    );
+    check(mismatched_result.span.len == 0u64 && mismatched_result.err == 5u8);
+
+    // Negative twin 2: file-qualified 2-segment domain with stale qualifier generation fails closed in domains::append.
+    mutable stale_constraint: |types|::DomainConstraint = |types|::tref_constraints_get(@tables.type_references, 0);
+    stale_constraint.name.qualifier.source_gen = 6;
+    |types|::tref_constraints_set(@mutable tables.type_references, 0, stale_constraint);
+    writer = |encoding|::start();
+    let stale_qualifier_result: |applications|::ParamResult = |applications|::parameter_reason(
+        @file,
+        source,
+        qualified_only_ref,
+        7,
+        true,
+        @tables,
+        product,
+        @typed,
+        record_ty,
+        @mutable output[..],
+        @mutable writer
+    );
+    check(stale_qualifier_result.span.len == 0u64 && stale_qualifier_result.err == 5u8);
+    stale_constraint.name.qualifier.source_gen = 7;
+    |types|::tref_constraints_set(@mutable tables.type_references, 0, stale_constraint);
+
+    // Negative twin 3: file-qualified 2-segment domain across non-same-instance import fails closed.
+    install_alias.same_instance = false;
+    |symbols|::file_aliases_set(product, 0, install_alias);
+    writer = |encoding|::start();
+    let cross_instance_result: |applications|::ParamResult = |applications|::parameter_reason(
+        @file,
+        source,
+        qualified_only_ref,
+        7,
+        true,
+        @tables,
+        product,
+        @typed,
+        record_ty,
+        @mutable output[..],
+        @mutable writer
+    );
+    check(cross_instance_result.span.len == 0u64 && cross_instance_result.err != 0u8);
+    install_alias.same_instance = true;
+    |symbols|::file_aliases_set(product, 0, install_alias);
+
+    // Negative twin 4: unqualified local domain parented at ROOT_SYMBOL fails closed when active_module is non-root.
+    check(local_dom > 0 && (local_dom as u64) <= product.symbol_parent.length);
+    |symbols|::symbol_parent_set(product, (local_dom - 1) as u64, |symbols|::ROOT_SYMBOL);
+    writer = |encoding|::start();
+    let wrong_scope_result: |applications|::ParamResult = |applications|::parameter_reason(
+        @file,
+        source,
+        local_only_ref,
+        7,
+        true,
+        @tables,
+        product,
+        @typed,
+        record_ty,
+        @mutable output[..],
+        @mutable writer
+    );
+    check(wrong_scope_result.span.len == 0u64 && wrong_scope_result.err == 5u8);
+
+    |typing|::typed_syntax_side_table_release(move typed);
+    |trees|::syntax_tree_tables_release(move tables);
+}
