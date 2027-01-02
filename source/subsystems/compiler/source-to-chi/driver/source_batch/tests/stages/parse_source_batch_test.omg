@@ -1,4 +1,7 @@
 use driver/source_batch/tests/test_helpers.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {syntax_trees_text}/declarations.omg;
+use {syntax_trees_text}/syntax_trees.omg as trees;
 use {omega}/language/core/cryptography/blake3_portable.omg as blake3;
 use driver/source_batch/multi_file_compile.omg as multi;
 use {omega}/language/core/collections/slice.omg;
@@ -1620,4 +1623,107 @@ public machine test_parse_strip_error_precedence_parity_and_framing()
         );
         |batch|::merge_parsed_strip_block(merged_block, worker_block, acc, s3, false)
     }
+}
+
+// Append `remaining` copies of `chunk` into `target` starting at `start`.
+machine repeat_chunk(
+    target: @mutable [u8],
+    chunk: @[u8],
+    start: u64,
+    remaining: u64
+) -> bool8
+    reaches none
+    terminates by remaining
+{
+    let more: bool8 = remaining > 0u64;
+    let copied: bool8 = match more && start <= 4294967295u64 && chunk.length <= 4294967295u64 {
+        false -> false,
+        true -> |slice|::copy_range::<u8>(chunk, target, 0u64, start, chunk.length)
+    };
+    transition {
+        remaining == 0u64 -> true,
+        !copied -> false,
+        _ -> repeat_chunk(target, chunk, start +| chunk.length, remaining - 1u64)
+    }
+}
+
+machine require_grown_member_counts(
+    page: @|syntax|::ParsedText,
+    retired_copies: u64,
+    inline_copies: u64
+)
+    crashes? Trap
+{
+    |test_helpers|::require_true(page.roots.tables.data_member_count == retired_copies +| inline_copies);
+    |test_helpers|::require_true(page.roots.tables.payload_field_count == retired_copies);
+    |test_helpers|::require_true(page.roots.tables.retired_members.count == retired_copies);
+    |test_helpers|::require_true(page.roots.tables.retired_payload_fields.count == retired_copies);
+    |test_helpers|::require_true(page.roots.tables.inline_data_count == inline_copies);
+    |test_helpers|::require_true(page.roots.tables.inline_data_member_count == inline_copies *| 4u64);
+    |test_helpers|::require_true(page.roots.tables.generics.lifetime_count as u64 == retired_copies);
+    let last_retired: u64 = retired_copies -| 1u64;
+    |test_helpers|::require_true(|trees|::retired_values_get(@page.roots.tables.retired_members, last_retired) == 7u64);
+    |test_helpers|::require_true(|trees|::retired_values_get(@page.roots.tables.retired_payload_fields, last_retired) == 9u64);
+    let payload: |declarations|::DataField = |trees|::tables_payload_fields_get(@page.roots.tables, last_retired);
+    |test_helpers|::require_true(payload.identity.some && payload.identity.value == 8u64);
+}
+
+// Fields, payloads, tombstones, inline records, and generic lifetimes have no
+// per-file fixed cap. Packed reads restore into a fresh small-capacity page.
+public machine test_member_tables_grow_in_the_parser_and_packed_reader()
+    satisfies ParseSourceBatchTests::run
+    crashes? Trap
+{
+    let retired_copies: u64 = 1026u64;
+    let inline_copies: u64 = 18u64;
+    let retired_decl: @[u8] = "data R<'a> { retired # 7; # 1 case V(# 8 x: u64, retired # 9); } ";
+    let inline_decl: @[u8] = "data I { x: data D { a: u64; b: u64; c: u64; d: u64; }; } ";
+    let malformed: @[u8] = "data E { x u64; }";
+    let retired_bytes: u64 = retired_decl.length *| retired_copies;
+    let inline_bytes: u64 = inline_decl.length *| inline_copies;
+    let valid_length: u64 = retired_bytes +| inline_bytes;
+    mutable storage: |dynamic_buffer|::DynamicBuffer<u8> = match |dynamic_buffer|::allocate_zeroed::<u8>(valid_length +| malformed.length) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> move buffer
+    };
+    |test_helpers|::require_true(repeat_chunk(|dynamic_buffer|::as_mut_slice::<u8>(@mutable storage), retired_decl, 0u64, retired_copies));
+    |test_helpers|::require_true(repeat_chunk(|dynamic_buffer|::as_mut_slice::<u8>(@mutable storage), inline_decl, retired_bytes, inline_copies));
+    |test_helpers|::require_true(|slice|::copy_range::<u8>(
+        malformed,
+        |dynamic_buffer|::as_mut_slice::<u8>(@mutable storage),
+        0u64,
+        valid_length,
+        malformed.length
+    ));
+    mutable parsed: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    check_member_growth(|dynamic_buffer|::as_slice::<u8>(@storage), valid_length, retired_copies, inline_copies, @mutable parsed);
+    |syntax|::parsed_text_release(move parsed);
+    |dynamic_buffer|::release::<u8>(move storage);
+}
+
+machine check_member_growth(
+    source: @[u8],
+    valid_length: u64,
+    retired_copies: u64,
+    inline_copies: u64,
+    parsed: @mutable |syntax|::ParsedText
+)
+    crashes? Trap
+{
+    |test_helpers|::require_true(valid_length <= source.length);
+    |test_helpers|::require_true(|syntax|::parse_text(@source[..valid_length], parsed) in |syntax|::ParseResult::Complete);
+    require_grown_member_counts(parsed, retired_copies, inline_copies);
+
+    mutable block: |packed|::Block = |test_helpers|::open_packed_block();
+    |test_helpers|::require_true(|packed|::append(@mutable block, 0u64, |test_helpers|::source_file_span(0u64, 0u64, valid_length), parsed));
+    mutable restored: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    |test_helpers|::require_true(read_page(@block, 0u64, @mutable restored));
+    require_grown_member_counts(@restored, retired_copies, inline_copies);
+    |syntax|::parsed_text_release(move restored);
+    |packed|::block_release(move block);
+
+    // An error after the growth point is still reported as a parse error.
+    |test_helpers|::require_true(|syntax|::parse_text(source, parsed) in |syntax|::ParseResult::Parse);
 }

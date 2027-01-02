@@ -492,7 +492,7 @@ machine retire(
     number: u64
 ) -> bool8 {
     let slot: u64 = page.count;
-    let outcome: bool8 = match slot < page.values.length {
+    let outcome: bool8 = match slot < 4294967294u64 && |trees|::ensure_retired_len(page, slot + 1) {
         false -> false,
         true -> {
             |trees|::retired_values_set(page, slot, number);
@@ -830,7 +830,7 @@ machine parse_data_members_slow(
                     }
                 },
                 Head::Named { identity, name, rest } -> {
-                    match slot < storage.data_members.length {
+                    match slot < 4294967294u64 && |trees|::ensure_data_member_len(storage, slot + 1) {
                         false -> DataResult::Incomplete,
                         true -> {
                             match parse_member(source, stream, rest, generation, name, identity, clauses, storage, stack) {
@@ -1035,7 +1035,7 @@ machine payload_fields(
                                     MemberResult::Refused {
                                         error: |expected|::token(stream, next, |input|::PUNCT_RIGHT_PAREN)
                                     },
-                                slot >= table.payload_fields.length -> MemberResult::Incomplete,
+                                slot >= 4294967294u64 || !|trees|::ensure_payload_field_len(table, slot + 1) -> MemberResult::Incomplete,
                                 _ -> {
                                     let updated: |members|::Scope = |members|::record(table, scope, number, false, scope.retired);
                                     |trees|::tables_payload_fields_set(table, slot, field);
@@ -1324,11 +1324,13 @@ machine store_inline_definition(
     let inline_start: u64 = table.inline_data_member_count;
     let outcome: u32 = match {
         member_start > member_end || member_end > table.data_members.length -> 0u32,
-        inline_index >= table.inline_data_defs.length || inline_start > table.inline_data_members.length -> 0u32,
+        inline_index >= 4294967294u64 || inline_start > table.inline_data_members.length -> 0u32,
+        !|trees|::ensure_inline_definition_len(table, inline_index + 1) -> 0u32,
         _ -> {
             let member_count: u64 = member_end - member_start;
             let inline_end: u64 = inline_start + member_count;
-            match inline_end <= table.inline_data_members.length {
+            let grown: bool8 = |trees|::ensure_inline_member_len(table, inline_end);
+            match grown && inline_end <= table.inline_data_members.length {
                 false -> 0u32,
                 true -> {
                     mutable stored: |decl|::DataDefinition = definition;
@@ -1469,7 +1471,7 @@ machine parse_inline_data_members(
                     }
                 },
                 Head::Named { identity, name, rest } -> {
-                    match slot < storage.data_members.length {
+                    match slot < 4294967294u64 && |trees|::ensure_data_member_len(storage, slot + 1) {
                         false -> DataResult::Incomplete,
                         true -> {
                             match parse_inline_member(source, stream, rest, generation, name, identity, storage, stack) {
