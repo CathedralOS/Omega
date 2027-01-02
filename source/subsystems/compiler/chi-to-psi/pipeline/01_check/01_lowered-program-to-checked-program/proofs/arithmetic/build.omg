@@ -14,6 +14,7 @@ machine build(
     builder.product = BuildProduct::Package { name: "stage06_proof_arithmetic" };
     let services: [BoundaryServiceReference; 1] = [Build::service::<|vm|::OsPageMemory>(builder)];
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @services[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../../../../../../foundation/page-run-pool" }), @services[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../foundation" }));
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../../../representations/lowered-program" }), @services[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../ordering" }));

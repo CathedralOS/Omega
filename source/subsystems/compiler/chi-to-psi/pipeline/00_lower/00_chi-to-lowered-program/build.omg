@@ -14,6 +14,7 @@ machine build(
     builder.product = BuildProduct::Package { name: "chi_to_lowered_program" };
     let vm_reach: [BoundaryServiceReference; 1] = [Build::service::<|vm|::OsPageMemory>(builder)];
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @vm_reach[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../../../../foundation/page-run-pool" }), @vm_reach[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../chi/internal" }));
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../representations/lowered-program" }), @vm_reach[..]);

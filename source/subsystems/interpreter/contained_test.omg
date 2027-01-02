@@ -12,7 +12,7 @@ use {psi_declaration_encoding}/terms/proposition_table.omg as prop_table;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as type_wire;
 use {system}/virtual_memory/dynamic_buffer.omg;
-use {system}/virtual_memory/page_run_pool.omg as page_pool;
+use {page_run_pool}/page_run_pool.omg as page_pool;
 use {system}/virtual_memory/virtual_memory.omg as memory;
 use {compiler_foundation}/native_bindings.omg as native_bind;
 use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as calling;

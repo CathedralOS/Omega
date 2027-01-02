@@ -25,7 +25,7 @@ use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
 use {native_stage03_frame_protocol}/frame_protocol.omg as frame_proto;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 use {system}/virtual_memory/dynamic_buffer.omg;
-use {system}/virtual_memory/page_run_pool.omg;
+use {page_run_pool}/page_run_pool.omg;
 
 const VEC_POOL_CAPACITY: u64 = 32u64;
 const CLASS_UNSEEN: u8 = 0u8;

@@ -3,7 +3,7 @@ use solver/exact_home_solver.omg as solver;
 use solver/recolor.omg;
 use production.omg;
 use {system}/virtual_memory/dynamic_buffer.omg;
-use {system}/virtual_memory/page_run_pool.omg;
+use {page_run_pool}/page_run_pool.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
 public trait SolverStorageTests {

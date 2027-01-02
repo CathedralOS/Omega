@@ -14,6 +14,9 @@ the toolchain's [bundled catalog](../source/library/packages.tsv).
 | [scientific](scientific) | `{scientific}/complex.omg`, `{scientific}/linear_algebra.omg` | [Compute phasor power](../samples/programs/scientific/w100/nf03_complex_carrier_ops/phasor_power/main.omg) |
 | [task_scheduler](task-scheduler) | `{task_scheduler}/task_scheduler.omg` | [Select the fixed runtime and lifecycle providers](../samples/spec/build/task_runtime_start/valid/build.omg) |
 
+The compiler and interpreter share a [page run pool](../source/foundation/page-run-pool/README.md)
+that applications can also import by path.
+
 For example, an application next to the `packages` directory can import
 `{omega}/build/dependency.omg` in its `build.omg` and register the units package
 inside its Build.

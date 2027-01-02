@@ -88,6 +88,27 @@ machine counts_output(
     outcome
 }
 
+machine uses_page_run_pool(
+    consumer: @[u8]
+) -> bool8
+    reaches none
+{
+    |support|::pipe_contains("|chi|psi/artifact/publication|psi/verify|", consumer) || |support|::pipe_contains(
+        "|chi-to-psi/pipeline/00_lower/00_chi-to-lowered-program|chi-to-psi/pipeline/01_check/01_lowered-program-to-checked-program/control_flow/joins|",
+        consumer
+    ) || |support|::pipe_contains(
+        "|chi-to-psi/pipeline/01_check/01_lowered-program-to-checked-program/discharge|chi-to-psi/pipeline/01_check/01_lowered-program-to-checked-program/proofs/arithmetic|",
+        consumer
+    ) || |support|::pipe_contains(
+        "|chi-to-psi/pipeline/01_check/01_lowered-program-to-checked-program/proofs/prove|chi-to-psi/pipeline/01_check/01_lowered-program-to-checked-program/proofs/search|",
+        consumer
+    ) || |support|::pipe_contains(
+        "|chi-to-psi/pipeline/02_publish/02_checked-program-to-psi|psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/admit_pipeline|",
+        consumer
+    ) || |support|::pipe_contains("|psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocate_pipeline|", consumer)
+        || |support|::pipe_contains("|psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocation/home-assignment|", consumer)
+}
+
 machine permits_arena(
     consumer: @[u8],
     owner: @[u8],
@@ -131,6 +152,8 @@ machine permits_interpreter_owner(
     reaches none
 {
     let outcome: bool8 = match {
+        |byte_buffer|::bytes_equal(owner, "source/subsystems/interpreter") && |byte_buffer|::bytes_equal(provider, "source/foundation/page-run-pool") ->
+            reads_one(has_imported, imported, "page_run_pool.omg"),
         |byte_buffer|::bytes_equal(owner, "source/subsystems/interpreter") ->
             |byte_buffer|::bytes_equal(provider, "source/subsystems/compiler/psi/semantics/work") && reads_any(
                 has_imported,
@@ -711,6 +734,8 @@ public machine permits(
                     match {
                         |byte_buffer|::bytes_equal(provider, "source/foundation/record-storage") ->
                             publication_input && fixture_reads(file_path, has_imported, imported, "|limits.omg|reader.omg|writer.omg|"),
+                        |byte_buffer|::bytes_equal(provider, "source/foundation/page-run-pool") ->
+                            uses_page_run_pool(consumer) && reads_one(has_imported, imported, "page_run_pool.omg"),
                         |byte_buffer|::bytes_equal(provider, "source/foundation/arena") -> permits_arena(consumer, owner, file_path, has_imported, imported),
                         !(provider.length >= compiler_prefix.length && |byte_buffer|::bytes_starts_with(provider, compiler_prefix)) ->
                             permits_non_compiler_provider(consumer, owner, provider, file_path, has_imported, imported),

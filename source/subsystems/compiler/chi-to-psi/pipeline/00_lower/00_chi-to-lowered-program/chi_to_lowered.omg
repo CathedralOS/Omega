@@ -4,7 +4,7 @@
 // `program.types.publication` alone.
 
 use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
-use {system}/virtual_memory/page_run_pool.omg;
+use {page_run_pool}/page_run_pool.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use service_ceilings_finish.omg as service_ceilings;
 use service_parents.omg;
