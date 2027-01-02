@@ -1515,6 +1515,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "omega-compiler-cabi"
+version = "0.1.0"
+dependencies = [
+ "omega",
+ "terminal-runtime",
+]
+
+[[package]]
 name = "omega-source"
 version = "0.1.0"
 dependencies = [

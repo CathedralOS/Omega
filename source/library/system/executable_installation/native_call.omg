@@ -14,7 +14,7 @@ use virtual_memory/virtual_memory.omg;
 // Each platform dispatch leaf uses `TableArguments::DispatchOnly` on the
 // trailing `entry: @InstalledEntry in InstalledEntry::Verified` parameter, so
 // the preceding parameters cross in exact `ForeignExportInboundSpec::Plain`
-// C ABI order (matching `compile_chi_to_provider` / `omega chi compile-provider`).
+// C ABI order (matching `CompilerInvocation::compile_chi_to_provider`).
 // Borrowed byte slices (`@[u8]` / `@mutable [u8]`) are carried by single-field
 // 16-byte `{ pointer: u64, length: u64 }` records passed by address.
 

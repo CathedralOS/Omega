@@ -527,7 +527,7 @@ public machine compile_chi_bytes_to_psiart(
     outcome
 }
 
-// Standalone `CHI\0` wire admission for `omega chi admit` using a fresh empty
+// Standalone `CHI\0` wire admission using a fresh empty
 // receiving environment (zero ambient host bindings).
 public machine admit_chi_bytes_standalone(
     chi_bytes: @[u8]
@@ -563,7 +563,7 @@ public machine admit_chi_bytes_standalone(
     outcome
 }
 
-// Standalone `CHI\0` -> `PSITERM\0` compilation for `omega chi compile-psi`.
+// Standalone `CHI\0` -> `PSITERM\0` compilation using a fresh empty environment.
 public machine compile_chi_bytes_to_psi_standalone(
     chi_bytes: @[u8],
     psi_output: @mutable [u8],
@@ -582,7 +582,7 @@ public machine compile_chi_bytes_to_psi_standalone(
     outcome
 }
 
-// Standalone `CHI\0` -> `PSIART\0\0` v5 compilation for `omega chi`.
+// Standalone `CHI\0` -> `PSIART\0\0` v5 compilation using a fresh empty environment.
 public machine compile_chi_bytes_to_psiart_standalone(
     chi_bytes: @[u8],
     psiart_output: @mutable [u8],

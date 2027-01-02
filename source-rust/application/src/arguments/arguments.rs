@@ -34,7 +34,6 @@
 pub(crate) mod analyze;
 pub(crate) mod audit;
 mod build_grants;
-pub(crate) mod chi;
 pub(crate) mod compile;
 pub(crate) mod inspect;
 pub(crate) mod packages;
@@ -75,7 +74,6 @@ pub(crate) enum FormatInput {
 pub(crate) enum Invocation {
     ListProfiles(std::path::PathBuf),
     Compile(CompileArguments),
-    Chi(chi::ChiArguments),
     Run(RunArguments),
     ParseSource(std::path::PathBuf),
     FormatSource {
@@ -188,7 +186,6 @@ fn parse_command(arguments: &mut Arguments) -> Result<Invocation, UsageError> {
     match first_argument.as_deref().and_then(std::ffi::OsStr::to_str) {
         Some("packages") => parse_packages_subsystem(arguments),
         Some("psi") => parse_psi_subsystem(arguments),
-        Some("chi") => finish_subcommand(chi::parse_arguments(arguments), chi::USAGE, Invocation::Chi),
         Some("source") => return source::parse(arguments),
         Some("build") => {
             let build_argument = arguments.next_argument();

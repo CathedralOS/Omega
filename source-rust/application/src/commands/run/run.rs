@@ -59,8 +59,6 @@ pub(crate) fn run(
     let run_request = RunRequest {
         run_directories: arguments.run_directories,
         program_launch,
-        allow_compiler_invocation: arguments.run_allow_compiler_invocation,
-        allow_provider_loader: arguments.run_allow_provider_loader,
         guest_arguments: arguments.guest_arguments,
         build_snapshot: crate::arguments::build_snapshot(
             arguments.profile_name,

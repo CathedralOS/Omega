@@ -12,21 +12,20 @@
 // 2. End-to-end Omega source program calling
 //    `ProviderLoader::<MathOps>::load_provider(@image, @desc)` +
 //    `|provider|::get::<MathOps>(@loaded)` + `invoke ops.compute(41u64)`
-//    running under `omega run --run-allow ProviderLoader` executes real
+//    running under `omega run` executes real
 //    compiled host native W^X machine code across sequential replacement eras.
 // 3. Portable Psi (`PSITERM\0`) and WebAssembly (`wasm32_freestanding` `\0asm`)
 //    companion paths verify and execute cleanly through the same
 //    `ProviderLoader::load_provider` surface.
 // 4. Negative fail-closed twins:
-//    - ungranted `ProviderLoader` (omitting `--run-allow ProviderLoader`),
+//    - removed `--run-allow ProviderLoader` CLI flag rejected & contained saved `.psi` refused,
 //    - tampered native image bytes,
 //    - BLAKE3 `realization_identity` digest mismatch,
 //    - target mismatch (cross-target ELF image on macOS host / vice versa),
 //    - wrong requirement contract (method name / arity / scalar type mismatch),
 //    - Wasm module with an injected ambient import section,
 //    - forged `Provider<R>` struct literal / zero-init rejected at compile time,
-//    - user-authored fake `boundary trait ProviderLoader<R>` refused even with
-//      `--run-allow ProviderLoader`.
+//    - user-authored fake `boundary trait ProviderLoader<R>` refused.
 
 #![forbid(unsafe_code)]
 #![deny(clippy::wildcard_enum_match_arm)]
@@ -524,14 +523,7 @@ public machine main()
     let mount = format!("{}::/provider", data_dir.display());
     let run_out = run_omega(
         &guest_dir,
-        &[
-            "run",
-            "--run-directories-readonly",
-            &mount,
-            "--run-allow",
-            "ProviderLoader",
-            "build.omg",
-        ],
+        &["run", "--run-directories-readonly", &mount, "build.omg"],
     );
     assert!(
         run_out.status.success(),
@@ -568,14 +560,7 @@ fn live_provider_loader_portable_psi_and_wasm_companion_paths() {
     let mount = format!("{}::/provider", data_dir.display());
     let psi_run = run_omega(
         &guest_dir,
-        &[
-            "run",
-            "--run-directories-readonly",
-            &mount,
-            "--run-allow",
-            "ProviderLoader",
-            "build.omg",
-        ],
+        &["run", "--run-directories-readonly", &mount, "build.omg"],
     );
     assert!(
         psi_run.status.success(),
@@ -623,14 +608,7 @@ machine main()
 
     let wasm_run = run_omega(
         &wasm_guest_dir,
-        &[
-            "run",
-            "--target",
-            "wasm32_freestanding",
-            "--run-allow",
-            "ProviderLoader",
-            "main.omg",
-        ],
+        &["run", "--target", "wasm32_freestanding", "main.omg"],
     );
     assert!(
         wasm_run.status.success(),
@@ -675,14 +653,7 @@ machine main()
 
     let wasm_bad_run = run_omega(
         &wasm_bad_dir,
-        &[
-            "run",
-            "--target",
-            "wasm32_freestanding",
-            "--run-allow",
-            "ProviderLoader",
-            "main.omg",
-        ],
+        &["run", "--target", "wasm32_freestanding", "main.omg"],
     );
     assert!(
         !wasm_bad_run.status.success(),
@@ -719,17 +690,63 @@ fn live_provider_loader_fail_closed_negative_twins() {
     fs::create_dir_all(&data_dir).unwrap();
     let mount = format!("{}::/provider", data_dir.display());
 
-    // Twin A: Zero ambient authority — omit `--run-allow ProviderLoader`.
+    // Twin A: Removed `--run-allow ProviderLoader` CLI flag is rejected, and
+    // contained untrusted saved `.psi` execution fails closed on `ProviderLoader`.
     fs::write(data_dir.join("image.bin"), &valid_image).unwrap();
     fs::write(data_dir.join("desc.bin"), &valid_desc).unwrap();
-    let ungranted = run_omega(
+    let cli_reject = run_omega(
         &guest_dir,
-        &["run", "--run-directories-readonly", &mount, "build.omg"],
+        &[
+            "run",
+            "--run-directories-readonly",
+            &mount,
+            "--run-allow",
+            "ProviderLoader",
+            "build.omg",
+        ],
     );
-    let ungranted_text = format_output(&ungranted);
+    let cli_reject_text = format_output(&cli_reject);
     assert!(
-        !ungranted.status.success() && ungranted_text.contains("ProviderLoader"),
-        "ungranted ProviderLoader MUST fail closed mentioning ProviderLoader:\n{ungranted_text}"
+        !cli_reject.status.success()
+            && cli_reject_text.contains("unsupported runtime Product service"),
+        "removed `--run-allow ProviderLoader` CLI flag MUST be rejected:\n{cli_reject_text}"
+    );
+    let contained_dir = scratch.path().join("contained_loader");
+    fs::create_dir_all(&contained_dir).unwrap();
+    let contained_main = r#"use {omega}/language/core/types/provider.omg as provider;
+
+data ComputeFn = machine(value: u64) -> u64 reaches none;
+
+data MathOps {
+    compute: ComputeFn;
+}
+
+machine main()
+    crashes? Trap
+    reaches none
+{
+    let empty: [u8; 1] = [0u8];
+    let loaded: |provider|::Provider<MathOps> = |provider|::ProviderLoader::<MathOps>::load_provider(@empty[..], @empty[..]);
+    let ops: @MathOps = |provider|::get::<MathOps>(@loaded);
+    _ = invoke ops.compute(41u64);
+}
+"#;
+    fs::write(contained_dir.join("main.omg"), contained_main).unwrap();
+    let saved_psi = scratch.path().join("saved_loader.psi");
+    let emit_psi = run_omega(
+        &contained_dir,
+        &["--emit-psi", saved_psi.to_str().unwrap(), "main.omg"],
+    );
+    assert!(
+        emit_psi.status.success(),
+        "emitting saved .psi failed:\n{}",
+        format_output(&emit_psi)
+    );
+    let contained = run_omega(&contained_dir, &["run", saved_psi.to_str().unwrap()]);
+    let contained_text = format_output(&contained);
+    assert!(
+        !contained.status.success() && contained_text.contains("ProviderLoader"),
+        "contained untrusted saved .psi MUST fail closed mentioning ProviderLoader:\n{contained_text}"
     );
 
     // Twin B: Tampered image bytes -> BLAKE3 realization_identity mismatch traps.
@@ -740,14 +757,7 @@ fn live_provider_loader_fail_closed_negative_twins() {
     fs::write(data_dir.join("desc.bin"), &valid_desc).unwrap();
     let tampered = run_omega(
         &guest_dir,
-        &[
-            "run",
-            "--run-directories-readonly",
-            &mount,
-            "--run-allow",
-            "ProviderLoader",
-            "build.omg",
-        ],
+        &["run", "--run-directories-readonly", &mount, "build.omg"],
     );
     let tampered_text = format_output(&tampered);
     assert!(
@@ -762,14 +772,7 @@ fn live_provider_loader_fail_closed_negative_twins() {
     fs::write(data_dir.join("desc.bin"), &wrong_digest_desc).unwrap();
     let wrong_digest = run_omega(
         &guest_dir,
-        &[
-            "run",
-            "--run-directories-readonly",
-            &mount,
-            "--run-allow",
-            "ProviderLoader",
-            "build.omg",
-        ],
+        &["run", "--run-directories-readonly", &mount, "build.omg"],
     );
     let wrong_digest_text = format_output(&wrong_digest);
     assert!(
@@ -786,14 +789,7 @@ fn live_provider_loader_fail_closed_negative_twins() {
     fs::write(data_dir.join("desc.bin"), &foreign_desc).unwrap();
     let wrong_target = run_omega(
         &guest_dir,
-        &[
-            "run",
-            "--run-directories-readonly",
-            &mount,
-            "--run-allow",
-            "ProviderLoader",
-            "build.omg",
-        ],
+        &["run", "--run-directories-readonly", &mount, "build.omg"],
     );
     let wrong_target_text = format_output(&wrong_target);
     assert!(
@@ -820,14 +816,7 @@ fn live_provider_loader_fail_closed_negative_twins() {
     .unwrap();
     let wrong_contract = run_omega(
         &wrong_contract_dir,
-        &[
-            "run",
-            "--run-directories-readonly",
-            &mount,
-            "--run-allow",
-            "ProviderLoader",
-            "build.omg",
-        ],
+        &["run", "--run-directories-readonly", &mount, "build.omg"],
     );
     let wrong_contract_text = format_output(&wrong_contract);
     assert!(
@@ -862,8 +851,7 @@ machine main()
         format_output(&forged_out)
     );
 
-    // Twin G: Anti-spoofing — user-authored fake `boundary trait ProviderLoader<R>`
-    // is refused even WITH `--run-allow ProviderLoader`.
+    // Twin G: Anti-spoofing — user-authored fake `boundary trait ProviderLoader<R>` is refused.
     let spoof_dir = scratch.path().join("spoof_provider_loader");
     fs::create_dir_all(&spoof_dir).unwrap();
     let spoof_main = r#"use {omega}/language/core/types/provider.omg as provider;
@@ -894,13 +882,10 @@ machine main()
 }
 "#;
     fs::write(spoof_dir.join("main.omg"), spoof_main).unwrap();
-    let spoof_out = run_omega(
-        &spoof_dir,
-        &["run", "--run-allow", "ProviderLoader", "main.omg"],
-    );
+    let spoof_out = run_omega(&spoof_dir, &["run", "main.omg"]);
     assert!(
         !spoof_out.status.success(),
-        "spoofed user boundary trait ProviderLoader MUST be refused even with --run-allow ProviderLoader:\n{}",
+        "spoofed user boundary trait ProviderLoader MUST be refused:\n{}",
         format_output(&spoof_out)
     );
 }

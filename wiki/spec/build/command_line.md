@@ -28,13 +28,7 @@ omega packages install <source> ...
 omega packages update [package-or-alias...] ...
 omega psi inspect --machine <qualified> [--target <name>] [--output <file>] <root.omg>
 omega psi inspect --artifact <file> [--max-psi-input-bytes <bytes>] [--emit-observation-profile <new-file> | --verify-observation-profile <file>]
-omega chi admit [--target <name>] <file.chi>
-omega chi compile-psi [--target <name>] --output <file.psi> <file.chi>
-omega chi compile-native [--target <name>] --output <image> <file.chi>
-omega chi compile-provider [--target <name>] --output <image> --wire <description> <file.chi>
 ```
-
-`omega chi` invokes the checked Chi-to-Psi and Psi-to-native compiler pipeline directly on a serialized `.chi` wire module, defaulting `--target` to the host target profile. `admit` validates the wire module, `compile-psi` emits a checked Psi artifact (`--output`), `compile-native` emits a standalone native image (`--output`), and `compile-provider` emits a paired native provider image (`--output`) and verified `OMGCMPD\0` component description (`--wire`).
 
 Publishing native output from Omega source requires the `build` command. A source path alone, with or without compilation options, is a usage error. Checking source, emitting Psi and compiling a trusted Psi artifact keep their explicit top-level flags.
 

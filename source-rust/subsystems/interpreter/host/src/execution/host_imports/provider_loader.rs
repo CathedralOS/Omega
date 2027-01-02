@@ -854,7 +854,7 @@ impl LiveProviderLoaderImport {
         if !delegation.is_granted() {
             return Err(TerminalRuntimeError::missing(
                 "runtime-provider-loader",
-                "program reaches `ProviderLoader::load_provider` without `--run-allow ProviderLoader`",
+                "program reaches `ProviderLoader::load_provider`, which is unavailable in contained execution",
             ));
         }
         let Some(table) = table else {

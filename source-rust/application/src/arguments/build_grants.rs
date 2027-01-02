@@ -2,13 +2,10 @@
 use package_compilation::build_execution::{BuildNetworkInvocation, BuildProgramInvocation};
 use std::ffi::OsStr;
 
-// Shared parser for `--run-allow ProgramLaunch`, `--run-allow CompilerInvocation`,
-// and `--run-allow ProviderLoader`.
+// Shared parser for `--run-allow ProgramLaunch`.
 #[derive(Default)]
 pub(super) struct RunProgramGrantArguments {
     pub(super) allow_program_launch: bool,
-    pub(super) allow_compiler_invocation: bool,
-    pub(super) allow_provider_loader: bool,
 }
 
 impl RunProgramGrantArguments {
@@ -24,32 +21,14 @@ impl RunProgramGrantArguments {
                     super::set_flag(&mut self.allow_program_launch, "--run-allow ProgramLaunch")?;
                     return Ok(true);
                 }
-                "CompilerInvocation" => {
-                    super::set_flag(
-                        &mut self.allow_compiler_invocation,
-                        "--run-allow CompilerInvocation",
-                    )?;
-                    return Ok(true);
-                }
-                "ProviderLoader" => {
-                    super::set_flag(
-                        &mut self.allow_provider_loader,
-                        "--run-allow ProviderLoader",
-                    )?;
-                    return Ok(true);
-                }
                 _ => return Err(format!("unsupported runtime Product service `{name}`")),
             }
         }
         Ok(false)
     }
 
-    pub(super) fn finish(self) -> (bool, bool, bool) {
-        (
-            self.allow_program_launch,
-            self.allow_compiler_invocation,
-            self.allow_provider_loader,
-        )
+    pub(super) fn finish(self) -> bool {
+        self.allow_program_launch
     }
 }
 

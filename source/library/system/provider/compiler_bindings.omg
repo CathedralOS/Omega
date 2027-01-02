@@ -1,0 +1,334 @@
+use {omega}/language/core/process/external_binding.omg as native;
+use provider/compiler_invocation.omg as compiler_host;
+
+// Binds `{system}/provider/compiler_invocation.omg::NativeCompilerImports` to
+// the toolchain's in-process `libomega_compiler` shared library across all six
+// hosted targets. Native applications opt into in-process `CompilerInvocation`
+// by granting `CompilerInvocation` in `{system}`'s allowed service ceiling and
+// calling `Build::select_provider::<|compiler|::CompilerInvocation, |compiler_host|::NativeCompilerInvocation>(builder, <target>)`.
+
+machine configure(
+    builder: @mutable BuildPlan
+) {
+    // linux_x86_64
+    Build::bind_native::<|compiler_host|::NativeCompilerImports::open_session>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libomega_compiler.so",
+                symbol: "omega_compiler_open_session",
+                version: ""
+            }
+        }
+    );
+    Build::bind_native::<|compiler_host|::NativeCompilerImports::admit_chi_bytes>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libomega_compiler.so",
+                symbol: "omega_compiler_admit_chi_bytes",
+                version: ""
+            }
+        }
+    );
+    Build::bind_native::<|compiler_host|::NativeCompilerImports::compile_chi_to_psi>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libomega_compiler.so",
+                symbol: "omega_compiler_compile_chi_to_psi",
+                version: ""
+            }
+        }
+    );
+    Build::bind_native::<|compiler_host|::NativeCompilerImports::compile_chi_to_native>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libomega_compiler.so",
+                symbol: "omega_compiler_compile_chi_to_native",
+                version: ""
+            }
+        }
+    );
+    Build::bind_native::<|compiler_host|::NativeCompilerImports::compile_chi_to_provider>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libomega_compiler.so",
+                symbol: "omega_compiler_compile_chi_to_provider",
+                version: ""
+            }
+        }
+    );
+
+    // linux_arm64
+    Build::bind_native::<|compiler_host|::NativeCompilerImports::open_session>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libomega_compiler.so",
+                symbol: "omega_compiler_open_session",
+                version: ""
+            }
+        }
+    );
+    Build::bind_native::<|compiler_host|::NativeCompilerImports::admit_chi_bytes>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libomega_compiler.so",
+                symbol: "omega_compiler_admit_chi_bytes",
+                version: ""
+            }
+        }
+    );
+    Build::bind_native::<|compiler_host|::NativeCompilerImports::compile_chi_to_psi>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libomega_compiler.so",
+                symbol: "omega_compiler_compile_chi_to_psi",
+                version: ""
+            }
+        }
+    );
+    Build::bind_native::<|compiler_host|::NativeCompilerImports::compile_chi_to_native>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libomega_compiler.so",
+                symbol: "omega_compiler_compile_chi_to_native",
+                version: ""
+            }
+        }
+    );
+    Build::bind_native::<|compiler_host|::NativeCompilerImports::compile_chi_to_provider>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libomega_compiler.so",
+                symbol: "omega_compiler_compile_chi_to_provider",
+                version: ""
+            }
+        }
+    );
+
+    // macos_x86_64
+    Build::bind_native::<|compiler_host|::NativeCompilerImports::open_session>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "@rpath/libomega_compiler.dylib",
+                symbol: "_omega_compiler_open_session"
+            }
+        }
+    );
+    Build::bind_native::<|compiler_host|::NativeCompilerImports::admit_chi_bytes>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "@rpath/libomega_compiler.dylib",
+                symbol: "_omega_compiler_admit_chi_bytes"
+            }
+        }
+    );
+    Build::bind_native::<|compiler_host|::NativeCompilerImports::compile_chi_to_psi>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "@rpath/libomega_compiler.dylib",
+                symbol: "_omega_compiler_compile_chi_to_psi"
+            }
+        }
+    );
+    Build::bind_native::<|compiler_host|::NativeCompilerImports::compile_chi_to_native>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "@rpath/libomega_compiler.dylib",
+                symbol: "_omega_compiler_compile_chi_to_native"
+            }
+        }
+    );
+    Build::bind_native::<|compiler_host|::NativeCompilerImports::compile_chi_to_provider>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "@rpath/libomega_compiler.dylib",
+                symbol: "_omega_compiler_compile_chi_to_provider"
+            }
+        }
+    );
+
+    // macos_arm64
+    Build::bind_native::<|compiler_host|::NativeCompilerImports::open_session>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "@rpath/libomega_compiler.dylib",
+                symbol: "_omega_compiler_open_session"
+            }
+        }
+    );
+    Build::bind_native::<|compiler_host|::NativeCompilerImports::admit_chi_bytes>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "@rpath/libomega_compiler.dylib",
+                symbol: "_omega_compiler_admit_chi_bytes"
+            }
+        }
+    );
+    Build::bind_native::<|compiler_host|::NativeCompilerImports::compile_chi_to_psi>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "@rpath/libomega_compiler.dylib",
+                symbol: "_omega_compiler_compile_chi_to_psi"
+            }
+        }
+    );
+    Build::bind_native::<|compiler_host|::NativeCompilerImports::compile_chi_to_native>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "@rpath/libomega_compiler.dylib",
+                symbol: "_omega_compiler_compile_chi_to_native"
+            }
+        }
+    );
+    Build::bind_native::<|compiler_host|::NativeCompilerImports::compile_chi_to_provider>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "@rpath/libomega_compiler.dylib",
+                symbol: "_omega_compiler_compile_chi_to_provider"
+            }
+        }
+    );
+
+    // windows_x86_64
+    Build::bind_native::<|compiler_host|::NativeCompilerImports::open_session>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName {
+                library: "omega_compiler.dll",
+                export: "omega_compiler_open_session"
+            }
+        }
+    );
+    Build::bind_native::<|compiler_host|::NativeCompilerImports::admit_chi_bytes>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName {
+                library: "omega_compiler.dll",
+                export: "omega_compiler_admit_chi_bytes"
+            }
+        }
+    );
+    Build::bind_native::<|compiler_host|::NativeCompilerImports::compile_chi_to_psi>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName {
+                library: "omega_compiler.dll",
+                export: "omega_compiler_compile_chi_to_psi"
+            }
+        }
+    );
+    Build::bind_native::<|compiler_host|::NativeCompilerImports::compile_chi_to_native>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName {
+                library: "omega_compiler.dll",
+                export: "omega_compiler_compile_chi_to_native"
+            }
+        }
+    );
+    Build::bind_native::<|compiler_host|::NativeCompilerImports::compile_chi_to_provider>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName {
+                library: "omega_compiler.dll",
+                export: "omega_compiler_compile_chi_to_provider"
+            }
+        }
+    );
+
+    // windows_arm64
+    Build::bind_native::<|compiler_host|::NativeCompilerImports::open_session>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName {
+                library: "omega_compiler.dll",
+                export: "omega_compiler_open_session"
+            }
+        }
+    );
+    Build::bind_native::<|compiler_host|::NativeCompilerImports::admit_chi_bytes>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName {
+                library: "omega_compiler.dll",
+                export: "omega_compiler_admit_chi_bytes"
+            }
+        }
+    );
+    Build::bind_native::<|compiler_host|::NativeCompilerImports::compile_chi_to_psi>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName {
+                library: "omega_compiler.dll",
+                export: "omega_compiler_compile_chi_to_psi"
+            }
+        }
+    );
+    Build::bind_native::<|compiler_host|::NativeCompilerImports::compile_chi_to_native>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName {
+                library: "omega_compiler.dll",
+                export: "omega_compiler_compile_chi_to_native"
+            }
+        }
+    );
+    Build::bind_native::<|compiler_host|::NativeCompilerImports::compile_chi_to_provider>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName {
+                library: "omega_compiler.dll",
+                export: "omega_compiler_compile_chi_to_provider"
+            }
+        }
+    );
+}

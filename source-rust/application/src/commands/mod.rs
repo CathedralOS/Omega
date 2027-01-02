@@ -13,8 +13,6 @@
 
 #[path = "analyze/analyze.rs"]
 pub(crate) mod analyze;
-#[path = "chi/chi.rs"]
-pub(crate) mod chi;
 #[path = "compile/compile.rs"]
 pub(crate) mod compile;
 #[path = "complexity/complexity.rs"]
