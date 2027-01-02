@@ -1841,3 +1841,60 @@ public machine encode_aarch64_byte_sequence_equal(
     };
     outcome
 }
+
+// Emits a 4-word (16-byte) canonical PC-relative literal-address placeholder on AArch64:
+//   word 0: `ADR Xd, #0` (`0x10000000 | destination`)
+//   words 1..3: `NOP` (`0xd503201f`)
+// `append_and_patch_literal_pool` rewrites word 0 to `ADR Xd, #delta` when `delta < 1 MiB`,
+// or expands the 4-word slot into `ADR Xd, #0; MOVZ Xscratch, #lo16; MOVK Xscratch, #hi16, LSL #16; ADD Xd, Xd, Xscratch`
+// for `1 MiB <= delta < 4 GiB` (position-independent and invariant to Mach-O/ELF/PE `text_address mod 4096`).
+public machine encode_aarch64_literal_address(
+    text_store: @mutable [u8],
+    destination: u8,
+    site: u64,
+    cursor: |text|::EncodeCursor
+) -> |text|::EncodeCursor {
+    let outcome: |text|::EncodeCursor = match {
+        destination > 30u8 ->
+            |text|::EncodeCursor {
+                status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
+                site: site,
+                text_len: 0u64,
+                encoded_count: cursor.encoded_count
+            },
+        (cursor.text_len & 3u64) != 0u64 ->
+            |text|::EncodeCursor {
+                status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
+                site: site,
+                text_len: 0u64,
+                encoded_count: cursor.encoded_count
+            },
+        _ -> {
+            let adr_placeholder: u32 = 0x10000000u32 | (destination as u32);
+            let nop_word: u32 = 0xd503201fu32;
+            let after_word0: u64 = |text|::append_u32_le_text(adr_placeholder, cursor.text_len, text_store);
+            let after_word1: u64 = match after_word0 > |text|::REL32_SPAN {
+                true -> after_word0,
+                false -> |text|::append_u32_le_text(nop_word, after_word0, text_store)
+            };
+            let after_word2: u64 = match after_word1 > |text|::REL32_SPAN {
+                true -> after_word1,
+                false -> |text|::append_u32_le_text(nop_word, after_word1, text_store)
+            };
+            let after_word3: u64 = match after_word2 > |text|::REL32_SPAN {
+                true -> after_word2,
+                false -> |text|::append_u32_le_text(nop_word, after_word2, text_store)
+            };
+            match after_word3 > |text|::REL32_SPAN {
+                true -> |text|::EncodeCursor {
+                        status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
+                        site: site,
+                        text_len: 0u64,
+                        encoded_count: cursor.encoded_count
+                    },
+                false -> |text|::finish_instruction(after_word3, cursor, site)
+            }
+        }
+    };
+    outcome
+}

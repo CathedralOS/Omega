@@ -1635,15 +1635,8 @@ machine encode_resolved(
 {
     let outcome: |text|::EncodeCursor = match {
         instruction.opcode == |machine_forms|::OP_LITERAL_ADDRESS ->
-            match prog.target_arch == |bound_ir|::BOUND_ARCH_X86_64 && cursor.text_len <= 4294967292u64 {
-                false ->
-                    |text|::EncodeCursor {
-                        status: |pipeline|::EMIT_REFUSAL_UNSUPPORTED_OP,
-                        site: islot,
-                        text_len: 0u64,
-                        encoded_count: cursor.encoded_count
-                    },
-                true -> {
+            match {
+                prog.target_arch == |bound_ir|::BOUND_ARCH_X86_64 && cursor.text_len <= 4294967292u64 -> {
                     let patch_offset: u32 = (cursor.text_len + 3u64) as u32;
                     let encoded: |text|::EncodeCursor = |x86|::encode_x86_64_literal_address(text_store, instruction.destination_preg, islot, cursor);
                     match encoded.status != |pipeline|::EMIT_OK {
@@ -1666,7 +1659,37 @@ machine encode_resolved(
                                     }
                             }
                     }
-                }
+                },
+                prog.target_arch == |bound_ir|::BOUND_ARCH_AARCH64 && cursor.text_len <= 4294967279u64 -> {
+                    let patch_offset: u32 = cursor.text_len as u32;
+                    let encoded: |text|::EncodeCursor = |arm64|::encode_aarch64_literal_address(text_store, instruction.destination_preg, islot, cursor);
+                    match encoded.status != |pipeline|::EMIT_OK {
+                        true -> encoded,
+                        false ->
+                            match |dynamic_buffer|::push_in_place::<|patches|::LiteralAddressPatch>(
+                                    literal_patches,
+                                    |patches|::LiteralAddressPatch {
+                                        patch_offset: patch_offset,
+                                        literal_start: instruction.literal.start
+                                    }
+                                ) {
+                                true -> encoded,
+                                false ->
+                                    |text|::EncodeCursor {
+                                        status: |pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL,
+                                        site: islot,
+                                        text_len: 0u64,
+                                        encoded_count: cursor.encoded_count
+                                    }
+                            }
+                    }
+                },
+                _ -> |text|::EncodeCursor {
+                        status: |pipeline|::EMIT_REFUSAL_UNSUPPORTED_OP,
+                        site: islot,
+                        text_len: 0u64,
+                        encoded_count: cursor.encoded_count
+                    }
             },
         instruction.opcode == |machine_forms|::OP_BYTE_SEQUENCE_EQUAL -> {
             let first: u64 = instruction.call_arg_start as u64;

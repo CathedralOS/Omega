@@ -32,7 +32,10 @@ public const X64_MAX_PROLOG_BYTES: u32 = 255u32;
 // ARM64 unwind code constants.
 public const ARM64_NOP: u8 = 227u8; // 0xe3
 public const ARM64_END: u8 = 228u8; // 0xe4
+public const ARM64_END_C: u8 = 229u8; // 0xe5
+public const ARM64_MAX_CODE_BYTES: u64 = 1020u64; // 255 code words * 4 bytes
 public const ARM64_MAX_SCALED_OFFSET: u32 = 262143u32; // (1 << 18) - 1
+const ARM64_ESTABLISHED_CAPACITY: u64 = 128u64;
 
 public data FrameProtocolStep [copy] {
     end_offset: u32;
@@ -1257,6 +1260,775 @@ machine append_x64_chained_rows(
     outcome
 }
 
+data Arm64MeasureResult [copy] {
+    ok: bool8;
+    byte_count: u64;
+}
+
+data Arm64PrefixScanResult [copy] {
+    ok: bool8;
+    prefix_count: u64;
+}
+
+data Arm64EstablishResult [copy] {
+    ok: bool8;
+    count: u64;
+}
+
+data Arm64ContinuationResult [copy] {
+    ok: bool8;
+    xdata_pos: u64;
+    row_count: u64;
+    next_begin: u32;
+    next_established_count: u64;
+}
+
+machine arm64_measure_steps_bytes(
+    steps: @[FrameProtocolStep],
+    step_index: u64,
+    accumulated_bytes: u64
+) -> Arm64MeasureResult
+    requires step_index <= steps.length
+    terminates by steps.length - step_index
+{
+    let outcome: Arm64MeasureResult = match step_index >= steps.length {
+        true -> Arm64MeasureResult { ok: true, byte_count: accumulated_bytes },
+        false -> {
+            mutable scratch: [u8; 4];
+            let encoded: |codec_bytes|::WriteResult = arm64_append_code(steps[step_index], @mutable scratch[..], 0u64);
+            match !encoded.ok || encoded.next_pos > 4u64 || accumulated_bytes > 18446744073709551615u64 - encoded.next_pos {
+                true -> Arm64MeasureResult { ok: false, byte_count: 0u64 },
+                false -> arm64_measure_steps_bytes(steps, step_index + 1u64, accumulated_bytes + encoded.next_pos)
+            }
+        }
+    };
+    outcome
+}
+
+machine arm64_scan_split_prefix(
+    prologue: @[FrameProtocolStep],
+    step_index: u64,
+    body_limit: u32,
+    code_bytes: u64,
+    prefix_count: u64
+) -> Arm64PrefixScanResult
+    requires step_index <= prologue.length && prefix_count <= step_index
+    ensures result.prefix_count <= prologue.length
+    terminates by prologue.length - step_index
+{
+    let outcome: Arm64PrefixScanResult = match step_index >= prologue.length {
+        true -> Arm64PrefixScanResult { ok: true, prefix_count: prefix_count },
+        false -> {
+            let step: FrameProtocolStep = prologue[step_index];
+            let expected_end_ok: bool8 = step_index < 1073741823u64 && (step.end_offset as u64) == (step_index + 1u64) * 4u64 && step.end_offset <= body_limit;
+            match !expected_end_ok {
+                true -> Arm64PrefixScanResult { ok: false, prefix_count: 0u64 },
+                false ->
+                    match code_bytes < ARM64_MAX_CODE_BYTES {
+                        false -> arm64_scan_split_prefix(prologue, step_index + 1u64, body_limit, code_bytes, prefix_count),
+                        true -> {
+                            mutable scratch: [u8; 4];
+                            let encoded: |codec_bytes|::WriteResult = arm64_append_code(step, @mutable scratch[..], 0u64);
+                            match !encoded.ok || encoded.next_pos > 4u64 {
+                                true -> Arm64PrefixScanResult { ok: false, prefix_count: 0u64 },
+                                false -> {
+                                    let next_code_bytes: u64 = code_bytes + encoded.next_pos;
+                                    let next_prefix: u64 = match next_code_bytes < ARM64_MAX_CODE_BYTES {
+                                        true -> prefix_count + 1u64,
+                                        false -> prefix_count
+                                    };
+                                    arm64_scan_split_prefix(prologue, step_index + 1u64, body_limit, next_code_bytes, next_prefix)
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+// Mirrors `arm64::establish` in `unwind/arm64.rs`: coalesces adjacent stack
+// allocations at the same save depth while preserving register-save boundaries.
+machine arm64_establish_step(
+    established: @mutable [FrameProtocolStep],
+    count: u64,
+    step: FrameProtocolStep
+) -> Arm64EstablishResult
+    requires count <= established.length
+    ensures result.count <= established.length
+{
+    let outcome: Arm64EstablishResult = match step.effect_kind == EFFECT_UNCHANGED {
+        true -> Arm64EstablishResult { ok: true, count: count },
+        false -> {
+            let coalesced: bool8 = match step.effect_kind == EFFECT_ADJUST_STACK && count > 0u64 {
+                false -> false,
+                true -> {
+                    let prior_index: u64 = count - 1u64;
+                    let prior: FrameProtocolStep = established[prior_index];
+                    match prior.effect_kind == EFFECT_ADJUST_STACK && step.bytes_or_offset < 268435456u32 && prior.bytes_or_offset < 268435456u32 - step.bytes_or_offset {
+                        true -> {
+                            established[prior_index].bytes_or_offset = prior.bytes_or_offset + step.bytes_or_offset;
+                            true
+                        },
+                        false -> false
+                    }
+                }
+            };
+            match coalesced {
+                true -> Arm64EstablishResult { ok: true, count: count },
+                false ->
+                    match count >= established.length {
+                        true -> Arm64EstablishResult { ok: false, count: count },
+                        false -> {
+                            established[count] = step;
+                            Arm64EstablishResult { ok: true, count: count + 1u64 }
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine arm64_establish_slice(
+    steps: @[FrameProtocolStep],
+    step_index: u64,
+    step_limit: u64,
+    established: @mutable [FrameProtocolStep],
+    count: u64
+) -> Arm64EstablishResult
+    requires step_index <= step_limit && step_limit <= steps.length && count <= established.length
+    ensures result.count <= established.length
+    terminates by step_limit - step_index
+{
+    let outcome: Arm64EstablishResult = match step_index >= step_limit {
+        true -> Arm64EstablishResult { ok: true, count: count },
+        false -> {
+            let next_state: Arm64EstablishResult = arm64_establish_step(established, count, steps[step_index]);
+            match !next_state.ok {
+                true -> next_state,
+                false -> arm64_establish_slice(steps, step_index + 1u64, step_limit, established, next_state.count)
+            }
+        }
+    };
+    outcome
+}
+
+machine arm64_write_fragment_xdata(
+    origin_begin: u32,
+    fragment_begin: u32,
+    fragment_end: u32,
+    codes: @mutable [u8],
+    code_length: u64,
+    epilogue_index: u32,
+    epilogue_offsets: @[u32],
+    base_rva: u32,
+    output_bytes: @mutable [u8],
+    xdata_position: u64,
+    pdata_rows: @mutable [PePdataRow],
+    row_count: u64
+) -> UnwindBuildCursor
+    requires row_count <= pdata_rows.length && xdata_position <= output_bytes.length && codes.length >= 1024u64
+{
+    let fail_cursor: UnwindBuildCursor = UnwindBuildCursor { ok: false, xdata_pos: xdata_position, row_count: row_count };
+    let info_opt: |codec_bytes|::OptU32 = checked_add_u32_u64(base_rva, xdata_position);
+    let fragment_length: u32 = match fragment_end > fragment_begin {
+        true -> fragment_end - fragment_begin,
+        false -> 0u32
+    };
+    let scaled_length: u32 = fragment_length >> 2u32;
+    let header_ok: bool8 = info_opt.some && row_count < pdata_rows.length && fragment_begin >= origin_begin && fragment_end > fragment_begin && (fragment_begin & 3u32) == 0u32
+        && (fragment_length & 3u32) == 0u32 && scaled_length <= ARM64_MAX_SCALED_OFFSET && code_length <= ARM64_MAX_CODE_BYTES;
+    let outcome: UnwindBuildCursor = match !header_ok {
+        true -> fail_cursor,
+        false -> {
+            let remainder: u64 = code_length & 3u64;
+            let padded_length: u64 = match remainder == 0u64 {
+                true -> code_length,
+                false -> code_length + (4u64 - remainder)
+            };
+            let code_words: u64 = padded_length >> 2u64;
+            let epilogue_count: u64 = epilogue_offsets.length;
+            let extended: bool8 = epilogue_count > 31u64 || code_words > 31u64;
+            match epilogue_count > 65535u64 || code_words > 255u64 || code_length > padded_length || padded_length > codes.length {
+                true -> fail_cursor,
+                false -> {
+                    let padded: |codec_bytes|::WriteResult = fill_arm64_nops(codes, code_length, padded_length);
+                    match !padded.ok {
+                        true -> fail_cursor,
+                        false -> {
+                            let header_word: u32 = match extended {
+                                true -> scaled_length,
+                                false -> scaled_length | (((epilogue_count as u32) & 31u32) << 22u32) | (((code_words as u32) & 31u32) << 27u32)
+                            };
+                            let after_header: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(output_bytes, xdata_position, header_word);
+                            let after_extension: |codec_bytes|::WriteResult = match {
+                                !after_header.ok -> after_header,
+                                extended ->
+                                    |codec_bytes|::write_u32(
+                                        output_bytes,
+                                        after_header.next_pos,
+                                        (epilogue_count as u32) | (((code_words as u32) & 255u32) << 16u32)
+                                    ),
+                                _ -> after_header
+                            };
+                            let fragment_bias: u32 = fragment_begin - origin_begin;
+                            let after_scopes: |codec_bytes|::WriteResult = match !after_extension.ok {
+                                true -> after_extension,
+                                false ->
+                                    write_rebased_scopes(
+                                        epilogue_offsets,
+                                        0u64,
+                                        fragment_bias,
+                                        fragment_length,
+                                        epilogue_index,
+                                        output_bytes,
+                                        after_extension.next_pos
+                                    )
+                            };
+                            let after_codes: |codec_bytes|::WriteResult = match !after_scopes.ok {
+                                true -> after_scopes,
+                                false -> write_fragment_codes(@codes[..], 0u64, padded_length, output_bytes, after_scopes.next_pos)
+                            };
+                            match !after_codes.ok || after_codes.next_pos < xdata_position || after_codes.next_pos > output_bytes.length {
+                                true -> fail_cursor,
+                                false -> {
+                                    pdata_rows[row_count] = PePdataRow {
+                                        begin: fragment_begin,
+                                        end: fragment_end,
+                                        unwind: info_opt.value
+                                    };
+                                    UnwindBuildCursor {
+                                        ok: true,
+                                        xdata_pos: after_codes.next_pos,
+                                        row_count: row_count + 1u64
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine fill_arm64_nops(
+        codes: @mutable [u8],
+        position: u64,
+        target_length: u64
+    ) -> |codec_bytes|::WriteResult
+        requires position <= target_length && target_length <= codes.length
+        terminates by target_length - position
+    {
+        let outcome: |codec_bytes|::WriteResult = match position < target_length {
+            true -> {
+                codes[position] = ARM64_NOP;
+                fill_arm64_nops(codes, position + 1u64, target_length)
+            },
+            false -> |codec_bytes|::WriteResult { ok: true, next_pos: position }
+        };
+        outcome
+    }
+
+    machine write_rebased_scopes(
+        offsets: @[u32],
+        scope_index: u64,
+        fragment_bias: u32,
+        fragment_length: u32,
+        epilogue_index: u32,
+        output_bytes: @mutable [u8],
+        position: u64
+    ) -> |codec_bytes|::WriteResult
+        requires scope_index <= offsets.length
+        terminates by offsets.length - scope_index
+    {
+        let outcome: |codec_bytes|::WriteResult = match scope_index < offsets.length {
+            false -> |codec_bytes|::WriteResult { ok: true, next_pos: position },
+            true -> {
+                let raw_offset: u32 = offsets[scope_index];
+                match raw_offset < fragment_bias || (raw_offset - fragment_bias) >= fragment_length || ((raw_offset - fragment_bias) & 3u32) != 0u32 {
+                    true -> |codec_bytes|::WriteResult { ok: false, next_pos: position },
+                    false -> {
+                        let rebased_offset: u32 = raw_offset - fragment_bias;
+                        let word: u32 = (rebased_offset >> 2u32) | ((epilogue_index & 1023u32) << 22u32);
+                        let wrote: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(output_bytes, position, word);
+                        match !wrote.ok {
+                            true -> wrote,
+                            false ->
+                                write_rebased_scopes(offsets, scope_index + 1u64, fragment_bias, fragment_length, epilogue_index, output_bytes, wrote.next_pos)
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine write_fragment_codes(
+        codes: @[u8],
+        byte_index: u64,
+        byte_length: u64,
+        output_bytes: @mutable [u8],
+        position: u64
+    ) -> |codec_bytes|::WriteResult
+        requires byte_index <= byte_length && byte_length <= codes.length
+        terminates by byte_length - byte_index
+    {
+        let outcome: |codec_bytes|::WriteResult = match byte_index < byte_length {
+            false -> |codec_bytes|::WriteResult { ok: true, next_pos: position },
+            true -> {
+                let wrote: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(output_bytes, position, codes[byte_index]);
+                match !wrote.ok {
+                    true -> wrote,
+                    false -> write_fragment_codes(codes, byte_index + 1u64, byte_length, output_bytes, wrote.next_pos)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine arm64_encode_steps_reverse(
+    steps: @[FrameProtocolStep],
+    remaining: u64,
+    codes: @mutable [u8],
+    position: u64
+) -> |codec_bytes|::WriteResult
+    requires remaining <= steps.length
+    terminates by remaining
+{
+    let outcome: |codec_bytes|::WriteResult = match remaining == 0u64 {
+        true -> |codec_bytes|::WriteResult { ok: true, next_pos: position },
+        false -> {
+            let step_index: u64 = remaining - 1u64;
+            let wrote: |codec_bytes|::WriteResult = arm64_append_code(steps[step_index], codes, position);
+            match !wrote.ok {
+                true -> wrote,
+                false -> arm64_encode_steps_reverse(steps, step_index, codes, wrote.next_pos)
+            }
+        }
+    };
+    outcome
+}
+
+machine arm64_encode_steps_forward(
+    steps: @[FrameProtocolStep],
+    step_index: u64,
+    codes: @mutable [u8],
+    position: u64
+) -> |codec_bytes|::WriteResult
+    requires step_index <= steps.length
+    terminates by steps.length - step_index
+{
+    let outcome: |codec_bytes|::WriteResult = match step_index >= steps.length {
+        true -> |codec_bytes|::WriteResult { ok: true, next_pos: position },
+        false -> {
+            let wrote: |codec_bytes|::WriteResult = arm64_append_code(steps[step_index], codes, position);
+            match !wrote.ok {
+                true -> wrote,
+                false -> arm64_encode_steps_forward(steps, step_index + 1u64, codes, wrote.next_pos)
+            }
+        }
+    };
+    outcome
+}
+
+machine arm64_build_phantom_prologue(
+    established: @[FrameProtocolStep],
+    established_count: u64,
+    codes: @mutable [u8]
+) -> |codec_bytes|::WriteResult
+    requires established_count <= established.length
+{
+    let after_end_c: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(codes, 0u64, ARM64_END_C);
+    let outcome: |codec_bytes|::WriteResult = match !after_end_c.ok {
+        true -> after_end_c,
+        false -> arm64_encode_steps_reverse(@established[0u64..established_count], established_count, codes, after_end_c.next_pos)
+    };
+    outcome
+}
+
+// Mirrors `arm64::append_rows` + `Fragments::split_prologue` in `unwind/arm64.rs`:
+// emits one `.xdata`/`.pdata` record when the full unwind stream fits in `<= 1020`
+// code bytes, and splits oversized stack-probe prologues into phantom-prologue
+// (`END_C`) continuation fragments otherwise.
+machine arm64_append_rows(
+    func_begin: u32,
+    func_end: u32,
+    prologue: @[FrameProtocolStep],
+    epilogue: @[FrameProtocolStep],
+    epilogue_offsets: @[u32],
+    base_rva: u32,
+    output_bytes: @mutable [u8],
+    xdata_position: u64,
+    pdata_rows: @mutable [PePdataRow],
+    row_count: u64
+) -> UnwindBuildCursor
+    requires row_count <= pdata_rows.length && xdata_position <= output_bytes.length
+{
+    let fail_cursor: UnwindBuildCursor = UnwindBuildCursor { ok: false, xdata_pos: xdata_position, row_count: row_count };
+    let basic_valid: bool8 = func_end > func_begin && (func_begin & 3u32) == 0u32 && ((func_end - func_begin) & 3u32) == 0u32 && ((func_end - func_begin) >> 2u32) <= ARM64_MAX_SCALED_OFFSET
+        && !(epilogue_offsets.length > 0u64 && epilogue.length == 0u64);
+    let outcome: UnwindBuildCursor = match !basic_valid {
+        true -> fail_cursor,
+        false -> {
+            let func_length: u32 = func_end - func_begin;
+            let epilogues_valid: bool8 = match epilogue_offsets.length == 0u64 {
+                true -> true,
+                false -> {
+                    let first_offset: u32 = epilogue_offsets[0u64];
+                    match (first_offset & 3u32) != 0u32 || first_offset >= func_length {
+                        true -> false,
+                        false -> validate_epilogue_offsets(epilogue_offsets, 1u64, func_length)
+                    }
+                }
+            };
+            match !epilogues_valid {
+                true -> fail_cursor,
+                false -> {
+                    let pro_measure: Arm64MeasureResult = arm64_measure_steps_bytes(prologue, 0u64, 0u64);
+                    let epi_measure: Arm64MeasureResult = match epilogue_offsets.length > 0u64 {
+                        true -> arm64_measure_steps_bytes(epilogue, 0u64, 0u64),
+                        false -> Arm64MeasureResult { ok: true, byte_count: 0u64 }
+                    };
+                    let extra_end_bytes: u64 = match epilogue_offsets.length > 0u64 {
+                        true -> 2u64,
+                        false -> 1u64
+                    };
+                    match !pro_measure.ok || !epi_measure.ok {
+                        true -> fail_cursor,
+                        false -> {
+                            let fits_single: bool8 = pro_measure.byte_count <= ARM64_MAX_CODE_BYTES && epi_measure.byte_count <= ARM64_MAX_CODE_BYTES
+                                && pro_measure.byte_count + epi_measure.byte_count + extra_end_bytes <= ARM64_MAX_CODE_BYTES;
+                            match fits_single {
+                                true -> {
+                                    let info_opt: |codec_bytes|::OptU32 = checked_add_u32_u64(base_rva, xdata_position);
+                                    match !info_opt.some || row_count >= pdata_rows.length {
+                                        true -> fail_cursor,
+                                        false -> {
+                                            let emitted: UnwindEmitResult = arm64_append_xdata(
+                                                func_begin,
+                                                func_end,
+                                                prologue,
+                                                epilogue,
+                                                epilogue_offsets,
+                                                output_bytes,
+                                                xdata_position
+                                            );
+                                            match !emitted.ok || emitted.written < xdata_position || emitted.written > output_bytes.length {
+                                                true -> fail_cursor,
+                                                false -> {
+                                                    pdata_rows[row_count] = PePdataRow { begin: func_begin, end: func_end, unwind: info_opt.value };
+                                                    UnwindBuildCursor {
+                                                        ok: true,
+                                                        xdata_pos: emitted.written,
+                                                        row_count: row_count + 1u64
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                false ->
+                                    split_arm64_prologue(
+                                        func_begin,
+                                        func_end,
+                                        func_length,
+                                        prologue,
+                                        epilogue,
+                                        epilogue_offsets,
+                                        base_rva,
+                                        output_bytes,
+                                        xdata_position,
+                                        pdata_rows,
+                                        row_count
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine validate_epilogue_offsets(
+        offsets: @[u32],
+        offset_index: u64,
+        func_length: u32
+    ) -> bool8
+        requires offset_index >= 1u64 && offset_index <= offsets.length
+        terminates by offsets.length - offset_index
+    {
+        let outcome: bool8 = match offset_index >= offsets.length {
+            true -> true,
+            false -> {
+                let current_offset: u32 = offsets[offset_index];
+                match (current_offset & 3u32) != 0u32 || current_offset >= func_length || current_offset <= offsets[offset_index - 1u64] {
+                    true -> false,
+                    false -> validate_epilogue_offsets(offsets, offset_index + 1u64, func_length)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine emit_arm64_continuations(
+        func_begin: u32,
+        prologue: @[FrameProtocolStep],
+        step_index: u64,
+        current_begin: u32,
+        established: @mutable [FrameProtocolStep],
+        established_count: u64,
+        codes: @mutable [u8],
+        base_rva: u32,
+        output_bytes: @mutable [u8],
+        xdata_position: u64,
+        pdata_rows: @mutable [PePdataRow],
+        row_count: u64
+    ) -> Arm64ContinuationResult
+        requires step_index <= prologue.length
+            && established_count <= established.length
+            && codes.length >= 1024u64
+            && xdata_position <= output_bytes.length
+            && row_count <= pdata_rows.length
+        terminates by prologue.length - step_index
+    {
+        let fail_result: Arm64ContinuationResult = Arm64ContinuationResult {
+            ok: false,
+            xdata_pos: xdata_position,
+            row_count: row_count,
+            next_begin: current_begin,
+            next_established_count: established_count
+        };
+        let outcome: Arm64ContinuationResult = match step_index >= prologue.length {
+            true ->
+                Arm64ContinuationResult {
+                    ok: true,
+                    xdata_pos: xdata_position,
+                    row_count: row_count,
+                    next_begin: current_begin,
+                    next_established_count: established_count
+                },
+            false -> {
+                let step: FrameProtocolStep = prologue[step_index];
+                match step.effect_kind == EFFECT_UNCHANGED {
+                    true ->
+                        emit_arm64_continuations(
+                            func_begin,
+                            prologue,
+                            step_index + 1u64,
+                            current_begin,
+                            established,
+                            established_count,
+                            codes,
+                            base_rva,
+                            output_bytes,
+                            xdata_position,
+                            pdata_rows,
+                            row_count
+                        ),
+                    false -> {
+                        let phantom: |codec_bytes|::WriteResult = arm64_build_phantom_prologue(@established[..], established_count, codes);
+                        let after_end: |codec_bytes|::WriteResult = match !phantom.ok {
+                            true -> phantom,
+                            false -> |codec_bytes|::write_byte(codes, phantom.next_pos, ARM64_END)
+                        };
+                        let frag_end_opt: |codec_bytes|::OptU32 = checked_add_u32_u64(func_begin, step.end_offset as u64);
+                        let no_epilogues: [u32; 0] = [];
+                        match !after_end.ok || !frag_end_opt.some {
+                            true -> fail_result,
+                            false -> {
+                                let wrote_frag: UnwindBuildCursor = arm64_write_fragment_xdata(
+                                    func_begin,
+                                    current_begin,
+                                    frag_end_opt.value,
+                                    codes,
+                                    after_end.next_pos,
+                                    0u32,
+                                    @no_epilogues[..],
+                                    base_rva,
+                                    output_bytes,
+                                    xdata_position,
+                                    pdata_rows,
+                                    row_count
+                                );
+                                match !wrote_frag.ok || wrote_frag.xdata_pos > output_bytes.length || wrote_frag.row_count > pdata_rows.length {
+                                    true -> fail_result,
+                                    false -> {
+                                        let next_est: Arm64EstablishResult = arm64_establish_step(established, established_count, step);
+                                        match !next_est.ok {
+                                            true -> fail_result,
+                                            false ->
+                                                emit_arm64_continuations(
+                                                    func_begin,
+                                                    prologue,
+                                                    step_index + 1u64,
+                                                    frag_end_opt.value,
+                                                    established,
+                                                    next_est.count,
+                                                    codes,
+                                                    base_rva,
+                                                    output_bytes,
+                                                    wrote_frag.xdata_pos,
+                                                    pdata_rows,
+                                                    wrote_frag.row_count
+                                                )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine split_arm64_prologue(
+        func_begin: u32,
+        func_end: u32,
+        func_length: u32,
+        prologue: @[FrameProtocolStep],
+        epilogue: @[FrameProtocolStep],
+        epilogue_offsets: @[u32],
+        base_rva: u32,
+        output_bytes: @mutable [u8],
+        xdata_position: u64,
+        pdata_rows: @mutable [PePdataRow],
+        row_count: u64
+    ) -> UnwindBuildCursor
+        requires func_end > func_begin && func_length == func_end - func_begin && row_count <= pdata_rows.length && xdata_position <= output_bytes.length
+    {
+        let fail_cursor: UnwindBuildCursor = UnwindBuildCursor { ok: false, xdata_pos: xdata_position, row_count: row_count };
+        let body_limit: u32 = match epilogue_offsets.length > 0u64 {
+            true -> epilogue_offsets[0u64],
+            false -> func_length
+        };
+        let scan: Arm64PrefixScanResult = arm64_scan_split_prefix(prologue, 0u64, body_limit, 0u64, 0u64);
+        let has_room: bool8 = scan.ok && scan.prefix_count > 0u64 && prologue.length > 0u64 && prologue[prologue.length - 1u64].end_offset < func_length;
+        let outcome: UnwindBuildCursor = match !has_room {
+            true -> fail_cursor,
+            false -> {
+                mutable codes: [u8; 1024];
+                mutable established: [FrameProtocolStep; 128];
+                let prefix_count: u64 = scan.prefix_count;
+                let init_rev: |codec_bytes|::WriteResult = arm64_encode_steps_reverse(@prologue[0u64..prefix_count], prefix_count, @mutable codes[..], 0u64);
+                let init_end: |codec_bytes|::WriteResult = match !init_rev.ok {
+                    true -> init_rev,
+                    false -> |codec_bytes|::write_byte(@mutable codes[..], init_rev.next_pos, ARM64_END)
+                };
+                let init_end_opt: |codec_bytes|::OptU32 = checked_add_u32_u64(func_begin, prologue[prefix_count - 1u64].end_offset as u64);
+                let no_epilogues: [u32; 0] = [];
+                match !init_end.ok || !init_end_opt.some {
+                    true -> fail_cursor,
+                    false -> {
+                        let after_init: UnwindBuildCursor = arm64_write_fragment_xdata(
+                            func_begin,
+                            func_begin,
+                            init_end_opt.value,
+                            @mutable codes[..],
+                            init_end.next_pos,
+                            0u32,
+                            @no_epilogues[..],
+                            base_rva,
+                            output_bytes,
+                            xdata_position,
+                            pdata_rows,
+                            row_count
+                        );
+                        match !after_init.ok || after_init.xdata_pos > output_bytes.length || after_init.row_count > pdata_rows.length {
+                            true -> fail_cursor,
+                            false -> {
+                                let est_init: Arm64EstablishResult = arm64_establish_slice(prologue, 0u64, prefix_count, @mutable established[..], 0u64);
+                                match !est_init.ok {
+                                    true -> fail_cursor,
+                                    false -> {
+                                        let after_cont: Arm64ContinuationResult = emit_arm64_continuations(
+                                            func_begin,
+                                            prologue,
+                                            prefix_count,
+                                            init_end_opt.value,
+                                            @mutable established[..],
+                                            est_init.count,
+                                            @mutable codes[..],
+                                            base_rva,
+                                            output_bytes,
+                                            after_init.xdata_pos,
+                                            pdata_rows,
+                                            after_init.row_count
+                                        );
+                                        let final_begin: u32 = after_cont.next_begin;
+                                        let final_est_count: u64 = after_cont.next_established_count;
+                                        match !after_cont.ok || after_cont.xdata_pos > output_bytes.length || after_cont.row_count > pdata_rows.length
+                                                || final_est_count > ARM64_ESTABLISHED_CAPACITY {
+                                            true -> fail_cursor,
+                                            false -> {
+                                                let final_phantom: |codec_bytes|::WriteResult = arm64_build_phantom_prologue(
+                                                    @established[..],
+                                                    final_est_count,
+                                                    @mutable codes[..]
+                                                );
+                                                let after_pro_end: |codec_bytes|::WriteResult = match !final_phantom.ok {
+                                                    true -> final_phantom,
+                                                    false -> |codec_bytes|::write_byte(@mutable codes[..], final_phantom.next_pos, ARM64_END)
+                                                };
+                                                match !after_pro_end.ok || after_pro_end.next_pos > 1023u64 {
+                                                    true -> fail_cursor,
+                                                    false -> {
+                                                        let epilogue_index: u32 = after_pro_end.next_pos as u32;
+                                                        let after_epi: |codec_bytes|::WriteResult = match epilogue_offsets.length > 0u64 {
+                                                            false -> after_pro_end,
+                                                            true -> {
+                                                                let epi_fwd: |codec_bytes|::WriteResult = arm64_encode_steps_forward(
+                                                                    epilogue,
+                                                                    0u64,
+                                                                    @mutable codes[..],
+                                                                    after_pro_end.next_pos
+                                                                );
+                                                                match !epi_fwd.ok {
+                                                                    true -> epi_fwd,
+                                                                    false -> |codec_bytes|::write_byte(@mutable codes[..], epi_fwd.next_pos, ARM64_END)
+                                                                }
+                                                            }
+                                                        };
+                                                        match !after_epi.ok {
+                                                            true -> fail_cursor,
+                                                            false ->
+                                                                arm64_write_fragment_xdata(
+                                                                    func_begin,
+                                                                    final_begin,
+                                                                    func_end,
+                                                                    @mutable codes[..],
+                                                                    after_epi.next_pos,
+                                                                    epilogue_index,
+                                                                    epilogue_offsets,
+                                                                    base_rva,
+                                                                    output_bytes,
+                                                                    after_cont.xdata_pos,
+                                                                    pdata_rows,
+                                                                    after_cont.row_count
+                                                                )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
 machine emit_one_function_unwind(
     is_aarch64: bool8,
     begin_rva: u32,
@@ -1283,26 +2055,7 @@ machine emit_one_function_unwind(
             let epi: @[FrameProtocolStep] = @epilogue_steps[span.epilogue_start..span.epilogue_start + span.epilogue_len];
             let epi_offs: @[u32] = @epilogue_offsets[span.epilogue_offsets_start..span.epilogue_offsets_start + span.epilogue_offsets_len];
             match is_aarch64 {
-                true -> {
-                    let info_opt: |codec_bytes|::OptU32 = checked_add_u32_u64(base_rva, xdata_position);
-                    match !info_opt.some || row_count >= pdata_rows.length {
-                        true -> fail_cursor,
-                        false -> {
-                            let emitted: UnwindEmitResult = arm64_append_xdata(begin_rva, end_rva, pro, epi, epi_offs, output_bytes, xdata_position);
-                            match !emitted.ok || emitted.written < xdata_position || emitted.written > output_bytes.length {
-                                true -> fail_cursor,
-                                false -> {
-                                    pdata_rows[row_count] = PePdataRow { begin: begin_rva, end: end_rva, unwind: info_opt.value };
-                                    UnwindBuildCursor {
-                                        ok: true,
-                                        xdata_pos: emitted.written,
-                                        row_count: row_count + 1u64
-                                    }
-                                }
-                            }
-                        }
-                    }
-                },
+                true -> arm64_append_rows(begin_rva, end_rva, pro, epi, epi_offs, base_rva, output_bytes, xdata_position, pdata_rows, row_count),
                 false -> {
                     let function_length: u32 = end_rva - begin_rva;
                     match span.epilogue_len > 0u64 || span.epilogue_offsets_len > 0u64 || !x64_steps_ordered(pro, 0u64, 0u32, function_length) {
@@ -1339,8 +2092,6 @@ machine build_unwind_functions_loop(
     text_length: u64,
     functions: @[PeFunctionUnwindSpan],
     index: u64,
-    has_previous: bool8,
-    previous_end: u32,
     prologue_steps: @[FrameProtocolStep],
     epilogue_steps: @[FrameProtocolStep],
     epilogue_offsets: @[u32],
@@ -1367,8 +2118,6 @@ machine build_unwind_functions_loop(
                         text_length,
                         functions,
                         index + 1u64,
-                        has_previous,
-                        previous_end,
                         prologue_steps,
                         epilogue_steps,
                         epilogue_offsets,
@@ -1380,8 +2129,7 @@ machine build_unwind_functions_loop(
                 false -> {
                     let begin_opt: |codec_bytes|::OptU32 = checked_add_u32_u64(text_rva, span.begin_text_offset as u64);
                     let end_opt: |codec_bytes|::OptU32 = checked_add_u32_u64(text_rva, span.end_text_offset as u64);
-                    match span.begin_text_offset >= span.end_text_offset || (span.end_text_offset as u64) > text_length || !begin_opt.some || !end_opt.some
-                            || (has_previous && previous_end > begin_opt.value) {
+                    match span.begin_text_offset >= span.end_text_offset || (span.end_text_offset as u64) > text_length || !begin_opt.some || !end_opt.some {
                         true -> fail_cursor,
                         false -> {
                             let next_current: UnwindBuildCursor = emit_one_function_unwind(
@@ -1408,8 +2156,6 @@ machine build_unwind_functions_loop(
                                         text_length,
                                         functions,
                                         index + 1u64,
-                                        true,
-                                        end_opt.value,
                                         prologue_steps,
                                         epilogue_steps,
                                         epilogue_offsets,
@@ -1426,6 +2172,128 @@ machine build_unwind_functions_loop(
         }
     };
     outcome
+}
+
+machine pdata_row_less(
+    left_row: PePdataRow,
+    right_row: PePdataRow
+) -> bool8 {
+    left_row.begin < right_row.begin || (left_row.begin == right_row.begin && left_row.end < right_row.end) || (left_row.begin == right_row.begin
+        && left_row.end == right_row.end && left_row.unwind < right_row.unwind)
+}
+
+machine pdata_rows_sorted_non_overlapping(
+    rows: @[PePdataRow],
+    row_index: u64,
+    row_count: u64
+) -> bool8
+    requires row_index <= row_count && row_count <= rows.length
+    terminates by row_count - row_index
+{
+    let outcome: bool8 = match row_index >= row_count {
+        true -> true,
+        false -> {
+            let current_row: PePdataRow = rows[row_index];
+            let valid_current: bool8 = current_row.begin < current_row.end && (row_index == 0u64 || rows[row_index - 1u64].end <= current_row.begin);
+            match !valid_current {
+                true -> false,
+                false -> pdata_rows_sorted_non_overlapping(rows, row_index + 1u64, row_count)
+            }
+        }
+    };
+    outcome
+}
+
+machine sift_down_pdata_row(
+    rows: @mutable [PePdataRow],
+    root_index: u64,
+    heap_count: u64
+)
+    requires heap_count <= rows.length && root_index < heap_count
+    terminates by heap_count - root_index
+{
+    match heap_count >= 2u64 && root_index < heap_count - 1u64 - root_index {
+        false -> {},
+        true -> {
+            let left_child: u64 = root_index + root_index + 1u64;
+            let best_after_left: u64 = match pdata_row_less(rows[root_index], rows[left_child]) {
+                true -> left_child,
+                false -> root_index
+            };
+            let has_right: bool8 = left_child + 1u64 < heap_count;
+            let best_index: u64 = match has_right {
+                false -> best_after_left,
+                true -> {
+                    let right_child: u64 = left_child + 1u64;
+                    match pdata_row_less(rows[best_after_left], rows[right_child]) {
+                        true -> right_child,
+                        false -> best_after_left
+                    }
+                }
+            };
+            match best_index > root_index && best_index < heap_count {
+                false -> {},
+                true -> {
+                    let saved_root: PePdataRow = rows[root_index];
+                    rows[root_index] = rows[best_index];
+                    rows[best_index] = saved_root;
+                    sift_down_pdata_row(rows, best_index, heap_count)
+                }
+            }
+        }
+    };
+}
+
+machine build_pdata_max_heap(
+    rows: @mutable [PePdataRow],
+    remaining_roots: u64,
+    heap_count: u64
+)
+    requires heap_count <= rows.length && remaining_roots <= heap_count
+    terminates by remaining_roots
+{
+    match remaining_roots == 0u64 {
+        true -> {},
+        false -> {
+            let next_root: u64 = remaining_roots - 1u64;
+            sift_down_pdata_row(rows, next_root, heap_count);
+            build_pdata_max_heap(rows, next_root, heap_count)
+        }
+    };
+}
+
+machine drain_pdata_max_heap(
+    rows: @mutable [PePdataRow],
+    end_index: u64
+)
+    requires end_index < rows.length
+    terminates by end_index
+{
+    match end_index == 0u64 {
+        true -> {},
+        false -> {
+            let largest_row: PePdataRow = rows[0u64];
+            rows[0u64] = rows[end_index];
+            rows[end_index] = largest_row;
+            sift_down_pdata_row(rows, 0u64, end_index);
+            drain_pdata_max_heap(rows, end_index - 1u64)
+        }
+    };
+}
+
+machine sort_pdata_rows_by_begin(
+    rows: @mutable [PePdataRow],
+    row_count: u64
+)
+    requires row_count <= rows.length
+{
+    match row_count >= 2u64 {
+        false -> {},
+        true -> {
+            build_pdata_max_heap(rows, row_count / 2u64, row_count);
+            drain_pdata_max_heap(rows, row_count - 1u64)
+        }
+    };
 }
 
 machine zero_pad_unwind(
@@ -1511,8 +2379,6 @@ public machine build_pe_unwind_tables(
                 text_len,
                 functions,
                 0u64,
-                false,
-                0u32,
                 prologue_steps,
                 epilogue_steps,
                 epilogue_offsets,
@@ -1532,33 +2398,46 @@ public machine build_pe_unwind_tables(
                                 directory_size: 0u64
                             },
                         false -> {
-                            let rem4: u64 = built.xdata_pos & 3u64;
-                            let pad: u64 = match rem4 == 0u64 {
-                                true -> 0u64,
-                                false -> 4u64 - rem4
+                            let already_sorted: bool8 = pdata_rows_sorted_non_overlapping(@pdata_scratch[..], 0u64, built.row_count);
+                            let order_valid: bool8 = match already_sorted {
+                                true -> true,
+                                false -> {
+                                    sort_pdata_rows_by_begin(pdata_scratch, built.row_count);
+                                    pdata_rows_sorted_non_overlapping(@pdata_scratch[..], 0u64, built.row_count)
+                                }
                             };
-                            match pad > out.length - built.xdata_pos {
+                            match !order_valid {
                                 true -> fail_unwind_build(),
                                 false -> {
-                                    let dir_offset: u64 = built.xdata_pos + pad;
-                                    _ = zero_pad_unwind(out, built.xdata_pos, dir_offset);
-                                    let pdata_result: UnwindEmitResult = write_pdata_rows(
-                                        is_aarch64,
-                                        @pdata_scratch[..],
-                                        0u64,
-                                        built.row_count,
-                                        out,
-                                        dir_offset
-                                    );
-                                    match !pdata_result.ok || pdata_result.written < dir_offset || pdata_result.written > out.length {
+                                    let rem4: u64 = built.xdata_pos & 3u64;
+                                    let pad: u64 = match rem4 == 0u64 {
+                                        true -> 0u64,
+                                        false -> 4u64 - rem4
+                                    };
+                                    match pad > out.length - built.xdata_pos {
                                         true -> fail_unwind_build(),
-                                        false ->
-                                            PeUnwindTablesResult {
-                                                ok: true,
-                                                bytes_written: pdata_result.written,
-                                                directory_offset: dir_offset,
-                                                directory_size: pdata_result.written - dir_offset
+                                        false -> {
+                                            let dir_offset: u64 = built.xdata_pos + pad;
+                                            _ = zero_pad_unwind(out, built.xdata_pos, dir_offset);
+                                            let pdata_result: UnwindEmitResult = write_pdata_rows(
+                                                is_aarch64,
+                                                @pdata_scratch[..],
+                                                0u64,
+                                                built.row_count,
+                                                out,
+                                                dir_offset
+                                            );
+                                            match !pdata_result.ok || pdata_result.written < dir_offset || pdata_result.written > out.length {
+                                                true -> fail_unwind_build(),
+                                                false ->
+                                                    PeUnwindTablesResult {
+                                                        ok: true,
+                                                        bytes_written: pdata_result.written,
+                                                        directory_offset: dir_offset,
+                                                        directory_size: pdata_result.written - dir_offset
+                                                    }
                                             }
+                                        }
                                     }
                                 }
                             }
