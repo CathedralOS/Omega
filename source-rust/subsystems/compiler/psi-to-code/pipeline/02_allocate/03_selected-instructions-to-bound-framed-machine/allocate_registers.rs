@@ -195,18 +195,28 @@ pub enum RegisterAllocationError {
 /// Mandatory post-allocation / pre-emission data-oblivious timing verifier.
 ///
 /// Runs unconditionally (even under `disable_all` and without `--validator`)
-/// whenever a function carries live secret registers, checking every
-/// instruction and terminator against the target's admitted DIT/DOIT rules,
-/// enforcing independent AArch64 `Feature::Dit` and `Feature::Sb` policies,
-/// and failing closed on any target without an admitted timing model.
+/// whenever a function carries live secret registers or explicit AArch64 timing
+/// instructions, checking every instruction and terminator against the target's
+/// admitted DIT/DOIT rules, enforcing independent AArch64 `Feature::Dit` and
+/// `Feature::Sb` policies, and failing closed on any target without an admitted
+/// timing model.
 pub fn verify_selected_function_data_oblivious(
     architecture: target::Architecture,
     function: &selected_instructions::SelectedFunction,
 ) -> Result<(), RegisterAllocationError> {
-    let _ = verify_selected_function_data_oblivious_with_features(
+    let default_aarch64 = if architecture == target::Architecture::Aarch64 {
+        target::Aarch64FeatureSet::from_slice(&[
+            target::Aarch64TargetFeature::Dit,
+            target::Aarch64TargetFeature::Sb,
+        ])
+    } else {
+        target::Aarch64FeatureSet::EMPTY
+    };
+    let _ = verify_selected_function_data_oblivious_with_context(
         architecture,
+        default_aarch64,
         target::Aarch64FeatureSet::EMPTY,
-        target::Aarch64FeatureSet::EMPTY,
+        false,
         function,
     )?;
     Ok(())
@@ -223,6 +233,79 @@ pub fn verify_selected_function_data_oblivious_with_features(
     architecture: target::Architecture,
     aarch64_features: target::Aarch64FeatureSet,
     aarch64_disabled_features: target::Aarch64FeatureSet,
+    function: &selected_instructions::SelectedFunction,
+) -> Result<bool, RegisterAllocationError> {
+    verify_selected_function_data_oblivious_with_context(
+        architecture,
+        aarch64_features,
+        aarch64_disabled_features,
+        false,
+        function,
+    )
+}
+
+/// Mandatory data-oblivious timing verifier with explicit `TimingFeatureEvidence`
+/// (enforcing both AArch64 independent `Dit`/`Sb` availability and x86-64 DOITM
+/// or unconditional processor-model evidence without any blanket x86 exception).
+pub fn verify_selected_function_data_oblivious_with_timing_evidence(
+    architecture: target::Architecture,
+    evidence: target::TimingFeatureEvidence,
+    is_exact_control_entry: bool,
+    function: &selected_instructions::SelectedFunction,
+) -> Result<bool, RegisterAllocationError> {
+    if architecture == target::Architecture::X86_64 && function.payloads.has_secret_registers() {
+        target_x86_64::verify_x86_64_doit_function_with_evidence(function, evidence).map_err(
+            |violation| {
+                RegisterAllocationError::Admission(
+                    AllocationAdmissionError::DataObliviousTimingViolation {
+                        machine: function.machine,
+                        instruction: Some(violation.instruction),
+                        kind: violation.kind,
+                        detail: violation.detail,
+                    },
+                )
+            },
+        )?;
+        return Ok(false);
+    }
+    let mut aarch64_features = target::Aarch64FeatureSet::EMPTY;
+    if evidence.can_access_aarch64_dit() {
+        aarch64_features = aarch64_features.with(target::Aarch64TargetFeature::Dit);
+    }
+    if evidence.can_execute_aarch64_sb() {
+        aarch64_features = aarch64_features.with(target::Aarch64TargetFeature::Sb);
+    }
+    verify_selected_function_data_oblivious_with_context(
+        architecture,
+        aarch64_features,
+        target::Aarch64FeatureSet::EMPTY,
+        is_exact_control_entry,
+        function,
+    )
+}
+
+/// Mandatory data-oblivious timing verifier taking full target feature policies
+/// and exact-control entry status (`assembly_hardware_entry.is_some()`).
+///
+/// Enforces:
+/// - Independent AArch64 `Feature::Dit` and `Feature::Sb` availability:
+///   - `Disabled` on either feature fails closed (`MissingTimingFeature`).
+///   - Unguarded `Runtime` (neither `Guaranteed` nor proved at function entry
+///     via `requires |arm|::cpu_supports(Dit)` + `requires |arm|::cpu_supports(Sb)`)
+///     fails closed (`MissingTimingFeature`) — never silently runs unprotected.
+///   - Partial `Dit`-only or `Sb`-only guarantees fail closed (`MissingTimingFeature`).
+/// - Self-covered authored checked/verbatim assembly: when authored `mrs`/`msr
+///   DIT, #1`/`sb`...`msr DIT, Xt` covers every secret operation cleanly, returns
+///   `Ok(false)` so the backend avoids redundant prologue/epilogue transitions
+///   and preserves exact `verbatim` instruction sequences.
+/// - Exact-control hardware entries (`is_exact_control_entry == true`): reject
+///   uncovered secret operations fail-closed (`UnprotectedTimingState`) since
+///   surrounding compiler prologues/epilogues are forbidden.
+pub fn verify_selected_function_data_oblivious_with_context(
+    architecture: target::Architecture,
+    aarch64_features: target::Aarch64FeatureSet,
+    aarch64_disabled_features: target::Aarch64FeatureSet,
+    is_exact_control_entry: bool,
     function: &selected_instructions::SelectedFunction,
 ) -> Result<bool, RegisterAllocationError> {
     let (has_explicit_dit, has_explicit_sb) = scan_explicit_aarch64_timing_ops(function);
@@ -316,54 +399,95 @@ pub fn verify_selected_function_data_oblivious_with_features(
                     },
                 ));
             }
-            let has_dit = aarch64_features.contains(target::Aarch64TargetFeature::Dit);
-            let has_sb = aarch64_features.contains(target::Aarch64TargetFeature::Sb);
-            if has_dit != has_sb {
+            let effective_features =
+                aarch64_features.union(function.payloads.entry_aarch64_features);
+            let has_dit = effective_features.contains(target::Aarch64TargetFeature::Dit);
+            let has_sb = effective_features.contains(target::Aarch64TargetFeature::Sb);
+            if has_explicit_timing {
+                // First check whether authored `mrs`/`msr DIT, #1`/`sb`...`msr DIT, Xt`
+                // completely covers every secret operation on its own (avoiding
+                // redundant compiler prologue/epilogue transitions and preserving
+                // exact `verbatim` / exact-control entry bodies).
+                match verify_selected_function_explicit_timing_state(
+                    function,
+                    effective_features,
+                    false,
+                ) {
+                    Ok(()) => {
+                        if !has_dit || !has_sb {
+                            return Err(RegisterAllocationError::Admission(
+                                AllocationAdmissionError::DataObliviousTimingViolation {
+                                    machine: function.machine,
+                                    instruction: None,
+                                    kind: target::SecretTimingViolationKind::MissingTimingFeature,
+                                    detail: "AArch64 DIT timing protection requires both `Feature::Dit` and `Feature::Sb` to be guaranteed or runtime-guarded at entry",
+                                },
+                            ));
+                        }
+                        return Ok(false);
+                    }
+                    Err(err) => {
+                        if is_exact_control_entry || !(has_dit && has_sb) {
+                            return Err(err);
+                        }
+                        // Otherwise verify that authored timing operations remain
+                        // sound when nested inside the compiler-owned automatic
+                        // prologue/epilogue DIT interval.
+                        verify_selected_function_explicit_timing_state(
+                            function,
+                            effective_features,
+                            true,
+                        )?;
+                    }
+                }
+            }
+            if is_exact_control_entry {
+                return Err(RegisterAllocationError::Admission(
+                    AllocationAdmissionError::DataObliviousTimingViolation {
+                        machine: function.machine,
+                        instruction: None,
+                        kind: target::SecretTimingViolationKind::UnprotectedTimingState,
+                        detail: "exact-control hardware entry with secret operands cannot receive a compiler DIT prologue/epilogue and lacks authored DIT+SB coverage",
+                    },
+                ));
+            }
+            if !has_dit || !has_sb {
                 return Err(RegisterAllocationError::Admission(
                     AllocationAdmissionError::DataObliviousTimingViolation {
                         machine: function.machine,
                         instruction: None,
                         kind: target::SecretTimingViolationKind::MissingTimingFeature,
-                        detail: if has_dit {
+                        detail: if has_dit && !has_sb {
                             "AArch64 DIT timing protection requires `Feature::Sb` to be admitted independently alongside `Feature::Dit`"
-                        } else {
+                        } else if !has_dit && has_sb {
                             "AArch64 DIT timing protection requires `Feature::Dit` to be admitted independently alongside `Feature::Sb`"
+                        } else {
+                            "AArch64 secret operations require both `Feature::Dit` and `Feature::Sb` to be `Guaranteed` in Build or proved at entry via `requires |arm|::cpu_supports(...)` (unguarded `Runtime` fails closed)"
                         },
                     },
                 ));
             }
-            let automatic_frame = has_dit && has_sb;
-            if has_explicit_timing {
-                verify_selected_function_explicit_timing_state(
-                    function,
-                    aarch64_features,
-                    automatic_frame,
-                )?;
-            }
-            if automatic_frame {
-                // Opaque calls lacking a timing-preservation contract cannot execute
-                // inside an open compiler-owned prologue/epilogue DIT interval.
-                for block in &function.blocks {
-                    for instruction in &block.instructions {
-                        let opaque_call = matches!(
-                            instruction.kind,
-                            selected_instructions::SelectedInstructionKind::NormalizedForeignCall { .. }
-                        );
-                        if opaque_call {
-                            return Err(RegisterAllocationError::Admission(
-                                AllocationAdmissionError::DataObliviousTimingViolation {
-                                    machine: function.machine,
-                                    instruction: Some(instruction.id),
-                                    kind: target::SecretTimingViolationKind::UnrestoredTimingState,
-                                    detail: "opaque foreign/runtime call cannot execute inside an open AArch64 DIT timing interval without closing and re-establishing protection",
-                                },
-                            ));
-                        }
+            // Opaque calls lacking a timing-preservation contract cannot execute
+            // inside an open compiler-owned prologue/epilogue DIT interval.
+            for block in &function.blocks {
+                for instruction in &block.instructions {
+                    let opaque_call = matches!(
+                        instruction.kind,
+                        selected_instructions::SelectedInstructionKind::NormalizedForeignCall { .. }
+                    );
+                    if opaque_call {
+                        return Err(RegisterAllocationError::Admission(
+                            AllocationAdmissionError::DataObliviousTimingViolation {
+                                machine: function.machine,
+                                instruction: Some(instruction.id),
+                                kind: target::SecretTimingViolationKind::UnrestoredTimingState,
+                                detail: "opaque foreign/runtime call cannot execute inside an open AArch64 DIT timing interval without closing and re-establishing protection",
+                            },
+                        ));
                     }
                 }
-                return Ok(true);
             }
-            Ok(false)
+            Ok(true)
         }
         target::DataObliviousTimingModel::Unsupported => {
             let kind =
@@ -448,15 +572,38 @@ fn verify_selected_function_explicit_timing_state(
     };
 
     // Track both `TimingStateTracker` AND the exact `SaveCarrier` holding each live save
-    // so `EnableFromSave` picks the latest unread save carrier deterministically.
+    // so `EnableFromSave` picks the latest unread save carrier deterministically,
+    // including across stack spills (`Store64` / `Load64Frame`).
     #[derive(Clone, PartialEq, Eq)]
     struct BlockTimingState {
         tracker: TimingStateTracker,
-        live_save_vregs: Vec<u16>,
+        live_save_carriers: Vec<SaveCarrier>,
     }
 
     let vreg_carrier = |vreg: selected_instructions::VirtualRegisterId| -> Option<u16> {
         u16::try_from(vreg.0).ok()
+    };
+    let mut spill_slots: Vec<(selected_instructions::SelectedFrameSlot, u32)> = Vec::new();
+    let mut intern_spill_slot =
+        |slot: selected_instructions::SelectedFrameSlot, byte_offset: u32| -> SaveCarrier {
+            if let Some(pos) = spill_slots
+                .iter()
+                .position(|&(s, off)| s == slot && off == byte_offset)
+            {
+                SaveCarrier::FrameSlot(pos as u32)
+            } else {
+                let pos = spill_slots.len() as u32;
+                spill_slots.push((slot, byte_offset));
+                SaveCarrier::FrameSlot(pos)
+            }
+        };
+    let has_secrets = function.payloads.has_secret_registers();
+    let inst_touches_secret = |instruction: &selected_instructions::SelectedInstruction| -> bool {
+        has_secrets
+            && instruction
+                .operands
+                .iter()
+                .any(|op| function.payloads.is_secret_register(op.virtual_register))
     };
 
     let mut entry_states: Vec<Option<BlockTimingState>> = vec![None; function.blocks.len()];
@@ -466,7 +613,7 @@ fn verify_selected_function_explicit_timing_state(
             evidence,
             inherited_protection,
         ),
-        live_save_vregs: Vec::new(),
+        live_save_carriers: Vec::new(),
     });
     let mut worklist = VecDeque::new();
     worklist.push_back(0usize);
@@ -476,6 +623,8 @@ fn verify_selected_function_explicit_timing_state(
             .clone()
             .expect("queued block has entry timing state");
         let block = &function.blocks[block_idx];
+        let mut cpu_probe_vregs = [u16::MAX; 16];
+        let mut cpu_probe_len = 0usize;
 
         for instruction in &block.instructions {
             if matches!(
@@ -490,14 +639,13 @@ fn verify_selected_function_explicit_timing_state(
                     .find(|op| op.access.writes())
                     .and_then(|op| vreg_carrier(op.virtual_register))
                 {
+                    let carrier = SaveCarrier::Register(dst_vreg);
                     state
                         .tracker
-                        .apply(TimingStateEvent::ReadState {
-                            dest: SaveCarrier::Register(dst_vreg),
-                        })
+                        .apply(TimingStateEvent::ReadState { dest: carrier })
                         .map_err(|err| map_violation(Some(instruction.id), err))?;
-                    state.live_save_vregs.retain(|&r| r != dst_vreg);
-                    state.live_save_vregs.push(dst_vreg);
+                    state.live_save_carriers.retain(|&c| c != carrier);
+                    state.live_save_carriers.push(carrier);
                 }
             } else if matches!(
                 instruction.kind,
@@ -505,7 +653,7 @@ fn verify_selected_function_explicit_timing_state(
                     operation: RegisterOperation::Aarch64EnableDit,
                 }
             ) {
-                let save_vreg = state.live_save_vregs.last().copied().ok_or_else(|| {
+                let save_carrier = state.live_save_carriers.last().copied().ok_or_else(|| {
                     RegisterAllocationError::Admission(
                         AllocationAdmissionError::DataObliviousTimingViolation {
                             machine: function.machine,
@@ -518,7 +666,7 @@ fn verify_selected_function_explicit_timing_state(
                 state
                     .tracker
                     .apply(TimingStateEvent::EnableFromSave {
-                        save_source: SaveCarrier::Register(save_vreg),
+                        save_source: save_carrier,
                     })
                     .map_err(|err| map_violation(Some(instruction.id), err))?;
             } else if matches!(
@@ -552,14 +700,27 @@ fn verify_selected_function_explicit_timing_state(
                             },
                         )
                     })?;
+                let carrier = SaveCarrier::Register(src_vreg);
+                let consumed_id = state.tracker.live_save_at(carrier);
                 state
                     .tracker
                     .apply(TimingStateEvent::RestoreFromSave {
-                        save_source: SaveCarrier::Register(src_vreg),
+                        save_source: carrier,
                     })
                     .map_err(|err| map_violation(Some(instruction.id), err))?;
-                state.live_save_vregs.retain(|&r| r != src_vreg);
+                if let Some(save_id) = consumed_id {
+                    state
+                        .live_save_carriers
+                        .retain(|&c| state.tracker.live_save_at(c) != Some(save_id));
+                }
+                state.live_save_carriers.retain(|&c| c != carrier);
             } else if matches!(instruction.kind, SelectedInstructionKind::CopyI64) {
+                if inst_touches_secret(instruction) {
+                    state
+                        .tracker
+                        .apply(TimingStateEvent::RequireProtectedUse)
+                        .map_err(|err| map_violation(Some(instruction.id), err))?;
+                }
                 let src = instruction
                     .operands
                     .iter()
@@ -571,24 +732,95 @@ fn verify_selected_function_explicit_timing_state(
                     .find(|op| op.access == RegisterOperandAccess::Def)
                     .and_then(|op| vreg_carrier(op.virtual_register));
                 if let (Some(src), Some(dst)) = (src, dst) {
-                    if state.live_save_vregs.contains(&src) {
+                    let src_c = SaveCarrier::Register(src);
+                    let dst_c = SaveCarrier::Register(dst);
+                    if state.tracker.live_save_at(src_c).is_some() {
                         state
                             .tracker
                             .apply(TimingStateEvent::MoveSave {
-                                src: SaveCarrier::Register(src),
-                                dst: SaveCarrier::Register(dst),
+                                src: src_c,
+                                dst: dst_c,
                             })
                             .map_err(|err| map_violation(Some(instruction.id), err))?;
-                        state.live_save_vregs.retain(|&r| r != dst);
-                        state.live_save_vregs.push(dst);
+                        state.live_save_carriers.retain(|&c| c != dst_c);
+                        state.live_save_carriers.push(dst_c);
                     } else {
                         state
                             .tracker
-                            .apply(TimingStateEvent::OverwriteCarrier {
-                                dst: SaveCarrier::Register(dst),
+                            .apply(TimingStateEvent::OverwriteCarrier { dst: dst_c })
+                            .map_err(|err| map_violation(Some(instruction.id), err))?;
+                        state.live_save_carriers.retain(|&c| c != dst_c);
+                    }
+                }
+            } else if let SelectedInstructionKind::Store64 { slot, byte_offset } = instruction.kind
+            {
+                if inst_touches_secret(instruction) {
+                    state
+                        .tracker
+                        .apply(TimingStateEvent::RequireProtectedUse)
+                        .map_err(|err| map_violation(Some(instruction.id), err))?;
+                }
+                let slot_carrier = intern_spill_slot(slot, byte_offset);
+                let src = instruction
+                    .operands
+                    .iter()
+                    .find(|op| op.access.reads())
+                    .and_then(|op| vreg_carrier(op.virtual_register));
+                if let Some(src) = src
+                    && state
+                        .tracker
+                        .live_save_at(SaveCarrier::Register(src))
+                        .is_some()
+                {
+                    state
+                        .tracker
+                        .apply(TimingStateEvent::MoveSave {
+                            src: SaveCarrier::Register(src),
+                            dst: slot_carrier,
+                        })
+                        .map_err(|err| map_violation(Some(instruction.id), err))?;
+                    state.live_save_carriers.retain(|&c| c != slot_carrier);
+                    state.live_save_carriers.push(slot_carrier);
+                } else {
+                    state
+                        .tracker
+                        .apply(TimingStateEvent::OverwriteCarrier { dst: slot_carrier })
+                        .map_err(|err| map_violation(Some(instruction.id), err))?;
+                    state.live_save_carriers.retain(|&c| c != slot_carrier);
+                }
+            } else if let SelectedInstructionKind::Load64Frame { slot, byte_offset } =
+                instruction.kind
+            {
+                if inst_touches_secret(instruction) {
+                    state
+                        .tracker
+                        .apply(TimingStateEvent::RequireProtectedUse)
+                        .map_err(|err| map_violation(Some(instruction.id), err))?;
+                }
+                let slot_carrier = intern_spill_slot(slot, byte_offset);
+                let dst = instruction
+                    .operands
+                    .iter()
+                    .find(|op| op.access.writes())
+                    .and_then(|op| vreg_carrier(op.virtual_register));
+                if let Some(dst) = dst {
+                    let dst_c = SaveCarrier::Register(dst);
+                    if state.tracker.live_save_at(slot_carrier).is_some() {
+                        state
+                            .tracker
+                            .apply(TimingStateEvent::MoveSave {
+                                src: slot_carrier,
+                                dst: dst_c,
                             })
                             .map_err(|err| map_violation(Some(instruction.id), err))?;
-                        state.live_save_vregs.retain(|&r| r != dst);
+                        state.live_save_carriers.retain(|&c| c != dst_c);
+                        state.live_save_carriers.push(dst_c);
+                    } else {
+                        state
+                            .tracker
+                            .apply(TimingStateEvent::OverwriteCarrier { dst: dst_c })
+                            .map_err(|err| map_violation(Some(instruction.id), err))?;
+                        state.live_save_carriers.retain(|&c| c != dst_c);
                     }
                 }
             } else if matches!(
@@ -602,17 +834,82 @@ fn verify_selected_function_explicit_timing_state(
                     })
                     .map_err(|err| map_violation(Some(instruction.id), err))?;
             } else {
+                if inst_touches_secret(instruction) {
+                    state
+                        .tracker
+                        .apply(TimingStateEvent::RequireProtectedUse)
+                        .map_err(|err| map_violation(Some(instruction.id), err))?;
+                } else {
+                    let is_cpu_probe = matches!(
+                        instruction.kind,
+                        SelectedInstructionKind::RegisterAccess {
+                            operation: RegisterOperation::CpuFeatureProbe(_),
+                        }
+                    );
+                    let mut has_reads = false;
+                    let mut all_reads_are_probes = true;
+                    for op in instruction.operands.iter() {
+                        if op.access.reads() {
+                            has_reads = true;
+                            if !vreg_carrier(op.virtual_register)
+                                .is_some_and(|v| cpu_probe_vregs[..cpu_probe_len].contains(&v))
+                            {
+                                all_reads_are_probes = false;
+                            }
+                        }
+                    }
+                    let is_probe_guard_op = is_cpu_probe || (has_reads && all_reads_are_probes);
+                    if state
+                        .tracker
+                        .owned_intervals()
+                        .last()
+                        .is_some_and(|top| !top.synchronized)
+                        && !is_probe_guard_op
+                        && !matches!(
+                            instruction.kind,
+                            SelectedInstructionKind::MaterializeI64 { .. }
+                                | SelectedInstructionKind::RegisterAccess {
+                                    operation: RegisterOperation::CpuNop
+                                        | RegisterOperation::CpuPause,
+                                }
+                        )
+                    {
+                        state
+                            .tracker
+                            .apply(TimingStateEvent::RequireProtectedUse)
+                            .map_err(|err| map_violation(Some(instruction.id), err))?;
+                    }
+                    for op in instruction.operands.iter() {
+                        if op.access.writes()
+                            && let Some(dst) = vreg_carrier(op.virtual_register)
+                        {
+                            if is_probe_guard_op {
+                                if !cpu_probe_vregs[..cpu_probe_len].contains(&dst)
+                                    && cpu_probe_len < cpu_probe_vregs.len()
+                                {
+                                    cpu_probe_vregs[cpu_probe_len] = dst;
+                                    cpu_probe_len += 1;
+                                }
+                            } else if let Some(pos) = cpu_probe_vregs[..cpu_probe_len]
+                                .iter()
+                                .position(|&v| v == dst)
+                            {
+                                cpu_probe_len -= 1;
+                                cpu_probe_vregs[pos] = cpu_probe_vregs[cpu_probe_len];
+                            }
+                        }
+                    }
+                }
                 for op in instruction.operands.iter() {
                     if op.access.writes()
                         && let Some(dst) = vreg_carrier(op.virtual_register)
                     {
+                        let dst_c = SaveCarrier::Register(dst);
                         state
                             .tracker
-                            .apply(TimingStateEvent::OverwriteCarrier {
-                                dst: SaveCarrier::Register(dst),
-                            })
+                            .apply(TimingStateEvent::OverwriteCarrier { dst: dst_c })
                             .map_err(|err| map_violation(Some(instruction.id), err))?;
-                        state.live_save_vregs.retain(|&r| r != dst);
+                        state.live_save_carriers.retain(|&c| c != dst_c);
                     }
                 }
             }
@@ -716,24 +1013,29 @@ fn verify_selected_function_explicit_timing_state(
                         (vreg_carrier(argument), vreg_carrier(parameter))
                     && src != dst
                 {
-                    if edge_state.live_save_vregs.contains(&src) {
+                    if edge_state
+                        .tracker
+                        .live_save_at(SaveCarrier::Register(src))
+                        .is_some()
+                    {
+                        let src_c = SaveCarrier::Register(src);
+                        let dst_c = SaveCarrier::Register(dst);
                         edge_state
                             .tracker
                             .apply(TimingStateEvent::MoveSave {
-                                src: SaveCarrier::Register(src),
-                                dst: SaveCarrier::Register(dst),
+                                src: src_c,
+                                dst: dst_c,
                             })
                             .map_err(|err| map_violation(None, err))?;
-                        edge_state.live_save_vregs.retain(|&r| r != dst);
-                        edge_state.live_save_vregs.push(dst);
+                        edge_state.live_save_carriers.retain(|&c| c != dst_c);
+                        edge_state.live_save_carriers.push(dst_c);
                     } else {
+                        let dst_c = SaveCarrier::Register(dst);
                         edge_state
                             .tracker
-                            .apply(TimingStateEvent::OverwriteCarrier {
-                                dst: SaveCarrier::Register(dst),
-                            })
+                            .apply(TimingStateEvent::OverwriteCarrier { dst: dst_c })
                             .map_err(|err| map_violation(None, err))?;
-                        edge_state.live_save_vregs.retain(|&r| r != dst);
+                        edge_state.live_save_carriers.retain(|&c| c != dst_c);
                     }
                 }
             }
@@ -742,11 +1044,11 @@ fn verify_selected_function_explicit_timing_state(
                     .tracker
                     .join(&edge_state.tracker)
                     .map_err(|err| map_violation(None, err))?;
-                let mut joined_vregs = existing.live_save_vregs.clone();
-                joined_vregs.retain(|r| edge_state.live_save_vregs.contains(r));
+                let mut joined_carriers = existing.live_save_carriers.clone();
+                joined_carriers.retain(|c| edge_state.live_save_carriers.contains(c));
                 let next_state = BlockTimingState {
                     tracker: joined,
-                    live_save_vregs: joined_vregs,
+                    live_save_carriers: joined_carriers,
                 };
                 if next_state != *existing {
                     *existing = next_state;
@@ -960,5 +1262,245 @@ mod data_oblivious_admission_tests {
                 "unexpected error for {arch:?}: {err:?}"
             );
         }
+    }
+
+    #[test]
+    fn runtime_policy_exact_control_x86_doitm_and_spilled_dit_save_rules() {
+        let safe_fn = make_secret_fn(vec![make_inst(
+            1,
+            SelectedInstructionKind::BitwiseXorI64,
+            &[
+                (0, RegisterOperandAccess::Use),
+                (1, RegisterOperandAccess::Use),
+                (2, RegisterOperandAccess::Def),
+            ],
+        )]);
+
+        // 1. Unguarded Runtime policy on AArch64 must fail closed (MissingTimingFeature).
+        let unguarded_err = verify_selected_function_data_oblivious_with_context(
+            Architecture::Aarch64,
+            target::Aarch64FeatureSet::EMPTY,
+            target::Aarch64FeatureSet::EMPTY,
+            false,
+            &safe_fn,
+        )
+        .expect_err("unguarded Runtime AArch64 secret function must fail closed");
+        assert!(matches!(
+            unguarded_err,
+            RegisterAllocationError::Admission(
+                AllocationAdmissionError::DataObliviousTimingViolation {
+                    kind: SecretTimingViolationKind::MissingTimingFeature,
+                    ..
+                }
+            )
+        ));
+
+        // 2. Runtime policy WITH entry-established `requires cpu_supports(Dit) && cpu_supports(Sb)`
+        //    admits automatic DIT frame lowering (`Ok(true)`).
+        let mut guarded_fn = safe_fn.clone();
+        guarded_fn.payloads.entry_aarch64_features = target::Aarch64FeatureSet::from_slice(&[
+            target::Aarch64TargetFeature::Dit,
+            target::Aarch64TargetFeature::Sb,
+        ]);
+        assert!(
+            verify_selected_function_data_oblivious_with_context(
+                Architecture::Aarch64,
+                target::Aarch64FeatureSet::EMPTY,
+                target::Aarch64FeatureSet::EMPTY,
+                false,
+                &guarded_fn,
+            )
+            .expect("entry-guarded AArch64 secret function must admit automatic DIT")
+        );
+
+        // 3. Exact-control hardware entry without authored DIT+SB fails closed (`UnprotectedTimingState`).
+        let exact_err = verify_selected_function_data_oblivious_with_context(
+            Architecture::Aarch64,
+            target::Aarch64FeatureSet::from_slice(&[
+                target::Aarch64TargetFeature::Dit,
+                target::Aarch64TargetFeature::Sb,
+            ]),
+            target::Aarch64FeatureSet::EMPTY,
+            true,
+            &safe_fn,
+        )
+        .expect_err("exact-control entry without authored DIT+SB must fail closed");
+        assert!(matches!(
+            exact_err,
+            RegisterAllocationError::Admission(
+                AllocationAdmissionError::DataObliviousTimingViolation {
+                    kind: SecretTimingViolationKind::UnprotectedTimingState,
+                    ..
+                }
+            )
+        ));
+
+        // 4. x86-64 DOITM evidence: missing evidence fails closed; DOITM or unconditional passes.
+        let x86_missing = verify_selected_function_data_oblivious_with_timing_evidence(
+            Architecture::X86_64,
+            target::TimingFeatureEvidence::default(),
+            false,
+            &safe_fn,
+        )
+        .expect_err("x86-64 secret function without DOITM/unconditional evidence must fail closed");
+        assert!(matches!(
+            x86_missing,
+            RegisterAllocationError::Admission(
+                AllocationAdmissionError::DataObliviousTimingViolation {
+                    kind: SecretTimingViolationKind::MissingTimingFeature,
+                    ..
+                }
+            )
+        ));
+        assert!(
+            verify_selected_function_data_oblivious_with_timing_evidence(
+                Architecture::X86_64,
+                target::TimingFeatureEvidence::x86_doitm_admitted(),
+                false,
+                &safe_fn,
+            )
+            .is_ok()
+        );
+        assert!(
+            verify_selected_function_data_oblivious_with_timing_evidence(
+                Architecture::X86_64,
+                target::TimingFeatureEvidence::x86_unconditional(),
+                false,
+                &safe_fn,
+            )
+            .is_ok()
+        );
+
+        // 5. Self-covered authored DIT+SB with spilled save (`Store64` + `Load64Frame`)
+        //    succeeds even on an exact-control entry and avoids redundant automatic frame (`Ok(false)`).
+        let spill_slot = selected_instructions::SelectedFrameSlot::from(
+            selected_instructions::FrameStorageSlotId::Local(
+                selected_instructions::LocalStorageSlotId::Spill {
+                    register: VirtualRegisterId(3),
+                },
+            ),
+        );
+        let self_covered_spilled = make_secret_fn(vec![
+            make_inst(
+                1,
+                SelectedInstructionKind::RegisterAccess {
+                    operation: selected_instructions::RegisterOperation::Aarch64ReadDit,
+                },
+                &[(3, RegisterOperandAccess::Def)],
+            ),
+            make_inst(
+                2,
+                SelectedInstructionKind::Store64 {
+                    slot: spill_slot,
+                    byte_offset: 0,
+                },
+                &[(3, RegisterOperandAccess::Use)],
+            ),
+            make_inst(
+                3,
+                SelectedInstructionKind::RegisterAccess {
+                    operation: selected_instructions::RegisterOperation::Aarch64EnableDit,
+                },
+                &[],
+            ),
+            make_inst(
+                4,
+                SelectedInstructionKind::RegisterAccess {
+                    operation: selected_instructions::RegisterOperation::Aarch64SpeculationBarrier,
+                },
+                &[],
+            ),
+            make_inst(
+                5,
+                SelectedInstructionKind::BitwiseXorI64,
+                &[
+                    (0, RegisterOperandAccess::Use),
+                    (1, RegisterOperandAccess::Use),
+                    (2, RegisterOperandAccess::Def),
+                ],
+            ),
+            make_inst(
+                6,
+                SelectedInstructionKind::Load64Frame {
+                    slot: spill_slot,
+                    byte_offset: 0,
+                },
+                &[(3, RegisterOperandAccess::Def)],
+            ),
+            make_inst(
+                7,
+                SelectedInstructionKind::RegisterAccess {
+                    operation: selected_instructions::RegisterOperation::Aarch64RestoreDit,
+                },
+                &[(3, RegisterOperandAccess::Use)],
+            ),
+        ]);
+        assert!(
+            !verify_selected_function_data_oblivious_with_context(
+                Architecture::Aarch64,
+                target::Aarch64FeatureSet::from_slice(&[
+                    target::Aarch64TargetFeature::Dit,
+                    target::Aarch64TargetFeature::Sb,
+                ]),
+                target::Aarch64FeatureSet::EMPTY,
+                true,
+                &self_covered_spilled,
+            )
+            .expect("self-covered spilled DIT+SB exact-control entry must succeed")
+        );
+
+        // 6. Authored DIT without `sb` before secret XOR fails closed (`UnsynchronizedTimingState`).
+        let missing_sb = make_secret_fn(vec![
+            make_inst(
+                1,
+                SelectedInstructionKind::RegisterAccess {
+                    operation: selected_instructions::RegisterOperation::Aarch64ReadDit,
+                },
+                &[(3, RegisterOperandAccess::Def)],
+            ),
+            make_inst(
+                2,
+                SelectedInstructionKind::RegisterAccess {
+                    operation: selected_instructions::RegisterOperation::Aarch64EnableDit,
+                },
+                &[],
+            ),
+            make_inst(
+                3,
+                SelectedInstructionKind::BitwiseXorI64,
+                &[
+                    (0, RegisterOperandAccess::Use),
+                    (1, RegisterOperandAccess::Use),
+                    (2, RegisterOperandAccess::Def),
+                ],
+            ),
+            make_inst(
+                4,
+                SelectedInstructionKind::RegisterAccess {
+                    operation: selected_instructions::RegisterOperation::Aarch64RestoreDit,
+                },
+                &[(3, RegisterOperandAccess::Use)],
+            ),
+        ]);
+        let missing_sb_err = verify_selected_function_data_oblivious_with_context(
+            Architecture::Aarch64,
+            target::Aarch64FeatureSet::from_slice(&[
+                target::Aarch64TargetFeature::Dit,
+                target::Aarch64TargetFeature::Sb,
+            ]),
+            target::Aarch64FeatureSet::EMPTY,
+            true,
+            &missing_sb,
+        )
+        .expect_err("secret XOR before `sb` must fail closed");
+        assert!(matches!(
+            missing_sb_err,
+            RegisterAllocationError::Admission(
+                AllocationAdmissionError::DataObliviousTimingViolation {
+                    kind: SecretTimingViolationKind::UnsynchronizedTimingState,
+                    ..
+                }
+            )
+        ));
     }
 }

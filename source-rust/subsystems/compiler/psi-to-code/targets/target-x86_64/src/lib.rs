@@ -17,7 +17,7 @@ mod constraint_keys;
 pub mod data_oblivious;
 pub use data_oblivious::{
     X86DoitFlagsEffect, X86DoitViolation, check_x86_64_doit_instruction,
-    verify_x86_64_doit_function,
+    verify_x86_64_doit_function, verify_x86_64_doit_function_with_evidence,
 };
 #[path = "abi/frame_protocol.rs"]
 pub mod frame_protocol;

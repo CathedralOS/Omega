@@ -922,6 +922,10 @@ impl<'a> NativeFunction<'a> {
         &self.source.secret_values.scalars
     }
 
+    pub fn entry_aarch64_features_bits(&self) -> u32 {
+        self.source.secret_values.entry_aarch64_features_bits
+    }
+
     pub fn secret_packed_type(&self, ty: StructuralTypeId) -> bool {
         self.source
             .secret_values

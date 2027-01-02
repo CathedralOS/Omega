@@ -65,6 +65,8 @@ pub struct TerminalExecution<'artifact> {
     pub(crate) x86_flags: Option<crate::boundary::effects::TerminalX86FlagsEnvironment>,
     /// Modeled architectural AArch64 `PSTATE.DIT` register image (bit 24 = `1 << 24`).
     pub(crate) aarch64_dit_state: u64,
+    /// Depth of currently open authored AArch64 DIT intervals on this execution context.
+    pub(crate) aarch64_dit_owned_depth: u32,
     pub(crate) memory_ordering: Option<crate::TerminalMemoryOrderingEnvironment>,
     pub(crate) processor_state: Option<crate::TerminalProcessorStateEnvironment>,
     pub(crate) boundary_supplies:

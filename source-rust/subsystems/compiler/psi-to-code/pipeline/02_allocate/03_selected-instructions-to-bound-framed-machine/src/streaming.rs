@@ -843,10 +843,15 @@ impl PreparedAllocationSession {
         // 2b. Mandatory post-allocation / pre-emission data-oblivious DIT/DOIT
         // admission (runs unconditionally, even under `disable_all` and without
         // `--validator`).
-        let aarch64_dit_protection = crate::verify_selected_function_data_oblivious_with_features(
+        let is_exact_control_entry = self
+            .contracts
+            .function_abi(final_fn.machine)
+            .is_some_and(|abi| abi.assembly_hardware_entry.is_some());
+        let aarch64_dit_protection = crate::verify_selected_function_data_oblivious_with_context(
             physical.model().architecture,
             self.contracts.aarch64_features(),
             self.contracts.aarch64_disabled_features(),
+            is_exact_control_entry,
             &final_fn,
         )?;
 

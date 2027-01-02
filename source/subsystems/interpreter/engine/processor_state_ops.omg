@@ -76,6 +76,7 @@ machine validate_one_value_operand(
         catalog_tag == |call_ops|::TAG_PORT_READ || catalog_tag == |call_ops|::TAG_PORT_READ16 || catalog_tag == |call_ops|::TAG_PORT_READ32 ->
             has_unsigned_scalar(interpreter, operand_id, 16u16),
         catalog_tag == |call_ops|::TAG_MSR_READ -> has_unsigned_scalar(interpreter, operand_id, 32u16),
+        catalog_tag == |call_ops|::TAG_AARCH64_RESTORE_DIT -> has_unsigned_scalar(interpreter, operand_id, 64u16),
         catalog_tag >= 0x0100u16 && catalog_tag <= (0x0100u16 | (|call_ops|::SYSREG_CR4 as u16)) -> has_unsigned_scalar(interpreter, operand_id, 64u16),
         _ -> false
     }
@@ -102,7 +103,7 @@ machine exec_register_operands(
     semantic: @[u8],
     summary: @|module_inspection|::ModuleSummary,
     catalog_buffers: @|storage|::CatalogBuffers,
-    interpreter: @|storage|::InterpreterState,
+    interpreter: @mutable |storage|::InterpreterState,
     site: @|operations|::Operation,
     catalog_tag: u16,
     operand_shape: u8
@@ -113,13 +114,39 @@ machine exec_register_operands(
             match reader.offset != site.payload_end {
                 true -> malformed,
                 false ->
-                    match catalog_tag == |call_ops|::TAG_CPU_PAUSE {
-                        true ->
+                    match {
+                        catalog_tag == |call_ops|::TAG_CPU_PAUSE || catalog_tag == |call_ops|::TAG_CPU_NOP || catalog_tag == |call_ops|::TAG_AARCH64_SB ->
                             match is_unit_result(site) {
                                 true -> |engine|::cont_op(),
                                 false -> malformed
                             },
-                        false -> finish_register_result(site, catalog_tag)
+                        catalog_tag == |call_ops|::TAG_AARCH64_READ_DIT ->
+                            match is_unsigned_result(site, 64u16) {
+                                true -> {
+                                    let dit_val: |scalar_values|::ScalarVal = |scalar_values|::ScalarVal {
+                                        tag: |scalar_values|::VAL_INT,
+                                        sign: |places|::INT_WIRE_UNSIGNED,
+                                        width_bits: 64u16,
+                                        lo: interpreter.aarch64_dit_state & 16777216u64,
+                                        hi: 0u64,
+                                        qualifications: 0u64
+                                    };
+                                    match |storage|::frame_set_scalar(interpreter, site.scalar.identity, dit_val) {
+                                        true -> |engine|::cont_op(),
+                                        false -> malformed
+                                    }
+                                },
+                                false -> malformed
+                            },
+                        catalog_tag == |call_ops|::TAG_AARCH64_ENABLE_DIT ->
+                            match is_unit_result(site) {
+                                true -> {
+                                    interpreter.aarch64_dit_state = 16777216u64;
+                                    |engine|::cont_op()
+                                },
+                                false -> malformed
+                            },
+                        _ -> finish_register_result(site, catalog_tag)
                     }
             }
         },
@@ -140,7 +167,19 @@ machine exec_register_operands(
                     catalog_tag,
                     first_argument.value
                 ) {
-                true -> finish_register_result(site, catalog_tag),
+                true ->
+                    match catalog_tag == |call_ops|::TAG_AARCH64_RESTORE_DIT {
+                        true ->
+                            match is_unit_result(site) {
+                                true -> {
+                                    let saved: |storage|::ScalarLookupResult = |storage|::frame_get_scalar(interpreter, first_argument.value);
+                                    interpreter.aarch64_dit_state = saved.val.lo & 16777216u64;
+                                    |engine|::cont_op()
+                                },
+                                false -> malformed
+                            },
+                        false -> finish_register_result(site, catalog_tag)
+                    },
                 false -> malformed
             }
         },
@@ -211,7 +250,7 @@ machine exec_register_access(
     semantic: @[u8],
     summary: @|module_inspection|::ModuleSummary,
     catalog_buffers: @|storage|::CatalogBuffers,
-    interpreter: @|storage|::InterpreterState,
+    interpreter: @mutable |storage|::InterpreterState,
     site: @|operations|::Operation
 ) -> |engine|::OpOutcome {
     let malformed: |engine|::OpOutcome = |engine|::yield_op(|engine|::RunEvent::Malformed { code: 121u8 });

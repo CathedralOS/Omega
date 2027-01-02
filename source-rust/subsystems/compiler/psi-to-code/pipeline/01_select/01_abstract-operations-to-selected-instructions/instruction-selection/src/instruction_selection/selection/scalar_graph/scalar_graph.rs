@@ -2076,6 +2076,8 @@ fn select_function(
         &mut builder.transport.memory,
     )?;
     let owned_copies = std::mem::take(&mut builder.transport.owned_copies);
+    builder.payloads.entry_aarch64_features =
+        target::Aarch64FeatureSet::from_raw_bits(source.entry_aarch64_features_bits());
     if !builder.secret_values.is_empty() {
         for register in &builder.registers {
             let source_value = match register.origin {

@@ -721,17 +721,49 @@ pub(crate) fn verify_final_aarch64_timing_state(
                     ended_block = true;
                 }
                 Control::NormalizedForeignCall { .. } => {
-                    apply_slice(&mut state, &row.bytes, row.offset, machine)?;
-                    state
-                        .tracker
-                        .apply(TimingStateEvent::Call {
-                            preserves_timing_state: false,
-                        })
-                        .map_err(|_| FunctionTextLayoutError::InvalidAarch64TimingState {
+                    // If the normalized foreign call is wrapped with automatic DIT
+                    // restore-before-call / re-enter-after-call, split verification at
+                    // the `bl #0` instruction (`0x9400_0000`) so the restore closes the
+                    // interval before the opaque call check and re-entry reopens a fresh
+                    // synchronized interval afterward.
+                    let bl_offset = row
+                        .bytes
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .position(|chunk| u32::from_le_bytes(*chunk) == 0x9400_0000)
+                        .map(|word_index| word_index * 4);
+                    if let Some(bl_off) = bl_offset {
+                        apply_slice(&mut state, &row.bytes[..bl_off], row.offset, machine)?;
+                        state
+                            .tracker
+                            .apply(TimingStateEvent::Call {
+                                preserves_timing_state: false,
+                            })
+                            .map_err(|_| FunctionTextLayoutError::InvalidAarch64TimingState {
+                                machine,
+                                offset: row.offset + bl_off as u64,
+                                detail: "opaque foreign call executed inside an open AArch64 DIT timing interval in final emitted code",
+                            })?;
+                        apply_slice(
+                            &mut state,
+                            &row.bytes[bl_off + 4..],
+                            row.offset + (bl_off + 4) as u64,
                             machine,
-                            offset: row.offset,
-                            detail: "opaque foreign call executed inside an open AArch64 DIT timing interval in final emitted code",
-                        })?;
+                        )?;
+                    } else {
+                        apply_slice(&mut state, &row.bytes, row.offset, machine)?;
+                        state
+                            .tracker
+                            .apply(TimingStateEvent::Call {
+                                preserves_timing_state: false,
+                            })
+                            .map_err(|_| FunctionTextLayoutError::InvalidAarch64TimingState {
+                                machine,
+                                offset: row.offset,
+                                detail: "opaque foreign call executed inside an open AArch64 DIT timing interval in final emitted code",
+                            })?;
+                    }
                 }
                 Control::Jump { .. } => {
                     apply_slice(&mut state, &row.bytes, row.offset, machine)?;
@@ -1176,6 +1208,45 @@ mod final_timing_state_tests {
             verify_final_aarch64_timing_state(&frag, &frame, Aarch64FeatureSet::EMPTY, None)
                 .is_err()
         );
+
+        // 5b. Opaque foreign call wrapped with automatic DIT restore-before-call and
+        //     re-enter-after-call around `bl #0` passes final timing-state verification.
+        let dit_slot = 16u32;
+        let prologue_wrapped = isa_aarch64::encode_enter_dit_to_sp_displacement(dit_slot).unwrap();
+        let epilogue_wrapped =
+            isa_aarch64::encode_restore_dit_from_sp_displacement(dit_slot).unwrap();
+        let mut wrapped_call_bytes = Vec::new();
+        wrapped_call_bytes.extend_from_slice(&epilogue_wrapped);
+        wrapped_call_bytes.extend_from_slice(&0x9400_0000u32.to_le_bytes());
+        wrapped_call_bytes.extend_from_slice(&prologue_wrapped);
+        let wrapped_call_words: Vec<u32> = wrapped_call_bytes
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|chunk| u32::from_le_bytes(*chunk))
+            .collect();
+        let (frag, frame) = build_single_block_fragment(
+            &prologue_wrapped,
+            vec![
+                (
+                    wrapped_call_words,
+                    Control::NormalizedForeignCall {
+                        invocation_site: InvocationSite::Operation(OperationId::new(1).unwrap()),
+                        boundary: semantic_vocabulary::BoundaryMachineId::new(1).unwrap(),
+                        ordinal: 0,
+                    },
+                ),
+                (vec![ret_word], ret_ctrl.clone()),
+            ],
+            &epilogue_wrapped,
+        );
+        verify_final_aarch64_timing_state(
+            &frag,
+            &frame,
+            Aarch64FeatureSet::EMPTY,
+            Some(u64::from(dit_slot)),
+        )
+        .expect("DIT-wrapped opaque foreign call must pass final timing-state verification");
 
         // 6. Mismatched control-flow join (block 0 enables DIT -> branches to block 2 with
         //    active depth 1, falls through to block 1 which restores DIT -> jumps to block 2

@@ -183,13 +183,13 @@ pub(super) fn callee_is_sound_to_inline(
                     | RegisterAccessEvent::PortRead32 { .. }
                     | RegisterAccessEvent::PortWrite32 { .. }
                     | RegisterAccessEvent::ModelSpecificRead { .. }
-                    | RegisterAccessEvent::ModelSpecificWrite { .. } => return false,
-                    RegisterAccessEvent::CpuPause
-                    | RegisterAccessEvent::CpuNop
+                    | RegisterAccessEvent::ModelSpecificWrite { .. }
                     | RegisterAccessEvent::Aarch64ReadDit
                     | RegisterAccessEvent::Aarch64EnableDit
                     | RegisterAccessEvent::Aarch64RestoreDit { .. }
-                    | RegisterAccessEvent::Aarch64SpeculationBarrier
+                    | RegisterAccessEvent::Aarch64SpeculationBarrier => return false,
+                    RegisterAccessEvent::CpuPause
+                    | RegisterAccessEvent::CpuNop
                     | RegisterAccessEvent::PrefetchRead { .. }
                     | RegisterAccessEvent::MemoryFence { .. }
                     | RegisterAccessEvent::CpuFeatureProbe(_)
@@ -692,6 +692,9 @@ pub(super) fn find_next_inline_site(
             if facts.sound == Some(false)
                 || scalar_args.len() != callee.parameters.len()
                 || structural_args.len() != callee.structural_parameters.len()
+                || (callee.secret_values.entry_aarch64_features_bits
+                    & !caller.secret_values.entry_aarch64_features_bits)
+                    != 0
             {
                 continue;
             }

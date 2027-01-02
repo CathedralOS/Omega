@@ -243,8 +243,6 @@ fn unit_identity_binds_admitted_values_and_target_even_when_the_body_is_identica
                 x86_disabled_features: target::X86FeatureSet::EMPTY,
                 aarch64_features: target::Aarch64FeatureSet::EMPTY,
                 aarch64_disabled_features: target::Aarch64FeatureSet::EMPTY,
-                aarch64_features: target::Aarch64FeatureSet::EMPTY,
-                aarch64_disabled_features: target::Aarch64FeatureSet::EMPTY,
                 fuse_loops: false,
                 hoist_loop_lengths: false,
                 scope: None,
@@ -600,6 +598,8 @@ fn worker_count_preserves_lowering_and_provider_review() {
     let selection = NativeExecutionSelection {
         x86_features: target::X86FeatureSet::EMPTY,
         x86_disabled_features: target::X86FeatureSet::EMPTY,
+        aarch64_features: target::Aarch64FeatureSet::EMPTY,
+        aarch64_disabled_features: target::Aarch64FeatureSet::EMPTY,
         fuse_loops: false,
         hoist_loop_lengths: false,
         scope: None,

@@ -8,6 +8,9 @@ use terminal_psi::StructuralResultDeclaration;
 pub struct SecretValues {
     pub scalars: std::sync::Arc<[ValueId]>,
     pub packed_types: std::sync::Arc<[semantic_vocabulary::StructuralTypeId]>,
+    /// Bitset of AArch64 CPU features proved at machine entry via
+    /// `requires |arm|::cpu_supports(...)` (`Aarch64FeatureSet::raw_bits`).
+    pub entry_aarch64_features_bits: u32,
 }
 
 impl SecretValues {

@@ -410,6 +410,35 @@ pub fn verify_x86_64_doit_function(function: &SelectedFunction) -> Result<(), X8
     Ok(())
 }
 
+/// Mandatory x86-64 DOIT verifier requiring explicit processor-model or
+/// OS-maintained DOITM environment evidence (`wiki/spec/language/secret_data.md#admission-and-establishment`).
+///
+/// Rejects secret-bearing functions fail-closed with `MissingTimingFeature` when
+/// `evidence` supplies neither an unconditional ISA guarantee nor an admitted
+/// `IA32_UARCH_MISC_CTL.DOITM` environment contract — no blanket x86-64 exception.
+pub fn verify_x86_64_doit_function_with_evidence(
+    function: &SelectedFunction,
+    evidence: target::TimingFeatureEvidence,
+) -> Result<(), X86DoitViolation> {
+    if !function.payloads.has_secret_registers() {
+        return Ok(());
+    }
+    if !evidence.x86_timing_admitted() {
+        let site = function
+            .blocks
+            .first()
+            .and_then(|block| block.instructions.first())
+            .map(|inst| inst.id)
+            .unwrap_or(SelectedInstructionId(0));
+        return Err(X86DoitViolation {
+            instruction: site,
+            kind: SecretTimingViolationKind::MissingTimingFeature,
+            detail: "x86-64 secret operations require admitted DOITM environment or unconditional ISA processor-model timing evidence",
+        });
+    }
+    verify_x86_64_doit_function(function)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

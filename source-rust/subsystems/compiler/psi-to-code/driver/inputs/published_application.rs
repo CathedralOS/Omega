@@ -573,6 +573,33 @@ fn prepare_admitted_saved_program(
             target.installation,
         )?
     };
+    let saved_cpu = authorization
+        .artifact()
+        .publication_metadata()
+        .and_then(|meta| meta.target_cpu_features(target.profile.target_name()));
+    let (x86_features, x86_disabled_features, aarch64_features, aarch64_disabled_features) =
+        match saved_cpu {
+            Some(row) if row.arch_tag == 1 => (
+                target
+                    .x86_features
+                    .union(target::X86FeatureSet::from_raw_bits(row.guaranteed_bits)),
+                target::X86FeatureSet::from_raw_bits(row.disabled_bits),
+                target::Aarch64FeatureSet::EMPTY,
+                target::Aarch64FeatureSet::EMPTY,
+            ),
+            Some(row) if row.arch_tag == 2 => (
+                target.x86_features,
+                target::X86FeatureSet::EMPTY,
+                target::Aarch64FeatureSet::from_raw_bits(row.guaranteed_bits),
+                target::Aarch64FeatureSet::from_raw_bits(row.disabled_bits),
+            ),
+            _ => (
+                target.x86_features,
+                target::X86FeatureSet::EMPTY,
+                target::Aarch64FeatureSet::EMPTY,
+                target::Aarch64FeatureSet::EMPTY,
+            ),
+        };
     prepare_issued_program(
         authorization,
         ProductPolicySource::SavedPsi,
@@ -581,10 +608,10 @@ fn prepare_admitted_saved_program(
         NativeApplicationSettings {
             application: target.application,
             optimizations: target.optimizations,
-            x86_features: target.x86_features,
-            x86_disabled_features: target::X86FeatureSet::EMPTY,
-            aarch64_features: target::Aarch64FeatureSet::EMPTY,
-            aarch64_disabled_features: target::Aarch64FeatureSet::EMPTY,
+            x86_features,
+            x86_disabled_features,
+            aarch64_features,
+            aarch64_disabled_features,
             x86_scalar_fma_provider: target.x86_scalar_fma_provider,
         },
         target.behavior_exclusions,

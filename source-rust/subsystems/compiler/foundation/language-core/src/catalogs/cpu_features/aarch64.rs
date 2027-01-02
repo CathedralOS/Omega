@@ -162,6 +162,15 @@ impl Aarch64FeatureSet {
         (self.0 & feature.bit()) != 0
     }
 
+    pub const fn raw_bits(self) -> u32 {
+        self.0
+    }
+
+    pub const fn from_raw_bits(bits: u32) -> Self {
+        let valid_mask = Self::from_slice(&Aarch64TargetFeature::ALL).0;
+        Self(bits & valid_mask)
+    }
+
     /// Expands this set with all features architecturally implied by its members.
     pub const fn with_implied(self) -> Self {
         let mut bits = self.0;

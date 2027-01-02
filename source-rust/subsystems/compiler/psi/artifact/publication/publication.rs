@@ -24,5 +24,5 @@ pub use checked_program_entry::CheckedProgramEntryTerminalReceipt;
 pub use machine_provenance::TerminalMachineProvenance;
 pub use published_entry::{
     CallingRelationshipLocation, ExportedDataObject, ExportedDataRelocation, ExportedMachine,
-    PublishedEntryMetadata,
+    PublishedEntryMetadata, PublishedTargetCpuFeatures,
 };

@@ -66,6 +66,24 @@ impl std::ops::DerefMut for SelectedFunction {
 }
 
 impl SelectedFunction {
+    /// Returns `true` when this function emits any explicit AArch64 `PSTATE.DIT`
+    /// or `sb` synchronization register-access instruction.
+    pub fn has_explicit_aarch64_timing_ops(&self) -> bool {
+        self.blocks.iter().any(|block| {
+            block.instructions.iter().any(|instruction| {
+                matches!(
+                    instruction.kind,
+                    crate::SelectedInstructionKind::RegisterAccess {
+                        operation: crate::RegisterOperation::Aarch64ReadDit
+                            | crate::RegisterOperation::Aarch64EnableDit
+                            | crate::RegisterOperation::Aarch64RestoreDit
+                            | crate::RegisterOperation::Aarch64SpeculationBarrier,
+                    }
+                )
+            })
+        })
+    }
+
     pub fn instruction_in_block(
         &self,
         block: SelectedBlockId,

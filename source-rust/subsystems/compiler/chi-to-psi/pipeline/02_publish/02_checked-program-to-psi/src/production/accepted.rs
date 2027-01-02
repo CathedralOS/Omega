@@ -1141,6 +1141,7 @@ impl PreparedTerminalPublication {
             calling_locations: self.calling_locations,
             exported_data: Vec::new(),
             exported_machines: Vec::new(),
+            target_cpu_features: Vec::new(),
             source_selections,
         })
     }
