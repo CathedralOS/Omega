@@ -107,6 +107,60 @@ public machine release(
     |dynamic_buffer|::release::<u8>(move names);
 }
 
+data ToolchainPrefix [copy] {
+    valid: bool8;
+    build_only: bool8;
+    skip: u64;
+    namespace_offset: u64;
+    namespace_length: u64;
+}
+
+machine toolchain_prefix(
+    path: @[u8]
+) -> ToolchainPrefix {
+    let outcome: ToolchainPrefix = match {
+        path.length > 14 && equal(@path[..14], "language/core/") ->
+            ToolchainPrefix {
+                valid: true,
+                build_only: false,
+                skip: 14,
+                namespace_offset: 9,
+                namespace_length: 4
+            },
+        path.length > 9 && equal(@path[..9], "compiler/") ->
+            ToolchainPrefix {
+                valid: true,
+                build_only: false,
+                skip: 9,
+                namespace_offset: 0,
+                namespace_length: 8
+            },
+        path.length > 6 && equal(@path[..6], "build/") -> ToolchainPrefix {
+                valid: true,
+                build_only: true,
+                skip: 6,
+                namespace_offset: 0,
+                namespace_length: 5
+            },
+        _ -> ToolchainPrefix { .. }
+    };
+    outcome
+}
+
+machine scope_allows_toolchain_path(
+    scope: u8,
+    path: @[u8]
+) -> bool8 {
+    let prefix: ToolchainPrefix = toolchain_prefix(path);
+    let outcome: bool8 = match {
+        !prefix.valid -> false,
+        scope == |provenance|::DEP_SCOPE_BUILD -> true,
+        scope == |provenance|::DEP_SCOPE_PRODUCT -> !prefix.build_only,
+        _ -> false
+    };
+    outcome
+}
+
 machine append(
     work: @mutable Workspace,
     path: @[u8],
@@ -120,34 +174,11 @@ machine append(
     let start: u64 = work.length;
     let count: u64 = work.count;
     let owned: bool8 = kind == |source_provenance|::UNIT_KIND_TOOLCHAIN_OWNED;
-    let skip: u64 = match owned {
-        false -> 0,
-        true ->
-            match {
-                path.length > 14 && equal(@path[..14], "language/core/") -> 14,
-                path.length > 9 && equal(@path[..9], "compiler/") -> 9,
-                path.length > 6 && equal(@path[..6], "build/") -> 6,
-                _ -> 0
-            }
+    let prefix: ToolchainPrefix = match owned {
+        false -> ToolchainPrefix { .. },
+        true -> toolchain_prefix(path)
     };
-    let ns_offset: u64 = match owned {
-        false -> 0,
-        true ->
-            match skip {
-                14 -> 9,
-                _ -> 0
-            }
-    };
-    let ns_len: u64 = match owned {
-        false -> 0,
-        true ->
-            match skip {
-                14 -> 4,
-                9 -> 8,
-                6 -> 5,
-                _ -> 0
-            }
-    };
+    let skip: u64 = prefix.skip;
     let outcome: bool8 = match {
         base > work.names.length || start > work.segments.length || count > work.rows.length -> false,
         path.length > 18446744073709551615u64 - base || count == 18446744073709551615u64 -> false,
@@ -158,7 +189,7 @@ machine append(
             let rows: @mutable [|source_provenance|::ConsumedSourceUnitRow] = |dynamic_buffer|::as_mut_slice::<|source_provenance|::ConsumedSourceUnitRow>(@mutable work.rows);
             match {
                 base > names.length || path.length > names.length - base || count >= rows.length -> false,
-                owned && skip == 0 -> false,
+                owned && !prefix.valid -> false,
                 path.length <= skip -> false,
                 _ -> {
                     let copied: |views|::SliceCopyResult = |views|::view_copy_slice(
@@ -188,8 +219,11 @@ machine append(
                                         has_package: kind == |source_provenance|::UNIT_KIND_PACKAGE_AUTHORED,
                                         package_digest: key,
                                         has_namespace: owned,
-                                        ns_start: base +| ns_offset,
-                                        ns_len: ns_len,
+                                        ns_start: match owned {
+                                            true -> base +| prefix.namespace_offset,
+                                            false -> 0u64
+                                        },
+                                        ns_len: prefix.namespace_length,
                                         seg_start: start,
                                         seg_len: parts.count,
                                         byte_count: body.length,
@@ -1041,9 +1075,10 @@ machine checked_core(
         page.has_package_identity || |provenance|::package_key_is_valid(page.package_identity) -> |imports|::FILE_COUNT,
         name.start > pool.length || name.len > pool.length - name.start -> |imports|::FILE_COUNT,
         _ -> {
-            let slot: u64 = core_slot(@pool[name.start..name.start + name.len], |installed|::UNIT_COUNT);
+            let unit_path: @[u8] = @pool[name.start..name.start + name.len];
+            let slot: u64 = core_slot(unit_path, |installed|::UNIT_COUNT);
             match {
-                slot >= |imports|::FILE_COUNT -> |imports|::FILE_COUNT,
+                slot >= |imports|::FILE_COUNT || !scope_allows_toolchain_path(scope, unit_path) -> |imports|::FILE_COUNT,
                 !|views|::view_bytes_equal(pool, |views|::FieldSpan { offset: body.start, length: body.len }, |imports|::unit_source(slot)) ->
                     |imports|::FILE_COUNT,
                 _ -> slot

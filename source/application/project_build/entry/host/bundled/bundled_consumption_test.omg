@@ -1,3 +1,4 @@
+use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use host/bundled/bundled_consumption.omg as consumed;
 use {build_inputs_declarations_and_library}/build_library.omg as vocabulary;
@@ -6,6 +7,7 @@ use {build_inputs_build_execution_inputs}/prelude_sources.omg as prelude;
 use {symbol_table}/source_selection.omg as sources;
 use host/bundled/bundled_entry.omg as entered;
 use {build_inputs_build_execution_inputs}/execution_and_snapshot.omg as execution;
+use {compiler_build_inputs_source_consumption}/source_provenance.omg;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {pm_bundled_build_store}/member.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
@@ -558,6 +560,206 @@ public machine test_product_union_authenticates_compiler_namespace_and_refuses_t
             check(start_union(work));
             pool[first] = 0;
             check(!|consumed|::absorb(@files[..], @pool[..], work));
+            check(|consumed|::finish(extended(), @rows[..], work) in |consumed|::Seed::Invalid);
+        }
+    };
+}
+
+machine find_toolchain_row_with_namespace(
+    work: @mutable |consumed|::Workspace,
+    expected_namespace: @[u8],
+    expected_segment: @[u8]
+) -> bool8 {
+    let rows: @[|source_provenance|::ConsumedSourceUnitRow] = |dynamic_buffer|::as_slice::<|source_provenance|::ConsumedSourceUnitRow>(@work.rows);
+    let names: @[u8] = |dynamic_buffer|::as_slice::<u8>(@work.names);
+    let segments: @[|source_provenance|::SegmentSpan] = |dynamic_buffer|::as_slice::<|source_provenance|::SegmentSpan>(@work.segments);
+    let count: u64 = match work.count <= rows.length {
+        true -> work.count,
+        false -> rows.length
+    };
+    scan(rows, names, segments, count, expected_namespace, expected_segment, 0)
+
+    machine scan(
+        rows: @[|source_provenance|::ConsumedSourceUnitRow],
+        names: @[u8],
+        segments: @[|source_provenance|::SegmentSpan],
+        count: u64,
+        expected_namespace: @[u8],
+        expected_segment: @[u8],
+        row_index: u64
+    ) -> bool8
+        requires row_index <= count && count <= rows.length
+        terminates by count - row_index
+    {
+        let outcome: bool8 = match row_index == count {
+            true -> false,
+            false -> {
+                let row: |source_provenance|::ConsumedSourceUnitRow = rows[row_index];
+                let matches_row: bool8 = match {
+                    row.kind != |source_provenance|::UNIT_KIND_TOOLCHAIN_OWNED || !row.has_namespace || row.seg_len != 1 -> false,
+                    row.seg_start >= segments.length -> false,
+                    _ -> {
+                        let segment: |source_provenance|::SegmentSpan = segments[row.seg_start];
+                        |views|::view_bytes_equal(names, |views|::FieldSpan { offset: row.ns_start, length: row.ns_len }, expected_namespace)
+                            && |views|::view_bytes_equal(names, |views|::FieldSpan { offset: segment.start, length: segment.len }, expected_segment)
+                    }
+                };
+                match matches_row {
+                    true -> true,
+                    false -> scan(rows, names, segments, count, expected_namespace, expected_segment, row_index + 1)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine append_toolchain_file(
+    files: @mutable [|custody|::SourceFile],
+    pool: @mutable [u8],
+    file_index: u64,
+    pool_offset: u64,
+    slot: u64,
+    scope: u8
+) -> u64 {
+    let unit_name: @[u8] = |imports|::unit_path(slot);
+    let unit_body: @[u8] = |imports|::unit_source(slot);
+    let outcome: u64 = match {
+        file_index >= files.length || pool_offset > pool.length || unit_name.length == 0 || unit_body.length == 0 -> 0,
+        unit_name.length > pool.length - pool_offset -> 0,
+        _ -> {
+            let body_start: u64 = pool_offset + unit_name.length;
+            match {
+                body_start > pool.length || unit_body.length > pool.length - body_start -> 0,
+                !copy(unit_name, @mutable pool[pool_offset..]) || !copy(unit_body, @mutable pool[body_start..]) -> 0,
+                _ -> {
+                    mutable entry: |custody|::SourceFile;
+                    entry.source_id.index = file_index;
+                    entry.origin = |custody|::SOURCE_ORIGIN_TOOLCHAIN;
+                    entry.dependency_scope = scope;
+                    entry.resolution_stratum = |custody|::STRATUM_BASE;
+                    entry.path = |custody|::TextSpan { start: pool_offset, len: unit_name.length };
+                    entry.source = |custody|::TextSpan { start: body_start, len: unit_body.length };
+                    files[file_index] = entry;
+                    body_start + unit_body.length
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine test_product_union_verifies_compiler_namespace_and_rejects_build_library(
+    work: @mutable |consumed|::Workspace
+)
+    satisfies BundledConsumptionTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let rows: [|member|::Entry; 4] = inventory();
+    mutable pool: [u8; 65536];
+    mutable files: [|custody|::SourceFile; 4];
+    files[0] = product(0, 0, 5);
+    check(copy("z.omg//z", @mutable pool[..]));
+    let after_chi: u64 = append_toolchain_file(@mutable files[..], @mutable pool[..], 1, 8, |prelude|::PRELUDE_UNIT_COUNT + 19, |provenance|::DEP_SCOPE_PRODUCT);
+    let after_psi: u64 = append_toolchain_file(
+        @mutable files[..],
+        @mutable pool[..],
+        2,
+        after_chi,
+        |prelude|::PRELUDE_UNIT_COUNT + 41,
+        |provenance|::DEP_SCOPE_PRODUCT
+    );
+    let after_compiler: u64 = append_toolchain_file(
+        @mutable files[..],
+        @mutable pool[..],
+        3,
+        after_psi,
+        |prelude|::PRELUDE_UNIT_COUNT + 45,
+        |provenance|::DEP_SCOPE_PRODUCT
+    );
+    check(after_chi != 0 && after_psi != 0 && after_compiler != 0);
+    check(start_union(work));
+    check(|consumed|::absorb(@files[..], @pool[..], work));
+    check(work.toolchain_files == |prelude|::PRELUDE_UNIT_COUNT + 3 && work.product_files == 1);
+    check(find_toolchain_row_with_namespace(work, "compiler", "chi.omg"));
+    check(find_toolchain_row_with_namespace(work, "compiler", "psi.omg"));
+    check(find_toolchain_row_with_namespace(work, "compiler", "compiler.omg"));
+    check(|consumed|::finish(extended(), @rows[..], work) in |consumed|::Seed::Captured);
+
+    // Negative twin: Product scope must fail closed when a Build-only `{omega}/build/*` unit is supplied.
+    mutable build_only_files: [|custody|::SourceFile; 2];
+    build_only_files[0] = product(0, 0, 5);
+    let after_build_dep: u64 = append_toolchain_file(
+        @mutable build_only_files[..],
+        @mutable pool[..],
+        1,
+        8,
+        |prelude|::PRELUDE_UNIT_COUNT + 1,
+        |provenance|::DEP_SCOPE_PRODUCT
+    );
+    check(after_build_dep != 0);
+    check(start_union(work));
+    check(!|consumed|::absorb(@build_only_files[..], @pool[..], work));
+    check(|consumed|::finish(extended(), @rows[..], work) in |consumed|::Seed::Invalid);
+}
+
+public machine test_build_suffix_admits_build_and_compiler_libraries(
+    work: @mutable |consumed|::Workspace
+)
+    satisfies BundledConsumptionTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable requests: |imports|::EntryImports;
+    requests.edges[0] = |imports|::Occurrence {
+        importer: |imports|::Importer::Authored { source_id: 0 },
+        ordinal: 0,
+        target: |imports|::Target::Installed { slot: |prelude|::PRELUDE_UNIT_COUNT + 1 }
+    };
+    requests.edges[1] = |imports|::Occurrence {
+        importer: |imports|::Importer::Authored { source_id: 0 },
+        ordinal: 1,
+        target: |imports|::Target::Installed { slot: |prelude|::PRELUDE_UNIT_COUNT + 19 }
+    };
+    requests.count = 2;
+    mutable selection: |sources|::SourceSelection;
+    selection.kind = |sources|::SEL_EXPLICIT;
+    selection.flag_len = 1;
+    selection.flags[0] = true;
+    mutable files: [|custody|::SourceFile; |prelude|::LOCAL_BASE + 2];
+    mutable pool: [u8; 393216];
+    check(copy(page_bytes(), @mutable pool[..]));
+    files[0] = page();
+    let prepared: |prelude|::PreparedSources = |prelude|::prepare_sources(
+        @requests,
+        |vocabulary|::BuildPreludeDecision { inject: true, .. },
+        0,
+        @mutable files[..],
+        1,
+        @mutable pool[..],
+        page_bytes().length,
+        @mutable selection
+    );
+    let first_optional: u64 = |prelude|::LOCAL_BASE;
+    check(prepared.units.status == |prelude|::PRELUDE_OK && prepared.file_count == first_optional + 2);
+    check(begin_suffix(@files[..], @pool[..], @selection, @prepared, work) in |consumed|::Start::Open);
+    check(work.toolchain_files == |prelude|::PRELUDE_UNIT_COUNT + 2);
+    check(find_toolchain_row_with_namespace(work, "build", "dependency.omg"));
+    check(find_toolchain_row_with_namespace(work, "compiler", "chi.omg"));
+    let rows: [|member|::Entry; 4] = inventory();
+    match |consumed|::finish(extended(), @rows[..], work) {
+        |consumed|::Seed::Captured { count,.. } -> check(count == |prelude|::PRELUDE_UNIT_COUNT + 4),
+        _ -> check(false)
+    };
+
+    // Negative twin: tampering with a byte of an installed Build library fails closed.
+    let build_unit_start: u64 = files[first_optional].source.start;
+    match build_unit_start < pool.length {
+        false -> check(false),
+        true -> {
+            pool[build_unit_start] = 0;
+            check(begin_suffix(@files[..], @pool[..], @selection, @prepared, work) in |consumed|::Start::Invalid);
             check(|consumed|::finish(extended(), @rows[..], work) in |consumed|::Seed::Invalid);
         }
     };
