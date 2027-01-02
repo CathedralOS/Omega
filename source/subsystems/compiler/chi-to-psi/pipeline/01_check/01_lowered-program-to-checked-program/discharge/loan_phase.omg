@@ -231,6 +231,7 @@ data LoanLinkRow [copy] {
 
 data LocalBoundSlot [copy] {
     borrowed_root: u32;
+    borrowed_path_id: u32;
     store_count: u32;
     bound_valid: u8;
     has_write: u8;
@@ -634,6 +635,172 @@ machine resolve_boundary_or_indirect_sig_type(
         _ -> 0u32
     };
     outcome
+}
+
+// Fail-closed recursive check: returns `false` ONLY when `root_type_id` and
+// all reachable record fields, enum case payloads, and array element types are
+// proved reference-free primitives. Fails closed (`true`) on references,
+// slices, strings, callables, tuples, opaque/absent records, generic
+// parameters, stack/step exhaustion, or any unknown type kind.
+machine type_may_contain_reference(
+    program: @|lp_ir|::LoweredProgram,
+    root_type_id: u32
+) -> bool8
+    reaches none
+{
+    mutable stack: [u32; 64];
+    stack[0u64] = root_type_id;
+    drain(program, @mutable stack[..], 1u64, 256u32)
+
+    machine is_reference_free_primitive_kind(
+        pool: @|lowered_types|::TypePool,
+        type_id: u32,
+        kind: u8
+    ) -> bool8
+        reaches none
+    {
+        |lowered_types|::is_numeric_type(pool, type_id) || |lowered_types|::is_boolean_type(pool, type_id) || kind == |lowered_types|::TY_KIND_UNIT
+            || kind == |lowered_types|::TY_KIND_BOOL || kind == |lowered_types|::TY_KIND_NEVER || kind == |lowered_types|::TY_KIND_INT || kind == |lowered_types|::TY_KIND_FLOAT
+            || kind == |lowered_types|::TY_KIND_UNTYPED_INT || kind == |lowered_types|::TY_KIND_UNTYPED_FLOAT || kind == |lowered_types|::TY_KIND_POLICY_INTEGER
+            || kind == |lowered_types|::TY_KIND_CONST_INTEGER || kind == |lowered_types|::TY_KIND_CLASSIFIED_SCALAR || kind == |lowered_types|::TY_KIND_MATHEMATICAL_INTEGER
+            || kind == |lowered_types|::TY_KIND_MATHEMATICAL_SORT
+    }
+
+    machine push_fields(
+        program: @|lp_ir|::LoweredProgram,
+        stack: @mutable [u32],
+        top: u64,
+        first: u64,
+        count: u64,
+        offset: u64
+    ) -> u64
+        requires offset <= count
+        terminates by count - offset
+        reaches none
+    {
+        let outcome: u64 = match offset == count {
+            true -> top,
+            false -> {
+                let fslot: u64 = first +| offset;
+                match fslot >= (program.field_count as u64) || fslot >= program.fields.length {
+                    true -> 65u64,
+                    false -> {
+                        let fld_ty: u32 = |lp_ir|::fields_at(program, fslot).type_id;
+                        let fld_kind: u8 = |lowered_types|::type_kind(@program.types.pool, fld_ty);
+                        match is_reference_free_primitive_kind(@program.types.pool, fld_ty, fld_kind) {
+                            true -> push_fields(program, stack, top, first, count, offset + 1u64),
+                            false ->
+                                match top < stack.length {
+                                    false -> 65u64,
+                                    true -> {
+                                        stack[top] = fld_ty;
+                                        push_fields(program, stack, top + 1u64, first, count, offset + 1u64)
+                                    }
+                                }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine push_cases(
+        program: @|lp_ir|::LoweredProgram,
+        cases: @[|lp_ir|::SourceCase],
+        stack: @mutable [u32],
+        top: u64,
+        first: u64,
+        count: u64,
+        offset: u64
+    ) -> u64
+        requires offset <= count
+        terminates by count - offset
+        reaches none
+    {
+        let outcome: u64 = match offset == count {
+            true -> top,
+            false -> {
+                let cslot: u64 = first +| offset;
+                match cslot >= (program.case_count as u64) || cslot >= cases.length {
+                    true -> 65u64,
+                    false -> {
+                        let row: |lp_ir|::SourceCase = cases[cslot];
+                        let next_top: u64 = push_fields(program, stack, top, row.first as u64, row.count as u64, 0u64);
+                        match next_top > stack.length {
+                            true -> 65u64,
+                            false -> push_cases(program, cases, stack, next_top, first, count, offset + 1u64)
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine drain(
+        program: @|lp_ir|::LoweredProgram,
+        stack: @mutable [u32],
+        top: u64,
+        budget: u32
+    ) -> bool8
+        requires top <= stack.length
+        terminates by budget
+        reaches none
+    {
+        let outcome: bool8 = match {
+            top == 0u64 -> false,
+            budget == 0u32 -> true,
+            _ -> {
+                let next_top: u64 = top - 1u64;
+                let cur_ty: u32 = stack[next_top];
+                let kind: u8 = |lowered_types|::type_kind(@program.types.pool, cur_ty);
+                match {
+                    is_reference_free_primitive_kind(@program.types.pool, cur_ty, kind) -> drain(program, stack, next_top, budget - 1u32),
+                    kind == |lowered_types|::TY_KIND_ARRAY -> {
+                        let elem_ty: u32 = |lowered_types|::type_data_a(@program.types.pool, cur_ty);
+                        stack[next_top] = elem_ty;
+                        drain(program, stack, next_top + 1u64, budget - 1u32)
+                    },
+                    is_nominal_data_kind(kind) -> {
+                        let owner: u32 = |lowered_types|::type_data_a(@program.types.pool, cur_ty);
+                        match owner == 0u32 {
+                            true -> true,
+                            false ->
+                                match |lp_ir|::record_at(program, (owner - 1u32) as u64) {
+                                    |lp_ir|::SourceRecord::Fields { first, count } -> {
+                                        let pushed_top: u64 = push_fields(program, stack, next_top, first as u64, count as u64, 0u64);
+                                        match pushed_top <= stack.length {
+                                            false -> true,
+                                            true -> drain(program, stack, pushed_top, budget - 1u32)
+                                        }
+                                    },
+                                    |lp_ir|::SourceRecord::Cases { first, count } -> {
+                                        let pushed_top: u64 = push_cases(
+                                            program,
+                                            |lp_ir|::cases_slice(program),
+                                            stack,
+                                            next_top,
+                                            first as u64,
+                                            count as u64,
+                                            0u64
+                                        );
+                                        match pushed_top <= stack.length {
+                                            false -> true,
+                                            true -> drain(program, stack, pushed_top, budget - 1u32)
+                                        }
+                                    },
+                                    |lp_ir|::SourceRecord::Opaque -> true,
+                                    |lp_ir|::SourceRecord::Absent -> true
+                                }
+                        }
+                    },
+                    _ -> true
+                }
+            }
+        };
+        outcome
+    }
 }
 
 machine type_contains_reference_depth(
@@ -4630,7 +4797,8 @@ machine build_provenance_and_loans(
                         // A reference with one possible lender retains its backing storage.
                         // Keep all loan links even when no single root can represent the result.
                         let access: @[u8] = |dynamic_buffer|::as_slice::<u8>(@buffers.value_state.val_access);
-                        let single_source: bool8 = cursor < 64u64 && arg_count <= 64u64 && param_mask == (1u64 << cursor);
+                        let single_source: bool8 = cursor < 64u64 && arg_count <= 64u64 && (param_mask == (1u64 << cursor) || (arg_count == 1u64
+                            && cursor == 0u64 && (param_mask & 1u64) != 0u64));
                         match single_source && dst_idx < access.length && access[dst_idx] == ACCESS_SHARED && arg_idx < access.length && access[arg_idx] == ACCESS_SHARED
                                 && arg_ok == ORIGIN_LOCAL {
                             true -> {
@@ -4918,6 +5086,7 @@ machine build_provenance_and_loans(
                                         let loc: |lp_ir|::LoweredLocal = locals[l_start + lslot];
                                         let loc_acc: u8 = type_ref_access(program, loc.type_id);
                                         let rl_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable buffers.path_state.val_root_local);
+                                        let pid_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable buffers.path_state.val_path_id);
                                         let acc_mut: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffers.value_state.val_access);
                                         let vr_mut: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffers.value_state.val_via_ref);
                                         let ok_mut: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffers.link_state.val_origin_kind);
@@ -4930,9 +5099,22 @@ machine build_provenance_and_loans(
                                                     true -> bounds[lslot].borrowed_root,
                                                     false -> 0u32
                                                 };
+                                                let borrowed_path: u32 = match borrowed_root != 0u32 && lslot < bounds.length {
+                                                    true -> bounds[lslot].borrowed_path_id,
+                                                    false -> 0u32
+                                                };
                                                 rl_mut[idx] = match borrowed_root != 0u32 {
                                                     true -> borrowed_root,
                                                     false -> u64_to_u32_clamped(lslot +| 1u64)
+                                                };
+                                                match idx < pid_mut.length {
+                                                    true -> {
+                                                        pid_mut[idx] = match borrowed_root != 0u32 {
+                                                            true -> borrowed_path,
+                                                            false -> 0u32
+                                                        };
+                                                    },
+                                                    false -> {}
                                                 };
                                                 match borrowed_root != 0u32 {
                                                     true -> {
@@ -5082,11 +5264,17 @@ machine build_provenance_and_loans(
                                                                 let prev_count: u32 = lb_mut[lslot].store_count;
                                                                 lb_mut[lslot].store_count = prev_count +| 1u32;
                                                                 let roots: @[u32] = |dynamic_buffer|::as_slice::<u32>(@buffers.path_state.val_root_local);
+                                                                let paths: @[u32] = |dynamic_buffer|::as_slice::<u32>(@buffers.path_state.val_path_id);
                                                                 let origins: @[u32] = |dynamic_buffer|::as_slice::<u32>(@buffers.link_state.val_origin_local);
-                                                                lb_mut[lslot].borrowed_root = match prev_count == 0u32 && loc_is_ref && (inst_base +| rhs_idx) < insts.length
+                                                                let stored_borrowed_root: u32 = match prev_count == 0u32 && loc_is_ref && (inst_base +| rhs_idx) < insts.length
                                                                         && insts[inst_base +| rhs_idx].op == |lp_ir|::OP_CALL && rhs_idx < roots.length
                                                                         && rhs_idx < origins.length && roots[rhs_idx] == origins[rhs_idx] {
                                                                     true -> roots[rhs_idx],
+                                                                    false -> 0u32
+                                                                };
+                                                                lb_mut[lslot].borrowed_root = stored_borrowed_root;
+                                                                lb_mut[lslot].borrowed_path_id = match stored_borrowed_root != 0u32 && rhs_idx < paths.length {
+                                                                    true -> paths[rhs_idx],
                                                                     false -> 0u32
                                                                 };
                                                                 match prev_count == 0u32 && rhs_idx < cv_ro.length && rhs_idx < cval_ro.length
@@ -5136,14 +5324,12 @@ machine build_provenance_and_loans(
                                                     false -> {}
                                                 };
                                                 let vlinks_ro: @[LoanLinkRow] = |dynamic_buffer|::as_slice::<LoanLinkRow>(@buffers.link_state.val_loan_links);
-                                                // A projected place needs its loan through the read. Storing the
-                                                // numeric or Boolean value copies only the scalar. Storage address
-                                                // provenance is tracked independently above.
-                                                let scalar_copy: bool8 = inst.type_id == loc.type_id && (|lowered_types|::is_numeric_type(
-                                                    @program.types.pool,
-                                                    loc.type_id
-                                                ) || |lowered_types|::is_boolean_type(@program.types.pool, loc.type_id));
-                                                let copied_store: bool8 = scalar_copy || copy_links_for_owner(
+                                                // A projected place needs its loan through the read. Storing a proved
+                                                // reference-free value (scalars or nested reference-free records/sums/arrays)
+                                                // into a fresh local copies only owned values and cannot carry a loan.
+                                                // Storage address provenance is tracked independently above.
+                                                let no_ref_copy: bool8 = inst.type_id == loc.type_id && !type_may_contain_reference(program, loc.type_id);
+                                                let copied_store: bool8 = no_ref_copy || copy_links_for_owner(
                                                     vlinks_ro,
                                                     u64_to_u32_clamped(rhs_idx +| 1u64),
                                                     @mutable buffers.link_state.local_loan_links,
@@ -7335,10 +7521,12 @@ machine verify_live_range_loans(
                                     true -> type_ref_access(program, param_ty),
                                     false -> a_acc
                                 };
+                                let arg_is_copy_value: bool8 = param_acc == ACCESS_NONE && param_ty != 0u32 && type_multiplicity(program, param_ty) == |semantics|::MULTIPLICITY_UNRESTRICTED
+                                    && !type_may_contain_reference(program, param_ty);
                                 let arg_is_write: bool8 = param_acc == ACCESS_MUTABLE || param_acc == ACCESS_WRITE || (param_acc == ACCESS_NONE
                                     && a_acc == ACCESS_NONE && param_ty != 0u32 && type_multiplicity(program, param_ty) != |semantics|::MULTIPLICITY_UNRESTRICTED);
                                 let loan_is_write: bool8 = loan.access == ACCESS_MUTABLE || loan.access == ACCESS_WRITE;
-                                (arg_is_write || loan_is_write) && paths_overlap(
+                                !arg_is_copy_value && (arg_is_write || loan_is_write) && paths_overlap(
                                     |dynamic_buffer|::as_slice::<PathNodeRow>(@buffers.path_state.paths),
                                     loan.path_id,
                                     a_pid
@@ -7369,6 +7557,127 @@ machine verify_live_range_loans(
         outcome
     }
 
+    machine args_contain_val(
+        program: @|lp_ir|::LoweredProgram,
+        arg_start: u64,
+        arg_count: u64,
+        cursor: u64,
+        target_val: u32
+    ) -> bool8
+        requires cursor <= arg_count
+        terminates by arg_count - cursor
+        reaches none
+    {
+        let outcome: bool8 = match cursor == arg_count {
+            true -> false,
+            false ->
+                match |lp_ir|::args_at(program, arg_start +| cursor) == target_val {
+                    true -> true,
+                    false -> args_contain_val(program, arg_start, arg_count, cursor + 1u64, target_val)
+                }
+        };
+        outcome
+    }
+
+    machine inst_directly_mentions_val(
+        program: @|lp_ir|::LoweredProgram,
+        inst: |lp_ir|::LoweredInst,
+        target_val: u32
+    ) -> bool8
+        reaches none
+    {
+        let op: u8 = inst.op;
+        let outcome: bool8 = match {
+            target_val == |lp_ir|::VALUE_NONE -> false,
+            op == |lp_ir|::OP_CALL || op == |lp_ir|::OP_BOUNDARY_CALL -> args_contain_val(program, inst.arg_b as u64, inst.imm_u64, 0u64, target_val),
+            op == |lp_ir|::OP_INDIRECT_CALL -> inst.arg_a == target_val || args_contain_val(program, inst.arg_b as u64, inst.imm_u64, 0u64, target_val),
+            op == |lp_ir|::OP_STRUCT_INIT || op == |lp_ir|::OP_CASE_INIT || op == |lp_ir|::OP_ARRAY_INIT ->
+                args_contain_val(program, inst.arg_a as u64, inst.arg_b as u64, 0u64, target_val),
+            op == |lp_ir|::OP_REGISTER_ACCESS || op == |lp_ir|::OP_DESCRIPTOR_OP -> args_contain_val(program, inst.arg_b as u64, inst.imm_u64, 0u64, target_val),
+            op == |lp_ir|::OP_PACKED_OPERATION -> args_contain_val(program, inst.arg_b as u64, ((inst.arg_a >> 16u32) & 65535u32) as u64, 0u64, target_val),
+            op == |lp_ir|::OP_STORE_LOCAL -> inst.arg_b == target_val,
+            op == |lp_ir|::OP_INDEX_WRITE || op == |lp_ir|::OP_BYTE_WORD_WRITE || op == |lp_ir|::OP_COLLECTION_WINDOW || op == |lp_ir|::OP_ATOMIC_OP ->
+                inst.arg_a == target_val || inst.arg_b == target_val || ((inst.imm_u64 & 4294967295u64) as u32) == target_val,
+            op == |lp_ir|::OP_LOG_NOT || op == |lp_ir|::OP_BIT_NOT || op == |lp_ir|::OP_BORROW || op == |lp_ir|::OP_DEREF || op == |lp_ir|::OP_CAST || op == |lp_ir|::OP_FIELD_READ || op == |lp_ir|::OP_CASE_TEST || op == |lp_ir|::OP_COLLECTION_LENGTH || op == |lp_ir|::OP_STORAGE_ALIGNMENT || op == |lp_ir|::OP_STORAGE_ADDRESS || op == |lp_ir|::OP_SCALAR_BIT || op == |lp_ir|::OP_UPGRADE_MUTABILITY || op == |lp_ir|::OP_DECOMPOSE ->
+                inst.arg_a == target_val,
+            op == |lp_ir|::OP_ADD || op == |lp_ir|::OP_SUB || op == |lp_ir|::OP_MUL || op == |lp_ir|::OP_DIV || op == |lp_ir|::OP_MOD || op == |lp_ir|::OP_BIT_AND || op == |lp_ir|::OP_BIT_OR || op == |lp_ir|::OP_BIT_XOR || op == |lp_ir|::OP_SHL || op == |lp_ir|::OP_SHR || op == |lp_ir|::OP_EQ || op == |lp_ir|::OP_NE || op == |lp_ir|::OP_LT || op == |lp_ir|::OP_LE || op == |lp_ir|::OP_GT || op == |lp_ir|::OP_GE || op == |lp_ir|::OP_LOG_AND || op == |lp_ir|::OP_LOG_OR || op == |lp_ir|::OP_INDEX_READ || op == |lp_ir|::OP_FIELD_WRITE || op == |lp_ir|::OP_BYTE_PREDICATE || op == |lp_ir|::OP_BYTE_WORD_READ || op == |lp_ir|::OP_FLOAT_OPERATION || op == |lp_ir|::OP_BORROW_AT ->
+                inst.arg_a == target_val || inst.arg_b == target_val,
+            _ -> false
+        };
+        outcome
+    }
+
+    // Matches `source-rust/` call-duration loan activation (`loans.rs:8`):
+    // when a mutable `OP_BORROW` is formed purely as a direct call argument
+    // with no intervening side-effecting call/store/write/upgrade before that
+    // call in the same block, returns the 1-based instruction position of the
+    // consuming call (or `inst_count + 1` for `TERM_TAIL_CALL`); otherwise `0`.
+    // Never applies to `@write` loans or windowed borrows.
+    machine find_deferred_call_arg_pos(
+        program: @|lp_ir|::LoweredProgram,
+        blk: |lp_ir|::LoweredBlock,
+        insts: @[|lp_ir|::LoweredInst],
+        inst_start: u64,
+        inst_count: u64,
+        loan: ActiveLoanEntry,
+        block_slot: u64
+    ) -> u64
+        requires inst_start <= insts.length && inst_count <= insts.length - inst_start
+        reaches none
+    {
+        let create_pos: u64 = loan.create_pos as u64;
+        let eligible: bool8 = loan.access == ACCESS_MUTABLE && loan.has_window == 0u8 && loan.create_inst != 0u32 && loan.create_inst == loan.carrier_val
+            && block_slot == (loan.create_block as u64) && create_pos < inst_count && insts[inst_start + create_pos].op == |lp_ir|::OP_BORROW;
+        let outcome: u64 = match !eligible {
+            true -> 0u64,
+            false -> scan_forward(program, blk, insts, inst_start, inst_count, loan.carrier_val, create_pos + 1u64)
+        };
+        outcome
+
+        machine scan_forward(
+            program: @|lp_ir|::LoweredProgram,
+            blk: |lp_ir|::LoweredBlock,
+            insts: @[|lp_ir|::LoweredInst],
+            inst_start: u64,
+            inst_count: u64,
+            carrier_val: u32,
+            cursor: u64
+        ) -> u64
+            requires inst_start <= insts.length && inst_count <= insts.length - inst_start && cursor <= inst_count
+            terminates by inst_count - cursor
+            reaches none
+        {
+            let outcome: u64 = match cursor == inst_count {
+                true ->
+                    match blk.terminator_kind == |lp_ir|::TERM_TAIL_CALL && args_contain_val(
+                            program,
+                            blk.term_val_b as u64,
+                            blk.term_target_true as u64,
+                            0u64,
+                            carrier_val
+                        ) {
+                        true -> inst_count +| 1u64,
+                        false -> 0u64
+                    },
+                false -> {
+                    let ci: |lp_ir|::LoweredInst = insts[inst_start + cursor];
+                    let cop: u8 = ci.op;
+                    let is_direct_call_arg: bool8 = (cop == |lp_ir|::OP_CALL || cop == |lp_ir|::OP_BOUNDARY_CALL || (cop == |lp_ir|::OP_INDIRECT_CALL
+                        && ci.arg_a != carrier_val)) && args_contain_val(program, ci.arg_b as u64, ci.imm_u64, 0u64, carrier_val);
+                    let is_barrier: bool8 = cop == |lp_ir|::OP_CALL || cop == |lp_ir|::OP_BOUNDARY_CALL || cop == |lp_ir|::OP_INDIRECT_CALL || cop == |lp_ir|::OP_STORE_LOCAL
+                        || cop == |lp_ir|::OP_FIELD_WRITE || cop == |lp_ir|::OP_INDEX_WRITE || cop == |lp_ir|::OP_BYTE_WORD_WRITE || cop == |lp_ir|::OP_DECOMPOSE
+                        || cop == |lp_ir|::OP_ATOMIC_OP || cop == |lp_ir|::OP_UPGRADE_MUTABILITY;
+                    match {
+                        is_direct_call_arg -> cursor +| 1u64,
+                        is_barrier || inst_directly_mentions_val(program, ci, carrier_val) -> 0u64,
+                        _ -> scan_forward(program, blk, insts, inst_start, inst_count, carrier_val, cursor + 1u64)
+                    }
+                }
+            };
+            outcome
+        }
+    }
+
     machine check_inst_against_loan(
         program: @|lp_ir|::LoweredProgram,
         buffers: @MachineLoanBuffers,
@@ -7377,7 +7686,8 @@ machine verify_live_range_loans(
         inst_id: u32,
         block_id: u32,
         span: MachineLoanSpan,
-        is_exact_last_use: bool8
+        is_exact_last_use: bool8,
+        allow_call_arg_read: bool8
     ) -> PhaseCheckResult
         reaches none
     {
@@ -7608,7 +7918,8 @@ machine verify_live_range_loans(
                 let is_read_val: bool8 = self_idx < rd_ro.length && rd_ro[self_idx] == READ_DIRECT;
                 let cur_rl: u32 = slice_u32_or(rl_ro, self_idx, 0u32);
                 let cur_pid: u32 = slice_u32_or(pid_ro, self_idx, 0u32);
-                match !self_use && is_read_val && cur_rl == loan.root_local && paths_overlap(paths, loan.path_id, cur_pid) {
+                let deferred_copy_read: bool8 = allow_call_arg_read && !type_may_contain_reference(program, inst.type_id);
+                match !self_use && !deferred_copy_read && is_read_val && cur_rl == loan.root_local && paths_overlap(paths, loan.path_id, cur_pid) {
                     true -> phase_fail(LOAN_PHASE_ERR_CONFLICT, block_id, inst_id, 0u32),
                     false -> phase_ok()
                 }
@@ -7631,6 +7942,7 @@ machine verify_live_range_loans(
         span: MachineLoanSpan,
         blk_last_use: u32,
         blk_live_out: bool8,
+        call_arg_defer_pos: u64,
         pos: u64
     ) -> PhaseCheckResult
         requires inst_start <= insts.length && inst_count <= insts.length - inst_start && pos <= inst_count
@@ -7663,12 +7975,13 @@ machine verify_live_range_loans(
                 let after_create: bool8 = block_slot != (loan.create_block as u64) || pos >(loan.create_pos as u64);
                 let live_here: bool8 = after_create && (blk_live_out || (blk_last_use != 0u32 && (pos +| 1u64) <= (blk_last_use as u64)));
                 let exact_last: bool8 = !blk_live_out && blk_last_use != 0u32 && (pos +| 1u64) == (blk_last_use as u64);
+                let allow_call_arg_read: bool8 = call_arg_defer_pos > 0u64 && (pos +| 1u64) < call_arg_defer_pos;
                 let step: PhaseCheckResult = match !live_here {
                     true -> phase_ok(),
                     false -> {
                         let abs_pos: u64 = inst_start + pos;
                         let inst_id: u32 = ((abs_pos +| 1u64) & 4294967295u64) as u32;
-                        check_inst_against_loan(program, buffers, loan, insts[abs_pos], inst_id, block_id, span, exact_last)
+                        check_inst_against_loan(program, buffers, loan, insts[abs_pos], inst_id, block_id, span, exact_last, allow_call_arg_read)
                     }
                 };
                 match !step.ok {
@@ -7687,6 +8000,7 @@ machine verify_live_range_loans(
                             span,
                             blk_last_use,
                             blk_live_out,
+                            call_arg_defer_pos,
                             pos + 1u64
                         )
                 }
@@ -7730,7 +8044,8 @@ machine verify_live_range_loans(
                         let inst_count: u64 = blk.inst_count as u64;
                         match inst_start <= insts.length && inst_count <= insts.length - inst_start {
                             false -> phase_ok(),
-                            true ->
+                            true -> {
+                                let call_arg_defer_pos: u64 = find_deferred_call_arg_pos(program, blk, insts, inst_start, inst_count, loan, cursor);
                                 check_loan_in_block(
                                     program,
                                     buffers,
@@ -7744,8 +8059,10 @@ machine verify_live_range_loans(
                                     span,
                                     last_use[cursor],
                                     live_out[cursor] != 0u8,
+                                    call_arg_defer_pos,
                                     0u64
                                 )
+                            }
                         }
                     }
                 };
