@@ -2027,7 +2027,7 @@ machine emit_indirect_call(
     let target: u32 = |callbacks|::resolve_call(typed, program, @arenas.callbacks, inst_base, inst_slot, |block_state|::checked_wave(program, verdict));
     mutable call: |lowered_ir|::LoweredInst = original;
     let callee: u64 = |lowered_ir|::find_machine_by_spec(program, target) as u64;
-    let owner: u64 = |machine_order|::original(state.numbering, state.machine_id);
+    let owner: u64 = |machine_order|::original_in(state.numbering, |arenas_mod|::published_to_checked_slice(arenas), state.machine_id);
     let effects: |crash_routes|::DeclaredCrashes = |crash_routes|::effective_declared_crashes(program, callee);
     let allowed: |crash_routes|::DeclaredCrashes = |crash_routes|::effective_declared_crashes(program, owner);
     match target != |lowered_ir|::MACHINE_NONE && callee > 0u64 && callee <= program.machines.length && callee != owner && owner > 0u64 && owner <= program.machines.length
@@ -2168,11 +2168,12 @@ machine emit_invoke_no_normal_call(
 ) {
     let callee_id: u32 = |lowered_ir|::find_machine_by_spec(program, instruction.arg_a);
     let routes: |crash_routes|::DeclaredCrashes = |crash_routes|::effective_declared_crashes(program, callee_id as u64);
-    let emitted: |call_arguments|::EmittedInvokeNoNormal = |call_arguments|::direct_invoke_no_normal(
+    let emitted: |call_arguments|::EmittedInvokeNoNormal = |call_arguments|::direct_invoke_no_normal_with_subset(
         typed,
         program,
         instruction,
         state.numbering,
+        |arenas_mod|::checked_to_published_slice(arenas),
         inst_slot,
         |dynamic_buffer|::as_slice::<u64>(@arenas.val_remap),
         |dynamic_buffer|::as_slice::<u16>(@arenas.val_types),
@@ -2368,11 +2369,12 @@ machine emit_machine_call(
     let emitted: |call_arguments|::Emitted = match {
         unsupported -> |call_arguments|::Emitted { .. },
         opcode == |lowered_ir|::OP_CALL ->
-            |call_arguments|::direct(
+            |call_arguments|::direct_with_subset(
                 typed,
                 program,
                 instruction,
                 state.numbering,
+                |arenas_mod|::checked_to_published_slice(arenas),
                 inst_slot,
                 state.next_op_id,
                 output,

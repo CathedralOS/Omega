@@ -1,0 +1,233 @@
+// Compute the transitive reachable machine closure for a single entry machine
+// (such as a `reaches none` compile-time `Layout.plan` callable) so Stage 07
+// can publish that callable before unrelated machines' `LayoutStorage` plans
+// have been settled.
+
+use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
+
+// Scan all machines in the currently loaded wave (`wave_start..wave_end`, or
+// `0..machine_count` when `wave_end == 0`). For every machine already present
+// in `checked_to_published`, mark every direct call, tail call, and machine
+// value callee into `checked_to_published` and `published_to_checked`.
+// Returns `true` iff at least one new machine was added.
+public machine collect_wave_closure(
+    program: @|lowered_ir|::LoweredProgram,
+    checked_to_published: @mutable [u64],
+    published_to_checked: @mutable [u64],
+    count: @mutable u64
+) -> bool8 {
+    let total: u64 = program.machine_count as u64;
+    let first: u64 = program.wave_start as u64;
+    let end: u64 = match program.wave_end == 0u32 {
+        true -> total,
+        false -> program.wave_end as u64
+    };
+    let outcome: bool8 = match total == 0u64 || total > program.machines.length || total > checked_to_published.length || total > published_to_checked.length
+            || first > end || end > total {
+        true -> false,
+        false -> scan_machines(program, first, end, checked_to_published, published_to_checked, count, false)
+    };
+    outcome
+
+    machine mark_callee(
+        program: @|lowered_ir|::LoweredProgram,
+        spec_id: u32,
+        checked_to_published: @mutable [u64],
+        published_to_checked: @mutable [u64],
+        count: @mutable u64
+    ) -> bool8 {
+        let callee: u64 = |lowered_ir|::find_machine_by_spec(program, spec_id) as u64;
+        let current: u64 = $count;
+        let added: bool8 = match callee > 0u64 && callee <= (program.machine_count as u64) && callee <= checked_to_published.length && checked_to_published[callee - 1u64] == 0u64
+                && current < published_to_checked.length {
+            false -> false,
+            true -> {
+                let next_id: u64 = current + 1u64;
+                checked_to_published[callee - 1u64] = next_id;
+                published_to_checked[current] = callee;
+                $count = next_id;
+                true
+            }
+        };
+        added
+    }
+
+    machine scan_insts(
+        program: @|lowered_ir|::LoweredProgram,
+        inst_start: u64,
+        offset: u64,
+        inst_count: u64,
+        checked_to_published: @mutable [u64],
+        published_to_checked: @mutable [u64],
+        count: @mutable u64,
+        changed: bool8
+    ) -> bool8
+        requires offset <= inst_count
+        terminates by inst_count - offset
+    {
+        let outcome: bool8 = match offset == inst_count {
+            true -> changed,
+            false -> {
+                let slot: u64 = inst_start +| offset;
+                let step_changed: bool8 = match slot < (program.inst_count as u64) && slot < program.insts.length {
+                    false -> false,
+                    true -> {
+                        let inst: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, slot);
+                        match (inst.op == |lowered_ir|::OP_CALL || inst.op == |lowered_ir|::OP_MACHINE_VALUE) && inst.selection == 0u32 && inst.arg_a != 0u32 {
+                            true -> mark_callee(program, inst.arg_a, checked_to_published, published_to_checked, count),
+                            false -> false
+                        }
+                    }
+                };
+                scan_insts(program, inst_start, offset + 1u64, inst_count, checked_to_published, published_to_checked, count, changed || step_changed)
+            }
+        };
+        outcome
+    }
+
+    machine scan_blocks(
+        program: @|lowered_ir|::LoweredProgram,
+        block_start: u64,
+        offset: u64,
+        block_count: u64,
+        checked_to_published: @mutable [u64],
+        published_to_checked: @mutable [u64],
+        count: @mutable u64,
+        changed: bool8
+    ) -> bool8
+        requires offset <= block_count
+        terminates by block_count - offset
+    {
+        let outcome: bool8 = match offset == block_count {
+            true -> changed,
+            false -> {
+                let block_slot: u64 = block_start +| offset;
+                let block_changed: bool8 = match block_slot < (program.block_count as u64) && block_slot < program.blocks.length {
+                    false -> false,
+                    true -> {
+                        let block_row: |lowered_ir|::LoweredBlock = |lowered_ir|::blocks_at(program, block_slot);
+                        let inst_changed: bool8 = scan_insts(
+                            program,
+                            block_row.inst_start as u64,
+                            0u64,
+                            block_row.inst_count as u64,
+                            checked_to_published,
+                            published_to_checked,
+                            count,
+                            false
+                        );
+                        let term_changed: bool8 = match block_row.terminator_kind == |lowered_ir|::TERM_TAIL_CALL && block_row.term_val_a != 0u32 {
+                            true -> mark_callee(program, block_row.term_val_a, checked_to_published, published_to_checked, count),
+                            false -> false
+                        };
+                        inst_changed || term_changed
+                    }
+                };
+                scan_blocks(program, block_start, offset + 1u64, block_count, checked_to_published, published_to_checked, count, changed || block_changed)
+            }
+        };
+        outcome
+    }
+
+    machine scan_machines(
+        program: @|lowered_ir|::LoweredProgram,
+        slot: u64,
+        end: u64,
+        checked_to_published: @mutable [u64],
+        published_to_checked: @mutable [u64],
+        count: @mutable u64,
+        changed: bool8
+    ) -> bool8
+        requires slot <= end && end <= checked_to_published.length && end <= program.machines.length
+        terminates by end - slot
+    {
+        let outcome: bool8 = match slot == end {
+            true -> changed,
+            false -> {
+                let step_changed: bool8 = match checked_to_published[slot] == 0u64 {
+                    true -> false,
+                    false -> {
+                        let row: |lowered_ir|::LoweredMachine = |lowered_ir|::machines_at(program, slot);
+                        scan_blocks(program, row.block_start as u64, 0u64, row.block_count as u64, checked_to_published, published_to_checked, count, false)
+                    }
+                };
+                scan_machines(program, slot + 1u64, end, checked_to_published, published_to_checked, count, changed || step_changed)
+            }
+        };
+        outcome
+    }
+}
+
+// Compute the full transitive reachable closure of `entry_machine_id` (1-based)
+// when all machine bodies are currently loaded in `program`.
+// Returns the dense published count `K >= 1`, or `0` on invalid input.
+public machine compute_single_wave_closure(
+    program: @|lowered_ir|::LoweredProgram,
+    entry_machine_id: u64,
+    checked_to_published: @mutable [u64],
+    published_to_checked: @mutable [u64]
+) -> u64 {
+    let total: u64 = program.machine_count as u64;
+    let outcome: u64 = match entry_machine_id == 0u64 || entry_machine_id > total || total > program.machines.length || total > checked_to_published.length
+            || total > published_to_checked.length {
+        true -> 0u64,
+        false -> {
+            checked_to_published[entry_machine_id - 1u64] = 1u64;
+            published_to_checked[0u64] = entry_machine_id;
+            mutable count: u64 = 1u64;
+            fixpoint(program, checked_to_published, published_to_checked, @mutable count, total);
+            count
+        }
+    };
+    outcome
+
+    machine fixpoint(
+        program: @|lowered_ir|::LoweredProgram,
+        checked_to_published: @mutable [u64],
+        published_to_checked: @mutable [u64],
+        count: @mutable u64,
+        remaining: u64
+    )
+        terminates by remaining
+    {
+        match remaining == 0u64 {
+            true -> {},
+            false ->
+                match collect_wave_closure(program, checked_to_published, published_to_checked, count) {
+                    false -> {},
+                    true -> fixpoint(program, checked_to_published, published_to_checked, count, remaining - 1u64)
+                }
+        };
+    }
+}
+
+// Every machine in a pure `Layout.plan` closure must reach zero boundary
+// services and invoke zero boundary entries.
+public machine closure_is_pure_reaches_none(
+    program: @|lowered_ir|::LoweredProgram,
+    published_to_checked: @[u64]
+) -> bool8 {
+    check_rows(program, published_to_checked, 0u64)
+
+    machine check_rows(
+        program: @|lowered_ir|::LoweredProgram,
+        published_to_checked: @[u64],
+        index: u64
+    ) -> bool8
+        requires index <= published_to_checked.length
+        terminates by published_to_checked.length - index
+    {
+        let outcome: bool8 = match index == published_to_checked.length {
+            true -> true,
+            false -> {
+                let checked_id: u64 = published_to_checked[index];
+                match checked_id == 0u64 || checked_id >(program.machine_count as u64) || |lowered_ir|::service_row_count(@program.reach, checked_id - 1u64) != 0u64
+                        || |lowered_ir|::service_row_count(@program.entries, checked_id - 1u64) != 0u64 {
+                    true -> false,
+                    false -> check_rows(program, published_to_checked, index + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+}

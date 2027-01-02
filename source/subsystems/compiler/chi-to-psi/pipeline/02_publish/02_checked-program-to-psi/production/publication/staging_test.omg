@@ -12,6 +12,8 @@ use production/publication/structure/instructions.omg;
 use production/publication/values/value_bindings.omg as bindings;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use production/machines/machine_results.omg as results;
+use production/machines/machine_order.omg as order;
+use production/machines/reachable_closure.omg as closure;
 use production/publication/places/places.omg;
 use production/publication/places/place_uses.omg;
 use production/publication/places/place_updates.omg;
@@ -1360,4 +1362,206 @@ public machine nested_record_uses_the_inner_owned_result()
     |publisher|::release_arena(move arena);
     |lowered|::lowered_program_release(move program);
     |types|::lowered_types_release(move typed);
+}
+
+machine check_closure_publication_artifact(
+    program: @|lowered|::LoweredProgram,
+    verdict: @|checked|::CheckedProgramVerdict,
+    arena: @mutable |publisher|::CanonicalPublishArena
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match |dynamic_buffer|::allocate_zeroed::<u8>(65536u64) {
+        |dynamic_buffer|::CreateOutcome::<u8>::Failed -> false,
+        |dynamic_buffer|::CreateOutcome::<u8>::Ok { buffer as out_owned } -> {
+            mutable output: |dynamic_buffer|::DynamicBuffer<u8> = move out_owned;
+            let absent: |publisher|::OptionalPublishArena = |publisher|::OptionalPublishArena::Absent;
+            let published: |publisher|::CanonicalPsiCustodyPublishResult = |publisher|::publish_layout_policy_callable(
+                program,
+                verdict,
+                1u8,
+                1u32,
+                2u32,
+                @absent,
+                arena,
+                |dynamic_buffer|::as_mut_slice::<u8>(@mutable output)
+            );
+            |publisher|::release_optional_arena(move absent);
+            let bytes: @[u8] = |dynamic_buffer|::as_slice::<u8>(@output);
+            let ok_artifact: bool8 = published.result.ok && published.result.entry_machine_id == 1u64 && published.result.machine_count == 2u64
+                && published.result.written > 0u64 && published.result.written <= bytes.length && |publisher|::verify_canonical_psiart_v4_bytes(@bytes[..published.result.written]) == 2u64;
+            |dynamic_buffer|::release::<u8>(move output);
+            ok_artifact
+        }
+    };
+    outcome
+}
+
+machine make_closure_test_program(
+) -> |lowered|::LoweredProgram
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable program: |lowered|::LoweredProgram = |fixture|::make_program();
+    |declarations|::init_test_program_types(@mutable program);
+    |fixture|::check(|lowered|::append_local(@mutable program, 5u32, |types|::TYPE_U64, true, false) == 1u32);
+    |fixture|::check(|lowered|::append_local(@mutable program, 6u32, |types|::TYPE_U64, true, false) == 2u32);
+    |fixture|::check(|lowered|::append_machine(
+        @mutable program,
+        |lowered|::LoweredMachine {
+            sym_id: 2u32,
+            spec_id: 10u32,
+            return_type: |types|::TYPE_U64,
+            param_start: 0u32,
+            param_count: 2u32,
+            local_start: 0u32,
+            local_count: 2u32,
+            entry_block: 1u32,
+            block_start: 0u32,
+            block_count: 1u32,
+            ..
+        }
+    ) == 1u32);
+    |fixture|::check(|lowered|::append_machine(
+        @mutable program,
+        |lowered|::LoweredMachine {
+            sym_id: 3u32,
+            spec_id: 20u32,
+            return_type: 99u32,
+            entry_block: 2u32,
+            block_start: 1u32,
+            block_count: 1u32,
+            ..
+        }
+    ) == 2u32);
+    |fixture|::check(|lowered|::append_machine(
+        @mutable program,
+        |lowered|::LoweredMachine {
+            sym_id: 4u32,
+            spec_id: 30u32,
+            return_type: |types|::TYPE_U64,
+            entry_block: 3u32,
+            block_start: 2u32,
+            block_count: 1u32,
+            ..
+        }
+    ) == 3u32);
+    let b1: u32 = |lowered|::append_block(@mutable program);
+    let call_m3: u32 = |lowered|::append_inst(@mutable program, b1, |lowered|::OP_CALL, |types|::TYPE_U64, 30u32, 0u32, 0u64);
+    |lowered|::set_block_terminator(@mutable program, b1, |lowered|::TERM_RETURN, call_m3, 0u32, 0u32, 0u32);
+    let b2: u32 = |lowered|::append_block(@mutable program);
+    let c2: u32 = |lowered|::append_inst(@mutable program, b2, |lowered|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 7u64);
+    |lowered|::set_block_terminator(@mutable program, b2, |lowered|::TERM_RETURN, c2, 0u32, 0u32, 0u32);
+    let b3: u32 = |lowered|::append_block(@mutable program);
+    let c3: u32 = |lowered|::append_inst(@mutable program, b3, |lowered|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 42u64);
+    |lowered|::set_block_terminator(@mutable program, b3, |lowered|::TERM_RETURN, c3, 0u32, 0u32, 0u32);
+    program.total_instructions = program.inst_count as u64;
+    move program
+}
+
+public machine test_reachable_closure_and_subset_numbering()
+    satisfies RecordPublicationTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // Verify `machine_order::{published_in, original_in}` with empty (identity)
+    // and non-empty subset mappings.
+    let numbering: |order|::Numbering = |order|::Numbering { base: 0u64, first: 0u64 };
+    let empty_map: [u64; 0] = [];
+    |fixture|::check(|order|::published_in(numbering, @empty_map[..], 3u64) == 3u64);
+    |fixture|::check(|order|::original_in(numbering, @empty_map[..], 3u64) == 3u64);
+
+    let c2p: [u64; 3] = [1u64, 0u64, 2u64];
+    let p2c: [u64; 2] = [1u64, 3u64];
+    |fixture|::check(|order|::published_in(numbering, @c2p[..], 1u64) == 1u64);
+    |fixture|::check(|order|::published_in(numbering, @c2p[..], 2u64) == 0u64);
+    |fixture|::check(|order|::published_in(numbering, @c2p[..], 3u64) == 2u64);
+    |fixture|::check(|order|::original_in(numbering, @p2c[..], 1u64) == 1u64);
+    |fixture|::check(|order|::original_in(numbering, @p2c[..], 2u64) == 3u64);
+    |fixture|::check(|order|::original_in(numbering, @p2c[..], 3u64) == 0u64);
+
+    // Positive + negative twins for `reachable_closure::compute_single_wave_closure`.
+    mutable program: |lowered|::LoweredProgram = make_closure_test_program();
+    mutable out_c2p: [u64; 3];
+    mutable out_p2c: [u64; 3];
+    let count: u64 = |closure|::compute_single_wave_closure(@program, 1u64, @mutable out_c2p[..], @mutable out_p2c[..]);
+    |fixture|::check(count == 2u64);
+    |fixture|::check(out_c2p[0u64] == 1u64 && out_c2p[1u64] == 0u64 && out_c2p[2u64] == 2u64);
+    |fixture|::check(out_p2c[0u64] == 1u64 && out_p2c[1u64] == 3u64);
+    |fixture|::check(|closure|::closure_is_pure_reaches_none(@program, @out_p2c[..2]));
+
+    // Negative twin: out-of-range entry returns 0.
+    mutable bad_c2p: [u64; 3];
+    mutable bad_p2c: [u64; 3];
+    |fixture|::check(|closure|::compute_single_wave_closure(@program, 0u64, @mutable bad_c2p[..], @mutable bad_p2c[..]) == 0u64);
+    |fixture|::check(|closure|::compute_single_wave_closure(@program, 9u64, @mutable bad_c2p[..], @mutable bad_p2c[..]) == 0u64);
+    |lowered|::lowered_program_release(move program);
+}
+
+public machine test_closure_publication_skips_unsettled_machine()
+    satisfies RecordPublicationTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // Machine 1 (`param_count: 2`) calls Machine 3; Machine 2 is unreachable and
+    // returns an unsettled/unsupported non-builtin type (`99u32`, outside the type pool).
+    // - Full-program staging must fail closed with `CANONICAL_PUB_UNSUPPORTED_TYPE` (`code=8`, `machine=2`).
+    // - Closure publication from Machine 1 must succeed and seal a valid 2-machine
+    //   `PSITERM` v4 artifact (`entry_machine_id == 1`, `machine_count == 2`).
+    mutable program: |lowered|::LoweredProgram = make_closure_test_program();
+    mutable verdict: |checked|::CheckedProgramVerdict = |fixture|::make_verdict();
+    |checked|::init_checked_verdict_for_values(@mutable verdict, program.inst_count as u64);
+    verdict.checked_machine_count = 3u32;
+    verdict.admitted = true;
+
+    mutable arena: |publisher|::CanonicalPublishArena = |fixture|::make_test_arena();
+    let full_stage: |publisher|::CanonicalPsiPublishResult = stage(@program, @verdict, @mutable arena);
+    |fixture|::check(!full_stage.ok && full_stage.error_code == |publisher|::CANONICAL_PUB_UNSUPPORTED_TYPE);
+    |fixture|::check(check_closure_publication_artifact(@program, @verdict, @mutable arena));
+
+    |publisher|::release_arena(move arena);
+    |checked|::verdict_release(move verdict);
+    |lowered|::lowered_program_release(move program);
+}
+
+public machine test_target_layout_zeroed_and_copy_codec_ops()
+    satisfies RecordPublicationTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // Positive + negative twins for `TAG_RECORD_TARGET_LAYOUT` in `push_zeroed_storage`
+    // and `push_field_copy`.
+    mutable arena: |publisher|::CanonicalPublishArena = |fixture|::make_test_arena();
+    mutable target_input: |codec|::CanonicalPublishInput = |publisher|::bind_input(@mutable arena);
+    |codec|::reset_publish_input(@mutable target_input);
+    let target_layout_ops_ok: bool8 = match target_input.structural_types.length >= 2u64 {
+        false -> false,
+        true -> {
+            target_input.structural_type_count = 2u64;
+            target_input.structural_types[0u64] = |codec|::PublishedStructuralTypeSpec {
+                id: 1u64,
+                shape_tag: |shapes|::TAG_RECORD_TARGET_LAYOUT,
+                multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+                field_count: 2u64,
+                descriptor_cleanup: true,
+                no_code_affine_cleanup: true,
+                ..
+            };
+            target_input.structural_types[1u64] = |codec|::PublishedStructuralTypeSpec {
+                id: 2u64,
+                shape_tag: |shapes|::TAG_RECORD_TARGET_LAYOUT,
+                multiplicity: |tags|::MULTIPLICITY_LINEAR,
+                field_count: 2u64,
+                owns_linear_claim: true,
+                ..
+            };
+            let zero_place: u64 = |codec|::push_zeroed_storage(@mutable target_input, 1u64, 1u64);
+            let copy_place: u64 = |codec|::push_field_copy(@mutable target_input, 2u64, 1u64, zero_place, 0u64, 0u64, |tags|::ACCESS_OWNED);
+            let bad_zero: u64 = |codec|::push_zeroed_storage(@mutable target_input, 3u64, 2u64);
+            let bad_copy: u64 = |codec|::push_field_copy(@mutable target_input, 4u64, 2u64, zero_place, 0u64, 0u64, |tags|::ACCESS_OWNED);
+            zero_place != 0u64 && copy_place != 0u64 && bad_zero == 0u64 && bad_copy == 0u64
+        }
+    };
+    |fixture|::check(target_layout_ops_ok);
+    |publisher|::release_arena(move arena);
 }

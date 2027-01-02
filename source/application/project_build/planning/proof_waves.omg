@@ -91,6 +91,150 @@ public machine stage_product_waves(
     ready && |wave_check|::is_admitted(@workspace.verdict)
 }
 
+// Run Stage 06 checking across all extracted waves WITHOUT staging `Product`
+// Psi columns yet, preserving `extracted_waves` bodies so live compile-time
+// `Layout<T>::plan` evaluation can execute and retain `record_plans` before
+// final `Product` Psi staging runs.
+public machine check_product_waves_only(
+    workspace: @mutable |frontend|::Stage06Workspace,
+    scratch: @mutable |frontend|::Stage06Scratch,
+    terms: u64
+) -> bool8
+    blocks?
+    terminates?
+    reaches |vmem|::OsPageMemory + |wait|::WaitWake
+{
+    |wave_check|::set_floor_only(@mutable scratch.checker, workspace.floor_only);
+    workspace.product_ready = false;
+    workspace.product_diagnostic = |frontend|::PublicationDiagnostic { .. };
+    |cverdict|::init_checked_verdict(@mutable workspace.verdict);
+    let total: u32 = workspace.lowered.machine_count;
+    let wave_count: u64 = |lowered_program|::extracted_wave_count(@workspace.lowered);
+    let ready: bool8 = match total == 0u32 {
+        true -> {
+            |frontend|::stage06_release_product(workspace);
+            |wave_check|::check_wave(@workspace.lowered, @mutable scratch.checker, terms, 0u64, 0u64, @mutable workspace.verdict);
+            |wave_check|::finish_checking_waves(@workspace.lowered, @mutable scratch.checker, @mutable workspace.verdict);
+            |wave_check|::is_admitted(@workspace.verdict)
+        },
+        false ->
+            match !workspace.lowered.extracted_waves.sealed {
+                true -> false,
+                false -> {
+                    |frontend|::stage06_release_product(workspace);
+                    blocks? check_waves_only(
+                        @mutable workspace.lowered,
+                        @mutable scratch.checker,
+                        @mutable workspace.verdict,
+                        @mutable workspace.analysis,
+                        terms,
+                        0u64,
+                        wave_count
+                    )
+                }
+            }
+    };
+    match ready {
+        false -> {
+            workspace.verdict.admitted = false;
+        },
+        true -> {}
+    };
+    ready && |wave_check|::is_admitted(@workspace.verdict)
+
+    machine check_waves_only(
+        lowered: @mutable |lowered_program|::LoweredProgram,
+        checker: @mutable |wave_check|::MachineCheckScratch,
+        checked: @mutable |cverdict|::CheckedProgramVerdict,
+        analysis: @mutable |complexity|::ExtractionWorkspace,
+        terms: u64,
+        wave_index: u64,
+        wave_count: u64
+    ) -> bool8
+        requires wave_index <= wave_count
+        blocks?
+        terminates?
+        reaches |vmem|::OsPageMemory + |wait|::WaitWake
+    {
+        let outcome: bool8 = match lowered.machine_count < 4u32 {
+            true -> check_waves_serial(lowered, checker, checked, analysis, terms, wave_index, wave_count),
+            false ->
+                match |wave_team|::create() {
+                    |wave_team|::Allocation::Failed -> false,
+                    |wave_team|::Allocation::Ready { team as allocated } -> {
+                        mutable team: |wave_team|::Team = move allocated;
+                        let complete: bool8 = blocks? check_waves_parallel(@mutable team, lowered, checker, checked, analysis, terms, wave_index, wave_count);
+                        |wave_team|::release(move team);
+                        complete
+                    }
+                }
+        };
+        outcome
+    }
+
+    machine check_waves_serial(
+        lowered: @mutable |lowered_program|::LoweredProgram,
+        checker: @mutable |wave_check|::MachineCheckScratch,
+        checked: @mutable |cverdict|::CheckedProgramVerdict,
+        analysis: @mutable |complexity|::ExtractionWorkspace,
+        terms: u64,
+        wave_index: u64,
+        wave_count: u64
+    ) -> bool8
+        requires wave_index <= wave_count
+        terminates by wave_count - wave_index
+        reaches |vmem|::OsPageMemory
+    {
+        let outcome: bool8 = match {
+            wave_index == wave_count -> {
+                |wave_check|::finish_checking_waves(@($lowered), checker, checked);
+                |wave_check|::is_admitted(@($checked))
+            },
+            !|extracted_handoff|::load_wave_for_checking(lowered, wave_index) -> false,
+            _ -> {
+                |wave_check|::check_wave(@($lowered), checker, terms, lowered.wave_start as u64, lowered.wave_end as u64, checked);
+                match |cverdict|::is_ok(@($checked)) && |complexity|::collect_wave(@($lowered), analysis) {
+                    false -> false,
+                    true -> check_waves_serial(lowered, checker, checked, analysis, terms, wave_index + 1u64, wave_count)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine check_waves_parallel(
+        team: @mutable |wave_team|::Team,
+        lowered: @mutable |lowered_program|::LoweredProgram,
+        checker: @mutable |wave_check|::MachineCheckScratch,
+        checked: @mutable |cverdict|::CheckedProgramVerdict,
+        analysis: @mutable |complexity|::ExtractionWorkspace,
+        terms: u64,
+        wave_index: u64,
+        wave_count: u64
+    ) -> bool8
+        requires wave_index <= wave_count
+        blocks?
+        terminates?
+        reaches |vmem|::OsPageMemory + |wait|::WaitWake
+    {
+        let outcome: bool8 = match {
+            wave_index == wave_count -> {
+                |wave_check|::finish_checking_waves(@($lowered), checker, checked);
+                |wave_check|::is_admitted(@($checked))
+            },
+            !|extracted_handoff|::load_wave_for_checking(lowered, wave_index) -> false,
+            _ -> {
+                let accepted: bool8 = blocks? |wave_team|::check(team, lowered, checker, terms, checked);
+                match accepted && |complexity|::collect_wave(@($lowered), analysis) {
+                    false -> false,
+                    true -> blocks? check_waves_parallel(team, lowered, checker, checked, analysis, terms, wave_index + 1u64, wave_count)
+                }
+            }
+        };
+        outcome
+    }
+}
+
 machine submit_product(
     lowered: @mutable |lowered_program|::LoweredProgram,
     checker: @mutable |wave_check|::MachineCheckScratch,

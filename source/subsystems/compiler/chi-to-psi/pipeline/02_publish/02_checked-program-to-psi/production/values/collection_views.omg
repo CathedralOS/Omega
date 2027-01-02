@@ -247,7 +247,8 @@ machine walk_projected_storage(
                                     let field_row: |codec|::PublishedStructuralField = input.structural_fields[field_slot];
                                     let owner_ok: bool8 = match active_case_id == 0u64 {
                                         true ->
-                                            owner_spec.shape_tag == |wire|::TAG_RECORD_PACKED && field_slot >= owner_spec.first_field && field_slot < owner_spec.first_field +| owner_spec.field_count,
+                                            (owner_spec.shape_tag == |wire|::TAG_RECORD_PACKED || owner_spec.shape_tag == |wire|::TAG_RECORD_TARGET_LAYOUT)
+                                                && field_slot >= owner_spec.first_field && field_slot < owner_spec.first_field +| owner_spec.field_count,
                                         false ->
                                             owner_spec.shape_tag == |wire|::TAG_SUM && case_owns_field_slot(
                                                 input,

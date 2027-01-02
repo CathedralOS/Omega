@@ -567,9 +567,31 @@ public machine direct(
     moves: @|checked_verdict|::SparseU32MoveTable,
     input: @mutable |codec|::CanonicalPublishInput
 ) -> Emitted {
+    let empty_map: [u64; 0] = [];
+    direct_with_subset(typed, program, inst, numbering, @empty_map[..], slot, operation, result, storage_id, values, carriers, places, moves, input)
+}
+
+public machine direct_with_subset(
+    typed: @|types|::LoweredTypes,
+    program: @|lowered_program|::LoweredProgram,
+    inst: |lowered_program|::LoweredInst,
+    numbering: |machine_order|::Numbering,
+    checked_to_published: @[u64],
+    slot: u64,
+    operation: u64,
+    result: |scalar|::ScalarValue,
+    storage_id: u64,
+    values: @[u64],
+    carriers: @[u16],
+    places: @[|projection|::Place],
+    moves: @|checked_verdict|::SparseU32MoveTable,
+    input: @mutable |codec|::CanonicalPublishInput
+) -> Emitted {
     let machine_id: u64 = |lowered_program|::find_machine_by_spec(program, inst.arg_a) as u64;
+    let published_callee: u64 = |machine_order|::published_in(numbering, checked_to_published, machine_id);
     let outcome: Emitted = match {
-        inst.selection != 0 || machine_id == 0 || machine_id >(program.machine_count as u64) || machine_id > program.machines.length -> Emitted { .. },
+        inst.selection != 0 || machine_id == 0 || machine_id >(program.machine_count as u64) || machine_id > program.machines.length || published_callee == 0u64 ->
+            Emitted { .. },
         inst.arg_b > program.arg_count || (program.arg_count as u64) > program.args.length -> Emitted { .. },
         _ -> {
             let callee: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, machine_id - 1);
@@ -594,7 +616,7 @@ public machine direct(
                 !valid || inst.imm_u64 != (callee.param_count as u64) -> Emitted { .. },
                 !append(typed, program, values, carriers, places, moves, input, rows, 0) -> Emitted { .. },
                 // Resolve the signature locally. Only the emitted target is module-relative.
-                _ -> finish(input, rows, start, operation, |machine_order|::published(numbering, machine_id), result, storage_id)
+                _ -> finish(input, rows, start, operation, published_callee, result, storage_id)
             }
         }
     };
@@ -625,9 +647,27 @@ public machine direct_invoke_no_normal(
     moves: @|checked_verdict|::SparseU32MoveTable,
     input: @mutable |codec|::CanonicalPublishInput
 ) -> EmittedInvokeNoNormal {
+    let empty_map: [u64; 0] = [];
+    direct_invoke_no_normal_with_subset(typed, program, inst, numbering, @empty_map[..], slot, values, carriers, places, moves, input)
+}
+
+public machine direct_invoke_no_normal_with_subset(
+    typed: @|types|::LoweredTypes,
+    program: @|lowered_program|::LoweredProgram,
+    inst: |lowered_program|::LoweredInst,
+    numbering: |machine_order|::Numbering,
+    checked_to_published: @[u64],
+    slot: u64,
+    values: @[u64],
+    carriers: @[u16],
+    places: @[|projection|::Place],
+    moves: @|checked_verdict|::SparseU32MoveTable,
+    input: @mutable |codec|::CanonicalPublishInput
+) -> EmittedInvokeNoNormal {
     let machine_id: u64 = |lowered_program|::find_machine_by_spec(program, inst.arg_a) as u64;
+    let published_callee: u64 = |machine_order|::published_in(numbering, checked_to_published, machine_id);
     let outcome: EmittedInvokeNoNormal = match {
-        inst.selection != 0 || machine_id == 0 || machine_id >(program.machine_count as u64) || machine_id > program.machines.length ->
+        inst.selection != 0 || machine_id == 0 || machine_id >(program.machine_count as u64) || machine_id > program.machines.length || published_callee == 0u64 ->
             EmittedInvokeNoNormal { .. },
         inst.arg_b > program.arg_count || (program.arg_count as u64) > program.args.length -> EmittedInvokeNoNormal { .. },
         _ -> {
@@ -650,7 +690,7 @@ public machine direct_invoke_no_normal(
                 _ ->
                     EmittedInvokeNoNormal {
                         ok: true,
-                        callee: |machine_order|::published(numbering, machine_id),
+                        callee: published_callee,
                         arg_start: start as u32,
                         arg_count: (input.arg_count - start) as u32,
                         struct_arg_start: first_struct as u32,

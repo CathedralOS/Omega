@@ -8180,8 +8180,49 @@ machine prepare_bound_member_with_slabs<'stage, 'library>(
             }
         }
     };
-    let outcome: |bound|::Preparation = match sync_checked in |bound|::Preparation::Ready {
+    let layout_staged: |bound|::Preparation = match sync_checked in |bound|::Preparation::Ready {
         false -> sync_checked,
+        true -> {
+            let layout_outcome: |layout_policies|::LayoutPolicyCheckOutcome = |layout_policies|::verify_bound_layout_policies(product_checked, target);
+            match layout_outcome.status == |layout_policies|::LAYOUT_CHECK_OK {
+                false -> {
+                    mutable layout_diag: [u8; 512];
+                    let layout_diag_len: u64 = |layout_policies|::format_layout_policy_check_error(
+                        layout_outcome,
+                        target,
+                        @product_checked.resolved,
+                        @mutable layout_diag[..]
+                    );
+                    match layout_diag_len > 0u64 {
+                        true -> {
+                            |stderr|::ErrorConsole::write_line(@layout_diag[..layout_diag_len]);
+                            |bound|::Preparation::Reported
+                        },
+                        false -> {
+                            |stderr|::ErrorConsole::write_line("layout policy verification failed");
+                            |bound|::Preparation::Reported
+                        }
+                    }
+                },
+                true ->
+                    match !product_checked.product_ready && product_checked.lowered.machine_count > 0u32 && product_checked.lowered.extracted_waves.sealed {
+                        false -> sync_checked,
+                        true -> {
+                            let terms: u64 = |plan_core|::product_proof_terms(product);
+                            match blocks? |plan_core|::stage_deferred_product_waves(product_checked, terms) {
+                                true -> sync_checked,
+                                false ->
+                                    |bound|::Preparation::CheckFailed {
+                                        outcome: |frontend|::ParseThroughCheckResult::CheckRefused { refusal: product_checked.verdict.refusal }
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    };
+    let outcome: |bound|::Preparation = match layout_staged in |bound|::Preparation::Ready {
+        false -> layout_staged,
         true -> {
             let add_count: u64 = |build_sources|::additional_count(pages);
             let add_view: |packed|::View = |packed|::prefix(|packed|::view(@page_slabs.additional), add_count);
@@ -8215,36 +8256,12 @@ machine prepare_bound_member_with_slabs<'stage, 'library>(
             );
             match policy_outcome.status == |calling_policies|::POLICY_CHECK_OK {
                 true -> {
-                    let layout_outcome: |layout_policies|::LayoutPolicyCheckOutcome = |layout_policies|::verify_bound_layout_policies(product_checked, target);
-                    match layout_outcome.status == |layout_policies|::LAYOUT_CHECK_OK {
-                        true -> {
-                            let const_eval_status: u8 = verify_and_settle_deferred_consts(product_checked, target);
-                            match const_eval_status == |const_eval_sponsor|::CONST_EVAL_OK {
-                                true -> sync_checked,
-                                false -> {
-                                    |stderr|::ErrorConsole::write_line(const_eval_refusal_message(const_eval_status));
-                                    |bound|::Preparation::Reported
-                                }
-                            }
-                        },
+                    let const_eval_status: u8 = verify_and_settle_deferred_consts(product_checked, target);
+                    match const_eval_status == |const_eval_sponsor|::CONST_EVAL_OK {
+                        true -> layout_staged,
                         false -> {
-                            mutable layout_diag: [u8; 512];
-                            let layout_diag_len: u64 = |layout_policies|::format_layout_policy_check_error(
-                                layout_outcome,
-                                target,
-                                @product_checked.resolved,
-                                @mutable layout_diag[..]
-                            );
-                            match layout_diag_len > 0u64 {
-                                true -> {
-                                    |stderr|::ErrorConsole::write_line(@layout_diag[..layout_diag_len]);
-                                    |bound|::Preparation::Reported
-                                },
-                                false -> {
-                                    |stderr|::ErrorConsole::write_line("layout policy verification failed");
-                                    |bound|::Preparation::Reported
-                                }
-                            }
+                            |stderr|::ErrorConsole::write_line(const_eval_refusal_message(const_eval_status));
+                            |bound|::Preparation::Reported
                         }
                     }
                 },

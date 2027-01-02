@@ -62,6 +62,8 @@ public data Stage07TranslationArenas [linear] {
     pending: |roots|::PendingTables;
     block: BlockScratch;
     page_pool: |page_run_pool|::PageRunPool;
+    checked_to_published: |dynamic_buffer|::DynamicBuffer<u64>;
+    published_to_checked: |dynamic_buffer|::DynamicBuffer<u64>;
 }
 
 public data CallSite [copy] {
@@ -809,31 +811,127 @@ public machine create(
                                 TranslationArenasCreateOutcome::Failed
                             },
                             BlockAllocation::Ready { block } ->
-                                TranslationArenasCreateOutcome::Ok {
-                                    arenas: Stage07TranslationArenas {
-                                        layout: move layout,
-                                        ownership: move ownership,
-                                        storage_types: move storage_types,
-                                        callbacks: move callbacks,
-                                        callers: move callers,
-                                        value_places: move value_places,
-                                        last_storage_use: move last_storage_use,
-                                        needs_value: move needs_value,
-                                        local_base: 0u64,
-                                        local_places: move local_places,
-                                        val_remap: move val_remap,
-                                        val_types: move val_types,
-                                        local_val: move local_val,
-                                        local_types: move local_types,
-                                        pending: move pending,
-                                        block: move block,
-                                        page_pool: |page_run_pool|::create(STAGE07_PAGE_RUN_POOL_MAX_BYTES)
-                                    }
-                                }
+                                with_machine_subset(
+                                    move layout,
+                                    move ownership,
+                                    move storage_types,
+                                    move callbacks,
+                                    move callers,
+                                    move value_places,
+                                    move last_storage_use,
+                                    move needs_value,
+                                    move local_places,
+                                    move val_remap,
+                                    move val_types,
+                                    move local_val,
+                                    move local_types,
+                                    move pending,
+                                    move block
+                                )
                         }
                 }
         };
         outcome
+    }
+
+    machine with_machine_subset(
+        layout: |boolean_edges|::Layout,
+        ownership: |cleanup|::ParameterFlow,
+        storage_types: |storage|::TypeMap,
+        callbacks: |callbacks|::Bindings,
+        callers: |dynamic_buffer|::DynamicBuffer<|call_arguments|::Caller>,
+        value_places: |dynamic_buffer|::DynamicBuffer<|projection|::Place>,
+        last_storage_use: |dynamic_buffer|::DynamicBuffer<u32>,
+        needs_value: |dynamic_buffer|::DynamicBuffer<bool8>,
+        local_places: |dynamic_buffer|::DynamicBuffer<|projection|::Place>,
+        val_remap: |dynamic_buffer|::DynamicBuffer<u64>,
+        val_types: |dynamic_buffer|::DynamicBuffer<u16>,
+        local_val: |dynamic_buffer|::DynamicBuffer<u64>,
+        local_types: |dynamic_buffer|::DynamicBuffer<u16>,
+        pending: |roots|::PendingTables,
+        block: BlockScratch
+    ) -> TranslationArenasCreateOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: TranslationArenasCreateOutcome = match |dynamic_buffer|::allocate_zeroed::<u64>(0u64) {
+            |dynamic_buffer|::CreateOutcome::Failed -> {
+                release_block_scratch(move block);
+                |roots|::pending_tables_release(move pending);
+                |dynamic_buffer|::release::<u16>(move local_types);
+                |dynamic_buffer|::release::<u64>(move local_val);
+                |dynamic_buffer|::release::<u16>(move val_types);
+                |dynamic_buffer|::release::<u64>(move val_remap);
+                |dynamic_buffer|::release::<|projection|::Place>(move local_places);
+                |dynamic_buffer|::release::<bool8>(move needs_value);
+                |dynamic_buffer|::release::<u32>(move last_storage_use);
+                |dynamic_buffer|::release::<|projection|::Place>(move value_places);
+                |dynamic_buffer|::release::<|call_arguments|::Caller>(move callers);
+                |callbacks|::release(move callbacks);
+                |storage|::release_type_map(move storage_types);
+                |cleanup|::release(move ownership);
+                |boolean_edges|::release(move layout);
+                TranslationArenasCreateOutcome::Failed
+            },
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as checked_to_published } ->
+                match |dynamic_buffer|::allocate_zeroed::<u64>(0u64) {
+                    |dynamic_buffer|::CreateOutcome::Failed -> {
+                        |dynamic_buffer|::release::<u64>(move checked_to_published);
+                        release_block_scratch(move block);
+                        |roots|::pending_tables_release(move pending);
+                        |dynamic_buffer|::release::<u16>(move local_types);
+                        |dynamic_buffer|::release::<u64>(move local_val);
+                        |dynamic_buffer|::release::<u16>(move val_types);
+                        |dynamic_buffer|::release::<u64>(move val_remap);
+                        |dynamic_buffer|::release::<|projection|::Place>(move local_places);
+                        |dynamic_buffer|::release::<bool8>(move needs_value);
+                        |dynamic_buffer|::release::<u32>(move last_storage_use);
+                        |dynamic_buffer|::release::<|projection|::Place>(move value_places);
+                        |dynamic_buffer|::release::<|call_arguments|::Caller>(move callers);
+                        |callbacks|::release(move callbacks);
+                        |storage|::release_type_map(move storage_types);
+                        |cleanup|::release(move ownership);
+                        |boolean_edges|::release(move layout);
+                        TranslationArenasCreateOutcome::Failed
+                    },
+                    |dynamic_buffer|::CreateOutcome::Ok { buffer as published_to_checked } ->
+                        TranslationArenasCreateOutcome::Ok {
+                            arenas: Stage07TranslationArenas {
+                                layout: move layout,
+                                ownership: move ownership,
+                                storage_types: move storage_types,
+                                callbacks: move callbacks,
+                                callers: move callers,
+                                value_places: move value_places,
+                                last_storage_use: move last_storage_use,
+                                needs_value: move needs_value,
+                                local_base: 0u64,
+                                local_places: move local_places,
+                                val_remap: move val_remap,
+                                val_types: move val_types,
+                                local_val: move local_val,
+                                local_types: move local_types,
+                                pending: move pending,
+                                block: move block,
+                                page_pool: |page_run_pool|::create(STAGE07_PAGE_RUN_POOL_MAX_BYTES),
+                                checked_to_published: move checked_to_published,
+                                published_to_checked: move published_to_checked
+                            }
+                        }
+                }
+        };
+        outcome
+    }
+
+    machine release_block_scratch(
+        block: BlockScratch
+    )
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let { changed_homes, projections, block_byte_values, calls, .. } = move block;
+        |dynamic_buffer|::release::<CallSite>(move calls);
+        |dynamic_buffer|::release::<bool8>(move changed_homes);
+        |dynamic_buffer|::release::<u8>(move projections);
+        |dynamic_buffer|::release::<u64>(move block_byte_values);
     }
 }
 
@@ -894,9 +992,13 @@ public machine release(
         pending,
         block,
         page_pool,
+        checked_to_published,
+        published_to_checked,
         ..
     } = move arenas;
     |page_run_pool|::release(move page_pool);
+    |dynamic_buffer|::release::<u64>(move published_to_checked);
+    |dynamic_buffer|::release::<u64>(move checked_to_published);
     let { changed_homes, projections, block_byte_values, calls, .. } = move block;
     |dynamic_buffer|::release::<CallSite>(move calls);
     |dynamic_buffer|::release::<bool8>(move changed_homes);
@@ -924,6 +1026,76 @@ public machine callers_slice(
     ensures result.length == arenas.callers.length
 {
     |dynamic_buffer|::as_slice::<|call_arguments|::Caller>(@arenas.callers)
+}
+
+public machine subset_active(
+    arenas: @Stage07TranslationArenas
+) -> bool8 {
+    arenas.published_to_checked.length > 0u64
+}
+
+public machine checked_to_published_slice(
+    arenas: @Stage07TranslationArenas
+) -> @[u64]
+    ensures result.length == arenas.checked_to_published.length
+{
+    |dynamic_buffer|::as_slice::<u64>(@arenas.checked_to_published)
+}
+
+public machine published_to_checked_slice(
+    arenas: @Stage07TranslationArenas
+) -> @[u64]
+    ensures result.length == arenas.published_to_checked.length
+{
+    |dynamic_buffer|::as_slice::<u64>(@arenas.published_to_checked)
+}
+
+public machine set_machine_subset(
+    arenas: @mutable Stage07TranslationArenas,
+    checked_to_published: @[u64],
+    published_to_checked: @[u64]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::clear::<u64>(@mutable arenas.checked_to_published);
+    |dynamic_buffer|::clear::<u64>(@mutable arenas.published_to_checked);
+    let resized: bool8 = |dynamic_buffer|::resize_zeroed_in_place::<u64>(@mutable arenas.checked_to_published, checked_to_published.length) && |dynamic_buffer|::resize_zeroed_in_place::<u64>(
+        @mutable arenas.published_to_checked,
+        published_to_checked.length
+    );
+    let outcome: bool8 = match resized {
+        false -> false,
+        true -> {
+            let c2p_dst: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable arenas.checked_to_published);
+            let p2c_dst: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable arenas.published_to_checked);
+            match checked_to_published.length <= c2p_dst.length && published_to_checked.length <= p2c_dst.length {
+                false -> false,
+                true -> {
+                    copy_u64(checked_to_published, c2p_dst, 0u64);
+                    copy_u64(published_to_checked, p2c_dst, 0u64);
+                    true
+                }
+            }
+        }
+    };
+    outcome
+
+    machine copy_u64(
+        source: @[u64],
+        destination: @mutable [u64],
+        index: u64
+    )
+        requires index <= source.length && source.length <= destination.length
+        terminates by source.length - index
+    {
+        match index == source.length {
+            true -> {},
+            false -> {
+                destination[index] = source[index];
+                copy_u64(source, destination, index + 1u64)
+            }
+        };
+    }
 }
 
 public machine callers_mut_slice(

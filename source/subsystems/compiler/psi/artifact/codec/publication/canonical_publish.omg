@@ -5305,8 +5305,8 @@ machine affine_record_array(
 ) -> bool8 {
     let affine_mutable_byte_view: bool8 = element.shape_tag == |stype|::TAG_BYTE_SEQUENCE && valid_borrowed_byte_view(element) && element.target_access == |sfield|::TAG_ACCESS_MUTABLE_BORROW;
     array.multiplicity == |decl_tags|::MULTIPLICITY_AFFINE && element.multiplicity == array.multiplicity && (element.shape_tag == |stype|::TAG_RECORD_PACKED
-        || element.shape_tag == |stype|::TAG_SUM || affine_mutable_byte_view) && !array.owns_linear_claim && !element.owns_linear_claim && array.descriptor_cleanup
-        && array.no_code_affine_cleanup && element.descriptor_cleanup && element.no_code_affine_cleanup
+        || element.shape_tag == |stype|::TAG_RECORD_TARGET_LAYOUT || element.shape_tag == |stype|::TAG_SUM || affine_mutable_byte_view) && !array.owns_linear_claim
+        && !element.owns_linear_claim && array.descriptor_cleanup && array.no_code_affine_cleanup && element.descriptor_cleanup && element.no_code_affine_cleanup
 }
 
 // Elements already occupy the ordered struct_ids slice. Return the place
@@ -5361,6 +5361,7 @@ public machine push_zeroed_storage(
                 && !row.owns_linear_claim;
             let plain: bool8 = match row.shape_tag {
                 |stype|::TAG_RECORD_PACKED -> row.field_count > 0,
+                |stype|::TAG_RECORD_TARGET_LAYOUT -> row.field_count > 0,
                 |stype|::TAG_SUM -> {
                     let first: u64 = row.first_case;
                     let count: u64 = input.structural_case_count;
@@ -5406,7 +5407,7 @@ public machine push_zeroed_storage(
                     parent_extent == 0u64 -> true,
                     !nonlinear_element -> false,
                     element.shape_tag == |stype|::TAG_PRIMITIVE_SCALAR -> true,
-                    element.shape_tag == |stype|::TAG_RECORD_PACKED -> element.field_count > 0,
+                    element.shape_tag == |stype|::TAG_RECORD_PACKED || element.shape_tag == |stype|::TAG_RECORD_TARGET_LAYOUT -> element.field_count > 0,
                     element.shape_tag == |stype|::TAG_FIXED_ARRAY && depth > 0 ->
                         zeroable_array_element(input, element.target_type, target, element.array_length, depth - 1u64),
                     _ -> false
@@ -5458,7 +5459,7 @@ public machine push_constructor(
             };
             match {
                 row.id != storage -> 0,
-                variant == 0 && (row.shape_tag != |stype|::TAG_RECORD_PACKED || count != relevant_field_count(input, row.first_field, row.field_count, 0u64)) ->
+                variant == 0 && ((row.shape_tag != |stype|::TAG_RECORD_PACKED && row.shape_tag != |stype|::TAG_RECORD_TARGET_LAYOUT) || count != relevant_field_count(input, row.first_field, row.field_count, 0u64)) ->
                     0,
                 variant != 0 && row.shape_tag != |stype|::TAG_SUM -> 0,
                 _ ->
@@ -5580,8 +5581,8 @@ public machine push_field_copy(
             let valid: bool8 = match access {
                 |decl_tags|::ACCESS_SHARED_BORROW -> count != 0 && (shared_byte_view(row) || shared_byte_list(input, row)),
                 |decl_tags|::ACCESS_OWNED ->
-                    (row.shape_tag == |stype|::TAG_RECORD_PACKED || row.shape_tag == |stype|::TAG_SUM || row.shape_tag == |stype|::TAG_FIXED_ARRAY)
-                        && !row.owns_linear_claim && row.descriptor_cleanup,
+                    (row.shape_tag == |stype|::TAG_RECORD_PACKED || row.shape_tag == |stype|::TAG_RECORD_TARGET_LAYOUT || row.shape_tag == |stype|::TAG_SUM
+                        || row.shape_tag == |stype|::TAG_FIXED_ARRAY) && !row.owns_linear_claim && row.descriptor_cleanup,
                 _ -> false
             };
             match row.id == storage && valid && row.multiplicity == |decl_tags|::MULTIPLICITY_UNRESTRICTED && first <= 4294967295u64 && count <= 4294967295u64 {

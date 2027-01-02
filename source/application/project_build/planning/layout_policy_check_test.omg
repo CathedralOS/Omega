@@ -334,3 +334,76 @@ public machine test_tagged_sum_layout_policy_positive_and_negative_twins()
         }
     };
 }
+
+// 3. Positive + negative twins for sibling `LayoutStorage<T, UserPolicy>` machines:
+//    - Positive: `make() -> LayoutStorage<Pair, ReversedPair>` and `main()` live
+//      in the same program as `ReversedPair::plan`. Before `verify_bound_layout_policies`,
+//      `has_pending_user_layout_policies` is true; `verify_bound_layout_policies`
+//      publishes ONLY `ReversedPair::plan`'s reachable closure (never failing on
+//      unsettled `make`), retains `record_plans`, syncs interned names into
+//      `lowered.types.publication.names`, and full Psi publication of `main`
+//      (including `make`) then succeeds cleanly.
+//    - Negative: a `Layout.plan` that directly calls a helper returning an
+//      unsettled `LayoutStorage<Pair, ReversedPair>` fails closed during closure
+//      publication (`LAYOUT_CHECK_ERR_PUBLISH_FAILED`).
+public machine test_layout_storage_sibling_return_closure_and_full_publication()
+    satisfies LayoutPolicyCheckTests::run
+    reaches |vmem|::OsPageMemory
+    terminates?
+    crashes? Trap
+{
+    match |frontend|::stage06_workspace_create() {
+        |frontend|::Stage06WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |frontend|::Stage06WorkspaceCreateOutcome::Ok { workspace as owned_work } -> {
+            mutable work: |frontend|::Stage06Workspace = move owned_work;
+
+            // (a) Positive twin: sibling `make() -> LayoutStorage<Pair, ReversedPair>` + `main()`.
+            let sibling_source: @[u8] = "data Optional<T> [copy] { case None; case Some(value: T); } data FieldLayoutSource [copy] { case Default; case Scalar; case Explicit; } data FieldKind [copy] { case Scalar; case Text; case Nested; case Repeated; } data SchemaField [copy] requires align >= 1, align <= 16 { key: u64; size: u64; align: u64; identity: Optional<u64>; kind: FieldKind; layout_source: FieldLayoutSource; } data SchemaCase [copy] requires payload_field_count <= 32, retired_payload_identity_count <= 32 { key: u64; identity: Optional<u64>; payload_fields: [SchemaField; 32]; payload_field_count: u64; retired_payload_identities: [u64; 32]; retired_payload_identity_count: u64; } data Schema [copy] requires field_count <= 64, retired_field_identity_count <= 64, case_count <= 32, retired_case_identity_count <= 32 { fields: [SchemaField; 64]; field_declaration_order: [u64; 64]; field_count: u64; retired_field_identities: [u64; 64]; retired_field_identity_count: u64; cases: [SchemaCase; 32]; case_count: u64; retired_case_identities: [u64; 32]; retired_case_identity_count: u64; } data FieldPlan [copy] { case At(offset: u64); case Bits(container: u64, container_width: u64, destination_lsb: u64, source_lsb: u64, width: u64); case Varint(tag: u64); case LengthPrefixed(tag: u64); case CaseTag(offset: u64, width: u64, value: u64); case Overlay(group: u64); } data FieldEntry [copy] { key: u64; representation: FieldPlan; } data LayoutPlan [copy] { entries: [FieldEntry; 64]; entry_count: u64; size_fixed: u64; size_is_dynamic: bool8; align: u64; } boundary data LayoutTarget; trait Layout<T> { machine plan(schema: Schema, target: LayoutTarget) -> LayoutPlan reaches none; } boundary data LayoutStorage<T, const Policy: Layout<T>>; data Pair [copy] { lo: u64; hi: u64; } ReversedPair satisfies Layout<Pair> { machine plan(schema: Schema, target: LayoutTarget) -> LayoutPlan reaches none { mutable out: LayoutPlan; out.size_fixed = 16u64; out.size_is_dynamic = false; out.align = 8u64; out.entry_count = 2u64; out.entries[0u64] = FieldEntry { key: schema.fields[0u64].key, representation: FieldPlan::At { offset: 8u64 } }; out.entries[1u64] = FieldEntry { key: schema.fields[1u64].key, representation: FieldPlan::At { offset: 0u64 } }; out } } machine make() -> LayoutStorage<Pair, ReversedPair> { mutable value: LayoutStorage<Pair, ReversedPair>; value.lo = 42u64; value.hi = 9u64; value } machine main() crashes? Trap { let value: LayoutStorage<Pair, ReversedPair> = make(); match value.lo == 42u64 && value.hi == 9u64 { true -> {}, false -> { crash Trap; } } }";
+            require_true(|frontend|::parse_through_check_text(sibling_source, @mutable work) in |frontend|::ParseThroughCheckResult::Complete);
+            mark_layout_storage(@mutable work);
+            require_true(|layout_policies|::has_pending_user_layout_policies(@work.resolved, @work.typed, @work.prepared.record_plans));
+            let settled: |layout_policies|::LayoutPolicyCheckOutcome = |layout_policies|::verify_bound_layout_policies(
+                @mutable work,
+                |targets|::PROFILE_WINDOWS_X64
+            );
+            require_true(settled.status == |layout_policies|::LAYOUT_CHECK_OK);
+            require_true(work.prepared.record_plans.count == 1u64);
+            require_true(work.lowered.record_plans.count == 1u64);
+            require_true(work.lowered.types.publication.names.count == work.resolved.names.count);
+            require_true(!|layout_policies|::has_pending_user_layout_policies(@work.resolved, @work.typed, @work.prepared.record_plans));
+
+            // Full Psi publication of `main` (which calls `make() -> LayoutStorage<Pair, ReversedPair>`)
+            // now succeeds with the retained target layout and synced publication names.
+            match |frontend|::application_publication_workspace_create() {
+                |frontend|::ApplicationPublicationWorkspaceCreateOutcome::Failed -> {
+                    |frontend|::stage06_workspace_release(move work);
+                    crash Trap;
+                },
+                |frontend|::ApplicationPublicationWorkspaceCreateOutcome::Ok { workspace as owned_pub } -> {
+                    mutable pub_ws: |frontend|::ApplicationPublicationWorkspace = move owned_pub;
+                    mutable artifact: [u8; 65536];
+                    let published: |frontend|::ApplicationPublication = |frontend|::publish_checked_application(
+                        "main",
+                        |targets|::PROFILE_WINDOWS_X64,
+                        @work,
+                        @mutable pub_ws,
+                        @mutable artifact[..]
+                    );
+                    |frontend|::application_publication_workspace_release(move pub_ws);
+                    require_true(published.ok && published.written > 0u64);
+                }
+            };
+
+            // (b) Negative twin: `Layout.plan` reaches a helper returning an unsettled `LayoutStorage<Pair, BadSelfPair>` -> fails closed.
+            let cyclic_source: @[u8] = "data Optional<T> [copy] { case None; case Some(value: T); } data FieldLayoutSource [copy] { case Default; case Scalar; case Explicit; } data FieldKind [copy] { case Scalar; case Text; case Nested; case Repeated; } data SchemaField [copy] requires align >= 1, align <= 16 { key: u64; size: u64; align: u64; identity: Optional<u64>; kind: FieldKind; layout_source: FieldLayoutSource; } data SchemaCase [copy] requires payload_field_count <= 32, retired_payload_identity_count <= 32 { key: u64; identity: Optional<u64>; payload_fields: [SchemaField; 32]; payload_field_count: u64; retired_payload_identities: [u64; 32]; retired_payload_identity_count: u64; } data Schema [copy] requires field_count <= 64, retired_field_identity_count <= 64, case_count <= 32, retired_case_identity_count <= 32 { fields: [SchemaField; 64]; field_declaration_order: [u64; 64]; field_count: u64; retired_field_identities: [u64; 64]; retired_field_identity_count: u64; cases: [SchemaCase; 32]; case_count: u64; retired_case_identities: [u64; 32]; retired_case_identity_count: u64; } data FieldPlan [copy] { case At(offset: u64); case Bits(container: u64, container_width: u64, destination_lsb: u64, source_lsb: u64, width: u64); case Varint(tag: u64); case LengthPrefixed(tag: u64); case CaseTag(offset: u64, width: u64, value: u64); case Overlay(group: u64); } data FieldEntry [copy] { key: u64; representation: FieldPlan; } data LayoutPlan [copy] { entries: [FieldEntry; 64]; entry_count: u64; size_fixed: u64; size_is_dynamic: bool8; align: u64; } boundary data LayoutTarget; trait Layout<T> { machine plan(schema: Schema, target: LayoutTarget) -> LayoutPlan reaches none; } boundary data LayoutStorage<T, const Policy: Layout<T>>; data Pair [copy] { lo: u64; hi: u64; } machine helper() -> LayoutStorage<Pair, BadSelfPair> { mutable value: LayoutStorage<Pair, BadSelfPair>; value } BadSelfPair satisfies Layout<Pair> { machine plan(schema: Schema, target: LayoutTarget) -> LayoutPlan reaches none { _ = helper(); mutable out: LayoutPlan; out.size_fixed = 16u64; out.size_is_dynamic = false; out.align = 8u64; out.entry_count = 2u64; out.entries[0u64] = FieldEntry { key: schema.fields[0u64].key, representation: FieldPlan::At { offset: 8u64 } }; out.entries[1u64] = FieldEntry { key: schema.fields[1u64].key, representation: FieldPlan::At { offset: 0u64 } }; out } } data StoredPair = LayoutStorage<Pair, BadSelfPair>; machine main() {}";
+            require_true(|frontend|::parse_through_check_text(cyclic_source, @mutable work) in |frontend|::ParseThroughCheckResult::Complete);
+            mark_layout_storage(@mutable work);
+            require_true(|layout_policies|::verify_bound_layout_policies(@mutable work, |targets|::PROFILE_WINDOWS_X64).status == |layout_policies|::LAYOUT_CHECK_ERR_PUBLISH_FAILED);
+            require_true(work.prepared.record_plans.count == 0u64);
+
+            |frontend|::stage06_workspace_release(move work);
+        }
+    };
+}

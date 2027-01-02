@@ -29,3 +29,28 @@ public machine original(
         _ -> local -| 1
     }
 }
+
+public machine published_in(
+    numbering: Numbering,
+    checked_to_published: @[u64],
+    checked: u64
+) -> u64 {
+    transition {
+        checked_to_published.length == 0u64 -> published(numbering, checked),
+        checked > 0u64 && checked <= checked_to_published.length -> checked_to_published[checked - 1u64],
+        _ -> 0u64
+    }
+}
+
+public machine original_in(
+    numbering: Numbering,
+    published_to_checked: @[u64],
+    id: u64
+) -> u64 {
+    let local: u64 = id -| numbering.base;
+    transition {
+        published_to_checked.length == 0u64 -> original(numbering, id),
+        local > 0u64 && local <= published_to_checked.length -> published_to_checked[local - 1u64],
+        _ -> 0u64
+    }
+}
