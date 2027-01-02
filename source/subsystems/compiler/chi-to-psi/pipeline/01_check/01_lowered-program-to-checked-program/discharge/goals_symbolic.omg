@@ -4757,7 +4757,8 @@ public machine discharge_goal_symbolic(
                                             }
                                         }
                                     },
-                                    false -> discharge_via_prover_and_kernels(goal_target, wave_values.length, prop_arena, pool, v_scratch, d_scratch)
+                                    false ->
+                                        discharge_via_prover_and_kernels(goal_target, wave_values.length, prop_arena, sym_catalog, pool, v_scratch, d_scratch)
                                 }
                             }
                         }
@@ -4804,6 +4805,7 @@ public machine discharge_goal_symbolic(
         goal_target: DischargeTarget,
         wave_value_count: u64,
         prop_arena: @mutable |sa|::SymbolicPropArena,
+        sym_catalog: @|sym_tables|::SymbolicCatalog,
         pool: @mutable |prover|::ProverScratchPool,
         v_scratch: @mutable |verify|::BatchVerifyScratch,
         d_scratch: @mutable DischargeScratch
@@ -4812,7 +4814,7 @@ public machine discharge_goal_symbolic(
     {
         let root_lk: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(@$prop_arena, goal_target.goal_prop_id);
         let outcome: DischargeOutcome = match root_lk.found && root_lk.node.kind == |sa|::PROP_NODE_CONJUNCTION && root_lk.node.b >= 2u32 {
-            false -> discharge_single_goal_via_prover_and_kernels(goal_target, wave_value_count, prop_arena, pool, v_scratch, d_scratch),
+            false -> discharge_single_goal_via_prover_and_kernels(goal_target, wave_value_count, prop_arena, sym_catalog, pool, v_scratch, d_scratch),
             true -> {
                 let saved_wl: u64 = d_scratch.worklist_u32.length;
                 let pushed_root: bool8 = |dynamic_buffer|::push_in_place::<u32>(@mutable d_scratch.worklist_u32, goal_target.goal_prop_id);
@@ -4823,7 +4825,19 @@ public machine discharge_goal_symbolic(
                             proof_root_id: 0u32,
                             detail_id: goal_target.goal_prop_id
                         },
-                    true -> discharge_conj_worklist(goal_target, wave_value_count, prop_arena, pool, v_scratch, d_scratch, saved_wl, false, budget_limit)
+                    true ->
+                        discharge_conj_worklist(
+                            goal_target,
+                            wave_value_count,
+                            prop_arena,
+                            sym_catalog,
+                            pool,
+                            v_scratch,
+                            d_scratch,
+                            saved_wl,
+                            false,
+                            budget_limit
+                        )
                 };
                 match saved_wl <= d_scratch.worklist_u32.length {
                     true -> |dynamic_buffer|::truncate::<u32>(@mutable d_scratch.worklist_u32, saved_wl),
@@ -4860,6 +4874,7 @@ public machine discharge_goal_symbolic(
             base_target: DischargeTarget,
             wave_value_count: u64,
             prop_arena: @mutable |sa|::SymbolicPropArena,
+            sym_catalog: @|sym_tables|::SymbolicCatalog,
             pool: @mutable |prover|::ProverScratchPool,
             v_scratch: @mutable |verify|::BatchVerifyScratch,
             d_scratch: @mutable DischargeScratch,
@@ -4902,6 +4917,7 @@ public machine discharge_goal_symbolic(
                                         base_target,
                                         wave_value_count,
                                         prop_arena,
+                                        sym_catalog,
                                         pool,
                                         v_scratch,
                                         d_scratch,
@@ -4922,6 +4938,7 @@ public machine discharge_goal_symbolic(
                                 sub_target,
                                 wave_value_count,
                                 prop_arena,
+                                sym_catalog,
                                 pool,
                                 v_scratch,
                                 d_scratch
@@ -4932,6 +4949,7 @@ public machine discharge_goal_symbolic(
                                         base_target,
                                         wave_value_count,
                                         prop_arena,
+                                        sym_catalog,
                                         pool,
                                         v_scratch,
                                         d_scratch,
@@ -4940,7 +4958,18 @@ public machine discharge_goal_symbolic(
                                         budget - 1u64
                                     ),
                                 sub_out.status == DISCHARGE_STATUS_BEYOND_FLOOR ->
-                                    discharge_conj_worklist(base_target, wave_value_count, prop_arena, pool, v_scratch, d_scratch, base_wl, true, budget - 1u64),
+                                    discharge_conj_worklist(
+                                        base_target,
+                                        wave_value_count,
+                                        prop_arena,
+                                        sym_catalog,
+                                        pool,
+                                        v_scratch,
+                                        d_scratch,
+                                        base_wl,
+                                        true,
+                                        budget - 1u64
+                                    ),
                                 _ -> sub_out
                             }
                         }
@@ -4955,12 +4984,63 @@ public machine discharge_goal_symbolic(
         goal_target: DischargeTarget,
         wave_value_count: u64,
         prop_arena: @mutable |sa|::SymbolicPropArena,
+        sym_catalog: @|sym_tables|::SymbolicCatalog,
         pool: @mutable |prover|::ProverScratchPool,
         v_scratch: @mutable |verify|::BatchVerifyScratch,
         d_scratch: @mutable DischargeScratch
     ) -> DischargeOutcome
         reaches |virtual_memory|::OsPageMemory
     {
+        let assumptions_slice: @[u32] = |dynamic_buffer|::as_slice::<u32>(@v_scratch.hypotheses.assumptions);
+        let axioms_slice: @[u32] = |dynamic_buffer|::as_slice::<u32>(@v_scratch.hypotheses.axioms);
+        // 1:1 port of `machine.rs::split_mixed_identity_conjunction`:
+        // flattened `PROP_NODE_CASE` and `PROP_NODE_IDENTITY` conjuncts inside
+        // compound conjunctions use their dedicated decision procedures directly
+        // (using `d_scratch.scalar_props` so `d_scratch.worklist_u32` remains intact).
+        let sub_lookup: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(@$prop_arena, goal_target.goal_prop_id);
+        let specialized_outcome: DischargeOutcome = match sub_lookup.found && sub_lookup.node.kind == |sa|::PROP_NODE_CASE {
+            true ->
+                match decide_case_goal_symbolic(@$prop_arena, goal_target.goal_prop_id, assumptions_slice, axioms_slice, @mutable d_scratch.scalar_props) == DECIDE_PROVED {
+                    true -> DischargeOutcome {
+                            status: DISCHARGE_STATUS_PROVED_CASE,
+                            proof_root_id: 0u32,
+                            detail_id: 0u32
+                        },
+                    false -> DischargeOutcome {
+                            status: DISCHARGE_STATUS_UNPROVED,
+                            proof_root_id: 0u32,
+                            detail_id: 0u32
+                        }
+                },
+            false ->
+                match sub_lookup.found && sub_lookup.node.kind == |sa|::PROP_NODE_IDENTITY {
+                    true ->
+                        match decide_identity_symbolic(
+                                @$prop_arena,
+                                sym_catalog,
+                                goal_target.goal_prop_id,
+                                assumptions_slice,
+                                axioms_slice,
+                                @mutable d_scratch.eq_scratch
+                            ) == DECIDE_PROVED {
+                            true -> DischargeOutcome {
+                                    status: DISCHARGE_STATUS_PROVED_IDENTITY,
+                                    proof_root_id: 0u32,
+                                    detail_id: 0u32
+                                },
+                            false -> DischargeOutcome {
+                                    status: DISCHARGE_STATUS_UNPROVED,
+                                    proof_root_id: 0u32,
+                                    detail_id: 0u32
+                                }
+                        },
+                    false -> DischargeOutcome {
+                            status: DISCHARGE_STATUS_UNPROVED,
+                            proof_root_id: 0u32,
+                            detail_id: 0u32
+                        }
+                }
+        };
         // Step 7: `W2-1A` `ProverScratchPool` (`DominatorTrailState` + `TrailBatch`) + online stream verification.
         let val_cnt: u64 = match wave_value_count < GOAL_HANDLE_LIMIT {
             true -> wave_value_count + 1u64,
@@ -4975,60 +5055,71 @@ public machine discharge_goal_symbolic(
             false -> GOAL_HANDLE_LIMIT
         };
         let _unused_caller_pool_hits: u64 = pool.trail_hits;
-        let assumptions_slice: @[u32] = |dynamic_buffer|::as_slice::<u32>(@v_scratch.hypotheses.assumptions);
-        let axioms_slice: @[u32] = |dynamic_buffer|::as_slice::<u32>(@v_scratch.hypotheses.axioms);
-        let began: bool8 = !d_scratch.floor_only && |prover|::prover_begin_machine(@mutable d_scratch.escalation_pool, val_cnt, prop_cnt, term_cnt);
-        let trail_outcome: DischargeOutcome = match began && load_hyps_into_prover(
-                @mutable d_scratch.escalation_pool,
-                @$prop_arena,
-                |dynamic_buffer|::as_slice::<u32>(@v_scratch.hypotheses.assumption_rows),
-                assumptions_slice,
-                false,
-                0u64
-            ) && load_hyps_into_prover(
-                @mutable d_scratch.escalation_pool,
-                @$prop_arena,
-                |dynamic_buffer|::as_slice::<u32>(@v_scratch.hypotheses.axiom_rows),
-                axioms_slice,
-                true,
-                0u64
-            ) {
-            false -> DischargeOutcome {
-                    status: DISCHARGE_STATUS_UNPROVED,
-                    proof_root_id: 0u32,
-                    detail_id: 0u32
-                },
-            true -> {
-                let proved: |prover|::ProverOutcome = |prover|::prover_discharge_goal(
-                    @mutable d_scratch.escalation_pool,
-                    @$prop_arena,
-                    goal_target.obligation_id,
-                    goal_target.goal_prop_id,
-                    true
-                );
-                match proved.status == |prover|::PROVE_STATUS_PROVED_TRAIL || proved.status == |prover|::PROVE_STATUS_PROVED_EXACT || proved.status == |prover|::PROVE_STATUS_PROVED_ESCALATED {
+        let began: bool8 = specialized_outcome.status == DISCHARGE_STATUS_UNPROVED && !d_scratch.floor_only && |prover|::prover_begin_machine(
+            @mutable d_scratch.escalation_pool,
+            val_cnt,
+            prop_cnt,
+            term_cnt
+        );
+        let trail_outcome: DischargeOutcome = match specialized_outcome.status != DISCHARGE_STATUS_UNPROVED {
+            true -> specialized_outcome,
+            false ->
+                match began && load_hyps_into_prover(
+                        @mutable d_scratch.escalation_pool,
+                        @$prop_arena,
+                        |dynamic_buffer|::as_slice::<u32>(@v_scratch.hypotheses.assumption_rows),
+                        assumptions_slice,
+                        false,
+                        0u64
+                    ) && load_hyps_into_prover(
+                        @mutable d_scratch.escalation_pool,
+                        @$prop_arena,
+                        |dynamic_buffer|::as_slice::<u32>(@v_scratch.hypotheses.axiom_rows),
+                        axioms_slice,
+                        true,
+                        0u64
+                    ) {
                     false -> DischargeOutcome {
                             status: DISCHARGE_STATUS_UNPROVED,
                             proof_root_id: 0u32,
                             detail_id: 0u32
                         },
                     true -> {
-                        let stream_ok: |verify|::VerifyOutcome = |verify|::verify_trail_batch_online(@$prop_arena, @mutable d_scratch.escalation_pool.batch);
-                        match stream_ok.status == |verify|::VERIFY_OK {
-                            true -> DischargeOutcome {
-                                    status: DISCHARGE_STATUS_PROVED_TRAIL,
+                        let proved: |prover|::ProverOutcome = |prover|::prover_discharge_goal(
+                            @mutable d_scratch.escalation_pool,
+                            @$prop_arena,
+                            goal_target.obligation_id,
+                            goal_target.goal_prop_id,
+                            true
+                        );
+                        match proved.status == |prover|::PROVE_STATUS_PROVED_TRAIL || proved.status == |prover|::PROVE_STATUS_PROVED_EXACT || proved.status == |prover|::PROVE_STATUS_PROVED_ESCALATED {
+                            false -> DischargeOutcome {
+                                    status: DISCHARGE_STATUS_UNPROVED,
                                     proof_root_id: 0u32,
                                     detail_id: 0u32
                                 },
-                            false -> DischargeOutcome {
-                                    status: DISCHARGE_STATUS_ERR_KERNEL_REFUSED,
-                                    proof_root_id: 0u32,
-                                    detail_id: stream_ok.detail_id
+                            true -> {
+                                let stream_ok: |verify|::VerifyOutcome = |verify|::verify_trail_batch_online(
+                                    @$prop_arena,
+                                    @mutable d_scratch.escalation_pool.batch
+                                );
+                                match stream_ok.status == |verify|::VERIFY_OK {
+                                    true -> DischargeOutcome {
+                                            status: DISCHARGE_STATUS_PROVED_TRAIL,
+                                            proof_root_id: 0u32,
+                                            detail_id: 0u32
+                                        },
+                                    false ->
+                                        DischargeOutcome {
+                                            status: DISCHARGE_STATUS_ERR_KERNEL_REFUSED,
+                                            proof_root_id: 0u32,
+                                            detail_id: stream_ok.detail_id
+                                        }
                                 }
+                            }
                         }
                     }
                 }
-            }
         };
         let final_outcome: DischargeOutcome = match trail_outcome.status != DISCHARGE_STATUS_UNPROVED {
             true -> trail_outcome,

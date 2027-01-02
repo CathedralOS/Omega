@@ -1996,3 +1996,234 @@ public machine test_wide_product_bounds()
         }
     };
 }
+
+// Positive + fail-closed negative twins for:
+// - `correlated_subtract` (`0 <= a - b` <-> `b <= a`, `0 < a - b` <-> `b < a`, `pages::reserve`/`whole_pages`)
+// - `lifted_scalar_math_relation` (`embed(x % unit) < embed(unit)`)
+// - Signed non-negative remainder (`0 <= dividend && 0 < divisor => dividend % divisor < divisor` and `<= dividend`)
+public machine test_correlated_subtract_and_signed_remainder()
+    satisfies OrderingTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    match |sa|::symbolic_arena_create() {
+        |sa|::SymbolicPropArenaCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as initial } -> {
+            mutable arena: |sa|::SymbolicPropArena = move initial;
+            match |cmp|::comparison_scratch_create() {
+                |cmp|::ComparisonScratchCreateOutcome::Failed -> {
+                    |sa|::symbolic_arena_release(move arena);
+                    crash Trap;
+                },
+                |cmp|::ComparisonScratchCreateOutcome::Ok { scratch as cmp_storage } -> {
+                    mutable cmp_scratch: |cmp|::ComparisonScratch = move cmp_storage;
+                    let u64_int: u32 = |sa|::symbolic_arena_intern_int_type(
+                        @mutable arena,
+                        |sa|::IntTypeRow {
+                            carrier: |lp_val|::INT_CARRIER_FIXED,
+                            sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                            bits: 64u16
+                        }
+                    );
+                    let u32_int: u32 = |sa|::symbolic_arena_intern_int_type(
+                        @mutable arena,
+                        |sa|::IntTypeRow {
+                            carrier: |lp_val|::INT_CARRIER_FIXED,
+                            sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                            bits: 32u16
+                        }
+                    );
+                    let i64_int: u32 = |sa|::symbolic_arena_intern_int_type(
+                        @mutable arena,
+                        |sa|::IntTypeRow {
+                            carrier: |lp_val|::INT_CARRIER_FIXED,
+                            sign: |lp_val|::SYMBOLIC_INT_SIGN_SIGNED,
+                            bits: 64u16
+                        }
+                    );
+                    let u64_ty: u32 = |sa|::symbolic_arena_intern_scalar_type(
+                        @mutable arena,
+                        |sa|::ScalarTypeRow {
+                            kind: |lp_val|::SCALAR_TYPE_INTEGER,
+                            int_carrier: |lp_val|::INT_CARRIER_FIXED,
+                            int_sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                            int_bits: 64u16,
+                            ..
+                        }
+                    );
+                    let u32_ty: u32 = |sa|::symbolic_arena_intern_scalar_type(
+                        @mutable arena,
+                        |sa|::ScalarTypeRow {
+                            kind: |lp_val|::SCALAR_TYPE_INTEGER,
+                            int_carrier: |lp_val|::INT_CARRIER_FIXED,
+                            int_sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                            int_bits: 32u16,
+                            ..
+                        }
+                    );
+                    let i64_ty: u32 = |sa|::symbolic_arena_intern_scalar_type(
+                        @mutable arena,
+                        |sa|::ScalarTypeRow {
+                            kind: |lp_val|::SCALAR_TYPE_INTEGER,
+                            int_carrier: |lp_val|::INT_CARRIER_FIXED,
+                            int_sign: |lp_val|::SYMBOLIC_INT_SIGN_SIGNED,
+                            int_bits: 64u16,
+                            ..
+                        }
+                    );
+
+                    // 1. Unsigned `unit - (byte_count % unit)` safety obligation (`pages::reserve` / `pages::whole_pages`).
+                    let byte_count: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 1u32, u64_ty);
+                    let page_unit: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 2u32, u64_ty);
+                    let zero_u64: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, u64_int, 0u64, false);
+                    let unsigned_rem: u32 = |sa|::symbolic_arena_intern_scalar_binary(
+                        @mutable arena,
+                        |st|::SCALAR_KIND_EXACT_REMAINDER,
+                        byte_count,
+                        page_unit,
+                        u64_int
+                    );
+                    let zero_math: u32 = |sa|::symbolic_arena_intern_math_literal_inline(@mutable arena, 0u64, false);
+                    let unit_math: u32 = |sa|::symbolic_arena_intern_math_embed(@mutable arena, page_unit);
+                    let rem_math: u32 = |sa|::symbolic_arena_intern_math_embed(@mutable arena, unsigned_rem);
+                    let diff_unit_rem: u32 = |sa|::symbolic_arena_intern_math_binary(@mutable arena, |st|::MATH_KIND_SUBTRACT, unit_math, rem_math);
+                    let diff_rem_unit: u32 = |sa|::symbolic_arena_intern_math_binary(@mutable arena, |st|::MATH_KIND_SUBTRACT, rem_math, unit_math);
+
+                    let goal_sub_nonneg: u32 = |sa|::symbolic_arena_intern_math_relation(
+                        @mutable arena,
+                        |sa|::PROP_NODE_MATH_LESS_OR_EQUAL,
+                        zero_math,
+                        diff_unit_rem
+                    );
+                    let goal_sub_pos: u32 = |sa|::symbolic_arena_intern_math_relation(@mutable arena, |sa|::PROP_NODE_MATH_LESS_THAN, zero_math, diff_unit_rem);
+                    let goal_sub_reversed: u32 = |sa|::symbolic_arena_intern_math_relation(
+                        @mutable arena,
+                        |sa|::PROP_NODE_MATH_LESS_OR_EQUAL,
+                        zero_math,
+                        diff_rem_unit
+                    );
+                    let goal_lifted_rem_lt: u32 = |sa|::symbolic_arena_intern_math_relation(@mutable arena, |sa|::PROP_NODE_MATH_LESS_THAN, rem_math, unit_math);
+
+                    let unit_positive: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_THAN, zero_u64, page_unit);
+                    let pos_rows: [|ord|::OrderFactRow; 1] = [|ord|::OrderFactRow { prop_id: unit_positive, source_id: 1u32, is_axiom: false }];
+                    let empty_rows: [|ord|::OrderFactRow; 0] = [];
+                    let indexed_pos: |ord|::IndexedFacts = |ord|::indexed_facts(@arena, @pos_rows[..]);
+                    let indexed_empty: |ord|::IndexedFacts = |ord|::indexed_facts(@arena, @empty_rows[..]);
+
+                    let res_sub_nonneg: |cmp|::ComparisonOutcome = |cmp|::compare_goal(@arena, @indexed_pos, goal_sub_nonneg, @mutable cmp_scratch);
+                    let res_sub_pos: |cmp|::ComparisonOutcome = |cmp|::compare_goal(@arena, @indexed_pos, goal_sub_pos, @mutable cmp_scratch);
+                    let res_lifted: |cmp|::ComparisonOutcome = |cmp|::compare_goal(@arena, @indexed_pos, goal_lifted_rem_lt, @mutable cmp_scratch);
+                    let res_reversed: |cmp|::ComparisonOutcome = |cmp|::compare_goal(@arena, @indexed_pos, goal_sub_reversed, @mutable cmp_scratch);
+                    let res_no_guard_nonneg: |cmp|::ComparisonOutcome = |cmp|::compare_goal(@arena, @indexed_empty, goal_sub_nonneg, @mutable cmp_scratch);
+                    let res_no_guard_lifted: |cmp|::ComparisonOutcome = |cmp|::compare_goal(@arena, @indexed_empty, goal_lifted_rem_lt, @mutable cmp_scratch);
+                    assert_true(res_sub_nonneg.proved && res_sub_nonneg.rule == |cmp|::CMP_RULE_CORRELATED_SUBTRACT);
+                    assert_true(res_sub_pos.proved && res_sub_pos.rule == |cmp|::CMP_RULE_CORRELATED_SUBTRACT);
+                    assert_true(res_lifted.proved && res_lifted.rule == |cmp|::CMP_RULE_LIFTED_SCALAR_MATH);
+                    assert_true(!res_reversed.proved && !res_no_guard_nonneg.proved && !res_no_guard_lifted.proved);
+                    |ord|::release_facts(move indexed_pos);
+                    |ord|::release_facts(move indexed_empty);
+
+                    // 2. General math `0 <= embed(high) - embed(low)` from `low <= high` + fail-closed strict/reversed/carrier-mismatch twins.
+                    let low_val: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 3u32, u64_ty);
+                    let high_val: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 4u32, u64_ty);
+                    let narrow_val: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 5u32, u32_ty);
+                    let low_math: u32 = |sa|::symbolic_arena_intern_math_embed(@mutable arena, low_val);
+                    let high_math: u32 = |sa|::symbolic_arena_intern_math_embed(@mutable arena, high_val);
+                    let narrow_math: u32 = |sa|::symbolic_arena_intern_math_embed(@mutable arena, narrow_val);
+                    let diff_high_low: u32 = |sa|::symbolic_arena_intern_math_binary(@mutable arena, |st|::MATH_KIND_SUBTRACT, high_math, low_math);
+                    let diff_low_high: u32 = |sa|::symbolic_arena_intern_math_binary(@mutable arena, |st|::MATH_KIND_SUBTRACT, low_math, high_math);
+                    let diff_cross: u32 = |sa|::symbolic_arena_intern_math_binary(@mutable arena, |st|::MATH_KIND_SUBTRACT, high_math, narrow_math);
+
+                    let premise_le: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, low_val, high_val);
+                    let goal_diff_le: u32 = |sa|::symbolic_arena_intern_math_relation(
+                        @mutable arena,
+                        |sa|::PROP_NODE_MATH_LESS_OR_EQUAL,
+                        zero_math,
+                        diff_high_low
+                    );
+                    let goal_diff_lt: u32 = |sa|::symbolic_arena_intern_math_relation(@mutable arena, |sa|::PROP_NODE_MATH_LESS_THAN, zero_math, diff_high_low);
+                    let goal_diff_rev: u32 = |sa|::symbolic_arena_intern_math_relation(
+                        @mutable arena,
+                        |sa|::PROP_NODE_MATH_LESS_OR_EQUAL,
+                        zero_math,
+                        diff_low_high
+                    );
+                    let goal_diff_cross: u32 = |sa|::symbolic_arena_intern_math_relation(
+                        @mutable arena,
+                        |sa|::PROP_NODE_MATH_LESS_OR_EQUAL,
+                        zero_math,
+                        diff_cross
+                    );
+
+                    let le_rows: [|ord|::OrderFactRow; 1] = [|ord|::OrderFactRow { prop_id: premise_le, source_id: 2u32, is_axiom: false }];
+                    let indexed_le: |ord|::IndexedFacts = |ord|::indexed_facts(@arena, @le_rows[..]);
+                    let ord_le: |ord|::OrderProofOutcome = |ord|::prove_order_goal(@arena, @indexed_le, goal_diff_le, @mutable cmp_scratch.order_scratch);
+                    let ord_lt_bad: |ord|::OrderProofOutcome = |ord|::prove_order_goal(@arena, @indexed_le, goal_diff_lt, @mutable cmp_scratch.order_scratch);
+                    let ord_rev_bad: |ord|::OrderProofOutcome = |ord|::prove_order_goal(@arena, @indexed_le, goal_diff_rev, @mutable cmp_scratch.order_scratch);
+                    let cmp_cross_bad: |cmp|::ComparisonOutcome = |cmp|::compare_goal(@arena, @indexed_le, goal_diff_cross, @mutable cmp_scratch);
+                    assert_true(ord_le.proved && ord_le.rule == |ord|::ORDER_RULE_CORRELATED_SUBTRACT);
+                    assert_true(!ord_lt_bad.proved && !ord_rev_bad.proved && !cmp_cross_bad.proved);
+                    |ord|::release_facts(move indexed_le);
+
+                    // 3. Signed remainder: `0 <= dividend && 0 < divisor => dividend % divisor < divisor` and `<= dividend`.
+                    // Fail closed when `dividend` lacks a non-negative lower bound (e.g. `-5 % 3 == -2 > -5`).
+                    let signed_dividend: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 6u32, i64_ty);
+                    let signed_divisor: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 7u32, i64_ty);
+                    let zero_i64: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, i64_int, 0u64, false);
+                    let signed_rem: u32 = |sa|::symbolic_arena_intern_scalar_binary(
+                        @mutable arena,
+                        |st|::SCALAR_KIND_EXACT_REMAINDER,
+                        signed_dividend,
+                        signed_divisor,
+                        i64_int
+                    );
+                    let s_div_pos: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_THAN, zero_i64, signed_divisor);
+                    let s_num_nonneg: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+                        @mutable arena,
+                        |sa|::PROP_NODE_LESS_OR_EQUAL,
+                        zero_i64,
+                        signed_dividend
+                    );
+                    let s_goal_lt_div: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_THAN, signed_rem, signed_divisor);
+                    let s_goal_le_num: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+                        @mutable arena,
+                        |sa|::PROP_NODE_LESS_OR_EQUAL,
+                        signed_rem,
+                        signed_dividend
+                    );
+                    let s_div_math: u32 = |sa|::symbolic_arena_intern_math_embed(@mutable arena, signed_divisor);
+                    let s_rem_math: u32 = |sa|::symbolic_arena_intern_math_embed(@mutable arena, signed_rem);
+                    let s_diff_div_rem: u32 = |sa|::symbolic_arena_intern_math_binary(@mutable arena, |st|::MATH_KIND_SUBTRACT, s_div_math, s_rem_math);
+                    let s_goal_sub_nonneg: u32 = |sa|::symbolic_arena_intern_math_relation(
+                        @mutable arena,
+                        |sa|::PROP_NODE_MATH_LESS_OR_EQUAL,
+                        zero_math,
+                        s_diff_div_rem
+                    );
+
+                    let signed_both_rows: [|ord|::OrderFactRow; 2] = [
+                        |ord|::OrderFactRow { prop_id: s_div_pos, source_id: 3u32, is_axiom: false },
+                        |ord|::OrderFactRow { prop_id: s_num_nonneg, source_id: 4u32, is_axiom: false }
+                    ];
+                    let signed_div_only_rows: [|ord|::OrderFactRow; 1] = [|ord|::OrderFactRow { prop_id: s_div_pos, source_id: 3u32, is_axiom: false }];
+                    let indexed_signed_both: |ord|::IndexedFacts = |ord|::indexed_facts(@arena, @signed_both_rows[..]);
+                    let indexed_signed_div_only: |ord|::IndexedFacts = |ord|::indexed_facts(@arena, @signed_div_only_rows[..]);
+
+                    assert_true(|cmp|::compare_goal(@arena, @indexed_signed_both, s_goal_lt_div, @mutable cmp_scratch).proved);
+                    assert_true(|cmp|::compare_goal(@arena, @indexed_signed_both, s_goal_le_num, @mutable cmp_scratch).proved);
+                    assert_true(|cmp|::compare_goal(@arena, @indexed_signed_both, s_goal_sub_nonneg, @mutable cmp_scratch).proved);
+                    assert_true(!|cmp|::compare_goal(@arena, @indexed_signed_div_only, s_goal_lt_div, @mutable cmp_scratch).proved);
+                    assert_true(!|cmp|::compare_goal(@arena, @indexed_signed_div_only, s_goal_le_num, @mutable cmp_scratch).proved);
+                    assert_true(!|cmp|::compare_goal(@arena, @indexed_signed_div_only, s_goal_sub_nonneg, @mutable cmp_scratch).proved);
+                    |ord|::release_facts(move indexed_signed_both);
+                    |ord|::release_facts(move indexed_signed_div_only);
+
+                    |cmp|::comparison_scratch_release(move cmp_scratch);
+                    |sa|::symbolic_arena_release(move arena);
+                }
+            };
+        }
+    };
+}
