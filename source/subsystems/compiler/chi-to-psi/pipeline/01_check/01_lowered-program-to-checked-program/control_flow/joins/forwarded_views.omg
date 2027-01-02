@@ -303,7 +303,7 @@ public machine solve_forwarded_view_roots_worklist(
                         |dynamic_buffer|::CreateOutcome::Ok { buffer as work_init } -> {
                             mutable in_q: |dynamic_buffer|::DynamicBuffer<u8> = move in_q_init;
                             mutable work: |dynamic_buffer|::DynamicBuffer<u32> = move work_init;
-                            let resized: bool8 = |dynamic_buffer|::resize_fill_in_place::<u8>(@mutable in_q, place_count, 0u8);
+                            let resized: bool8 = |dynamic_buffer|::resize_zeroed_in_place::<u8>(@mutable in_q, place_count);
                             let seeded: bool8 = resized && seed_worklist(@$roots, @mutable in_q, @mutable work, 0u64);
                             let budget: u64 = place_count *| 4u64 +| dep_edges.length +| 16u64;
                             let solved: bool8 = seeded && worklist_loop(roots, dep_edges, @mutable in_q, @mutable work, budget);

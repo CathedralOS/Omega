@@ -1551,19 +1551,31 @@ machine push_scope_prop_members(
     outcome
 }
 
+const SCALAR_UNARY_KIND_MASK: u64 = (1u64 << (|st|::SCALAR_KIND_BOOLEAN_NOT as u64)) | (1u64 << (|st|::SCALAR_KIND_INTEGER_BITWISE_NOT as u64)) | (1u64 << (|st|::SCALAR_KIND_INTEGER_WIDEN as u64)) | (1u64 << (|st|::SCALAR_KIND_INTEGER_EXACT_CAST as u64)) | (1u64 << (|st|::SCALAR_KIND_IEEE_FLOAT_BITS as u64));
+
+const SCALAR_BINARY_KIND_MASK: u64 = (1u64 << (|st|::SCALAR_KIND_BOOLEAN_EQUAL as u64)) | (1u64 << (|st|::SCALAR_KIND_INTEGER_EQUAL as u64)) | (1u64 << (|st|::SCALAR_KIND_INTEGER_LESS_THAN as u64)) | (1u64 << (|st|::SCALAR_KIND_INTEGER_LESS_OR_EQUAL as u64)) | (1u64 << (|st|::SCALAR_KIND_INTEGER_BITWISE_AND as u64)) | (1u64 << (|st|::SCALAR_KIND_INTEGER_BITWISE_OR as u64)) | (1u64 << (|st|::SCALAR_KIND_INTEGER_BITWISE_XOR as u64)) | (1u64 << (|st|::SCALAR_KIND_WRAPPING_SHIFT_LEFT as u64)) | (1u64 << (|st|::SCALAR_KIND_WRAPPING_SHIFT_RIGHT as u64)) | (1u64 << (|st|::SCALAR_KIND_EXACT_SHIFT_LEFT as u64)) | (1u64 << (|st|::SCALAR_KIND_EXACT_SHIFT_RIGHT as u64)) | (1u64 << (|st|::SCALAR_KIND_EXACT_ADD as u64)) | (1u64 << (|st|::SCALAR_KIND_EXACT_SUBTRACT as u64)) | (1u64 << (|st|::SCALAR_KIND_EXACT_MULTIPLY as u64)) | (1u64 << (|st|::SCALAR_KIND_EXACT_DIVIDE as u64)) | (1u64 << (|st|::SCALAR_KIND_EXACT_REMAINDER as u64)) | (1u64 << (|st|::SCALAR_KIND_WRAPPING_ADD as u64)) | (1u64 << (|st|::SCALAR_KIND_SATURATING_ADD as u64)) | (1u64 << (|st|::SCALAR_KIND_WRAPPING_SUBTRACT as u64)) | (1u64 << (|st|::SCALAR_KIND_SATURATING_SUBTRACT as u64)) | (1u64 << (|st|::SCALAR_KIND_WRAPPING_MULTIPLY as u64)) | (1u64 << (|st|::SCALAR_KIND_SATURATING_MULTIPLY as u64)) | (1u64 << (|st|::SCALAR_KIND_WRAPPING_DIVIDE as u64)) | (1u64 << (|st|::SCALAR_KIND_SATURATING_DIVIDE as u64)) | (1u64 << (|st|::SCALAR_KIND_WRAPPING_REMAINDER as u64)) | (1u64 << (|st|::SCALAR_KIND_SATURATING_REMAINDER as u64));
+
+const SCALAR_COMPOUND_KIND_MASK: u64 = SCALAR_UNARY_KIND_MASK | SCALAR_BINARY_KIND_MASK | (1u64 << (|st|::SCALAR_KIND_STRUCTURAL_READ as u64));
+
+const SCALAR_SPECIAL_KIND_MASK: u64 = SCALAR_COMPOUND_KIND_MASK | (1u64 << (|st|::SCALAR_KIND_INTEGER as u64)) | (1u64 << (|st|::SCALAR_KIND_BOOLEAN as u64));
+
+const SCALAR_COMMUTATIVE_KIND_MASK: u64 = (1u64 << (|st|::SCALAR_KIND_EXACT_ADD as u64)) | (1u64 << (|st|::SCALAR_KIND_WRAPPING_ADD as u64)) | (1u64 << (|st|::SCALAR_KIND_SATURATING_ADD as u64)) | (1u64 << (|st|::SCALAR_KIND_EXACT_MULTIPLY as u64)) | (1u64 << (|st|::SCALAR_KIND_WRAPPING_MULTIPLY as u64)) | (1u64 << (|st|::SCALAR_KIND_SATURATING_MULTIPLY as u64)) | (1u64 << (|st|::SCALAR_KIND_INTEGER_EQUAL as u64)) | (1u64 << (|st|::SCALAR_KIND_BOOLEAN_EQUAL as u64)) | (1u64 << (|st|::SCALAR_KIND_INTEGER_BITWISE_AND as u64)) | (1u64 << (|st|::SCALAR_KIND_INTEGER_BITWISE_OR as u64)) | (1u64 << (|st|::SCALAR_KIND_INTEGER_BITWISE_XOR as u64));
+
+machine scalar_kind_in_mask(
+    kind: u8,
+    mask: u64
+) -> bool8
+    reaches none
+{
+    kind < 64u8 && ((mask >>(kind as u64)) & 1u64) != 0u64
+}
+
 machine is_binary_scalar_for_scope(
     kind: u8
 ) -> bool8
     reaches none
 {
-    kind == |st|::SCALAR_KIND_BOOLEAN_EQUAL || kind == |st|::SCALAR_KIND_INTEGER_EQUAL || kind == |st|::SCALAR_KIND_INTEGER_LESS_THAN || kind == |st|::SCALAR_KIND_INTEGER_LESS_OR_EQUAL
-        || kind == |st|::SCALAR_KIND_INTEGER_BITWISE_AND || kind == |st|::SCALAR_KIND_INTEGER_BITWISE_OR || kind == |st|::SCALAR_KIND_INTEGER_BITWISE_XOR
-        || kind == |st|::SCALAR_KIND_WRAPPING_SHIFT_LEFT || kind == |st|::SCALAR_KIND_WRAPPING_SHIFT_RIGHT || kind == |st|::SCALAR_KIND_EXACT_SHIFT_LEFT
-        || kind == |st|::SCALAR_KIND_EXACT_SHIFT_RIGHT || kind == |st|::SCALAR_KIND_EXACT_ADD || kind == |st|::SCALAR_KIND_EXACT_SUBTRACT || kind == |st|::SCALAR_KIND_EXACT_MULTIPLY
-        || kind == |st|::SCALAR_KIND_EXACT_DIVIDE || kind == |st|::SCALAR_KIND_EXACT_REMAINDER || kind == |st|::SCALAR_KIND_WRAPPING_ADD || kind == |st|::SCALAR_KIND_SATURATING_ADD
-        || kind == |st|::SCALAR_KIND_WRAPPING_SUBTRACT || kind == |st|::SCALAR_KIND_SATURATING_SUBTRACT || kind == |st|::SCALAR_KIND_WRAPPING_MULTIPLY
-        || kind == |st|::SCALAR_KIND_SATURATING_MULTIPLY || kind == |st|::SCALAR_KIND_WRAPPING_DIVIDE || kind == |st|::SCALAR_KIND_SATURATING_DIVIDE
-        || kind == |st|::SCALAR_KIND_WRAPPING_REMAINDER || kind == |st|::SCALAR_KIND_SATURATING_REMAINDER
+    scalar_kind_in_mask(kind, SCALAR_BINARY_KIND_MASK)
 }
 
 machine is_unary_scalar_for_scope(
@@ -1571,8 +1583,23 @@ machine is_unary_scalar_for_scope(
 ) -> bool8
     reaches none
 {
-    kind == |st|::SCALAR_KIND_BOOLEAN_NOT || kind == |st|::SCALAR_KIND_INTEGER_BITWISE_NOT || kind == |st|::SCALAR_KIND_INTEGER_WIDEN || kind == |st|::SCALAR_KIND_INTEGER_EXACT_CAST
-        || kind == |st|::SCALAR_KIND_IEEE_FLOAT_BITS
+    scalar_kind_in_mask(kind, SCALAR_UNARY_KIND_MASK)
+}
+
+machine join_scalar_kind_is_compound(
+    kind: u8
+) -> bool8
+    reaches none
+{
+    scalar_kind_in_mask(kind, SCALAR_COMPOUND_KIND_MASK)
+}
+
+machine join_scalar_kind_is_special(
+    kind: u8
+) -> bool8
+    reaches none
+{
+    scalar_kind_in_mask(kind, SCALAR_SPECIAL_KIND_MASK)
 }
 
 machine join_is_other_valid_prop(
@@ -4802,7 +4829,9 @@ machine prepare_term(
     reaches |virtual_memory|::OsPageMemory
 {
     let empty: JoinTermEntry = JoinTermEntry { epoch: defs.epoch, truths: 0u8, first: 0u64, last: 0u64 };
-    let ready: bool8 = index < defs.entries.length || |dynamic_buffer|::resize_fill_in_place::<JoinTermEntry>(@mutable defs.entries, index +| 1u64, empty);
+    // Zero-initialized fresh slots have `epoch == 0u32 != defs.epoch`, leaving
+    // sparse gaps untouched on demand-zeroed pages and avoiding `fill_slice_step`.
+    let ready: bool8 = index < defs.entries.length || |dynamic_buffer|::resize_zeroed_in_place::<JoinTermEntry>(@mutable defs.entries, index +| 1u64);
     let entries: @mutable [JoinTermEntry] = |dynamic_buffer|::as_mut_slice::<JoinTermEntry>(@mutable defs.entries);
     match index < entries.length && entries[index].epoch != defs.epoch {
         true -> {
@@ -6473,12 +6502,16 @@ data JoinCompoundNode [copy] {
     b_term: u32;
     a_idx: u32;
     b_idx: u32;
+    a_lit_key: u32;
+    b_lit_key: u32;
     aux: u32;
     flags: u16;
     kind: u8;
     type_tag: u8;
     is_binary: bool8;
     is_commutative: bool8;
+    a_is_lit: bool8;
+    b_is_lit: bool8;
 }
 
 data JoinRelState [linear] {
@@ -7081,52 +7114,52 @@ machine join_ingest_atoms_into_rels(
                 false -> {
                     let atom_pid: u32 = atoms_ro[cursor];
                     let pl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, atom_pid);
-                    let mrow_ok: bool8 = match pl.found && (pl.node.kind == |sa|::PROP_NODE_MATH_EQUAL || pl.node.kind == |sa|::PROP_NODE_MATH_LESS_THAN
-                            || pl.node.kind == |sa|::PROP_NODE_MATH_LESS_OR_EQUAL) {
-                        true ->
-                            |dynamic_buffer|::push_in_place::<|ridx|::JoinMathRelRow>(
-                                @mutable state.am_idx.math_rel_rows,
-                                |ridx|::JoinMathRelRow {
-                                    prop_kind: pl.node.kind,
-                                    left_math: pl.node.a,
-                                    right_math: pl.node.b
-                                }
-                            ),
-                        false -> true
-                    };
-                    let ok: bool8 = mrow_ok && match pl.found {
+                    let ok: bool8 = match pl.found {
                         false -> true,
                         true -> {
                             let node: |sa|::PropositionNode = pl.node;
-                            match node.kind == |sa|::PROP_NODE_FALSEHOOD {
+                            match node.kind == |sa|::PROP_NODE_EQUAL {
                                 true -> {
-                                    state.has_contradiction = true;
-                                    true
+                                    let sl_a: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, node.a);
+                                    let sl_b: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, node.b);
+                                    let a_is_bool: bool8 = sl_a.found && sl_a.node.kind == |st|::SCALAR_KIND_BOOLEAN;
+                                    let b_is_bool: bool8 = sl_b.found && sl_b.node.kind == |st|::SCALAR_KIND_BOOLEAN;
+                                    let lb: JoinBoolLitLookup = JoinBoolLitLookup {
+                                        found: a_is_bool,
+                                        value: a_is_bool && sl_a.node.flags != 0u16
+                                    };
+                                    let rb: JoinBoolLitLookup = JoinBoolLitLookup {
+                                        found: b_is_bool,
+                                        value: b_is_bool && sl_b.node.flags != 0u16
+                                    };
+                                    let int_conflict: bool8 = match sl_a.found && sl_b.found && sl_a.node.kind == |st|::SCALAR_KIND_INTEGER && sl_b.node.kind == |st|::SCALAR_KIND_INTEGER {
+                                        false -> false,
+                                        true -> {
+                                            let a_mag: u64 = (sl_a.node.b as u64) | ((sl_a.node.aux as u64) << 32u64);
+                                            let a_neg: bool8 = sl_a.node.flags != 0u16 && a_mag != 0u64;
+                                            let b_mag: u64 = (sl_b.node.b as u64) | ((sl_b.node.aux as u64) << 32u64);
+                                            let b_neg: bool8 = sl_b.node.flags != 0u16 && b_mag != 0u64;
+                                            join_compare_signed_int(a_neg, a_mag, b_neg, b_mag) != JOIN_CMP_EQ
+                                        }
+                                    };
+                                    match (a_is_bool && b_is_bool && lb.value != rb.value) || int_conflict {
+                                        true -> {
+                                            state.has_contradiction = true;
+                                        },
+                                        false -> {}
+                                    };
+                                    join_collect_equality(@mutable state.defs, @mutable state.bools, node.a, node.b, lb, rb) && join_push_rel(
+                                        @mutable state.rels,
+                                        @mutable state.nodes,
+                                        @mutable state.node_ht,
+                                        JOIN_REL_EQ,
+                                        node.a,
+                                        node.b
+                                    )
                                 },
                                 false ->
-                                    match node.kind == |sa|::PROP_NODE_EQUAL {
-                                        true -> {
-                                            let lb: JoinBoolLitLookup = join_scalar_bool_literal(arena, node.a);
-                                            let rb: JoinBoolLitLookup = join_scalar_bool_literal(arena, node.b);
-                                            let li: JoinIntLitLookup = join_scalar_int_literal(arena, node.a);
-                                            let ri: JoinIntLitLookup = join_scalar_int_literal(arena, node.b);
-                                            let bool_conflict: bool8 = lb.found && rb.found && lb.value != rb.value;
-                                            let int_conflict: bool8 = li.found && ri.found && join_compare_signed_int(li.is_neg, li.mag, ri.is_neg, ri.mag) != JOIN_CMP_EQ;
-                                            match bool_conflict || int_conflict {
-                                                true -> {
-                                                    state.has_contradiction = true;
-                                                },
-                                                false -> {}
-                                            };
-                                            join_collect_equality(@mutable state.defs, @mutable state.bools, node.a, node.b, lb, rb) && join_push_rel(
-                                                @mutable state.rels,
-                                                @mutable state.nodes,
-                                                @mutable state.node_ht,
-                                                JOIN_REL_EQ,
-                                                node.a,
-                                                node.b
-                                            )
-                                        },
+                                    match node.kind == |sa|::PROP_NODE_LESS_OR_EQUAL {
+                                        true -> join_push_rel(@mutable state.rels, @mutable state.nodes, @mutable state.node_ht, JOIN_REL_LE, node.a, node.b),
                                         false ->
                                             match node.kind == |sa|::PROP_NODE_LESS_THAN {
                                                 true -> {
@@ -7139,53 +7172,35 @@ machine join_ingest_atoms_into_rels(
                                                     join_push_strict_pair(state, node.a, node.b)
                                                 },
                                                 false ->
-                                                    match node.kind == |sa|::PROP_NODE_LESS_OR_EQUAL {
-                                                        true ->
-                                                            join_push_rel(
-                                                                @mutable state.rels,
-                                                                @mutable state.nodes,
-                                                                @mutable state.node_ht,
-                                                                JOIN_REL_LE,
-                                                                node.a,
-                                                                node.b
-                                                            ),
-                                                        false ->
-                                                            match node.kind == |sa|::PROP_NODE_MATH_EQUAL {
-                                                                true -> {
+                                                    match node.kind == |sa|::PROP_NODE_MATH_EQUAL || node.kind == |sa|::PROP_NODE_MATH_LESS_THAN
+                                                            || node.kind == |sa|::PROP_NODE_MATH_LESS_OR_EQUAL {
+                                                        true -> {
+                                                            let mrow_ok: bool8 = |dynamic_buffer|::push_in_place::<|ridx|::JoinMathRelRow>(
+                                                                @mutable state.am_idx.math_rel_rows,
+                                                                |ridx|::JoinMathRelRow { prop_kind: node.kind, left_math: node.a, right_math: node.b }
+                                                            );
+                                                            match !mrow_ok {
+                                                                true -> false,
+                                                                false -> {
                                                                     let sa_id: u32 = join_unwrap_math_embed(arena, node.a);
                                                                     let sb_id: u32 = join_unwrap_math_embed(arena, node.b);
                                                                     match sa_id != |sa|::SYMBOLIC_NONE && sb_id != |sa|::SYMBOLIC_NONE {
+                                                                        false -> true,
                                                                         true ->
-                                                                            join_push_rel(
-                                                                                @mutable state.rels,
-                                                                                @mutable state.nodes,
-                                                                                @mutable state.node_ht,
-                                                                                JOIN_REL_EQ,
-                                                                                sa_id,
-                                                                                sb_id
-                                                                            ),
-                                                                        false -> true
-                                                                    }
-                                                                },
-                                                                false ->
-                                                                    match node.kind == |sa|::PROP_NODE_MATH_LESS_THAN {
-                                                                        true -> {
-                                                                            let sa_id: u32 = join_unwrap_math_embed(arena, node.a);
-                                                                            let sb_id: u32 = join_unwrap_math_embed(arena, node.b);
-                                                                            match sa_id != |sa|::SYMBOLIC_NONE && sb_id != |sa|::SYMBOLIC_NONE {
-                                                                                true -> {
-                                                                                    join_push_strict_pair(state, sa_id, sb_id)
-                                                                                },
-                                                                                false -> true
-                                                                            }
-                                                                        },
-                                                                        false ->
-                                                                            match node.kind == |sa|::PROP_NODE_MATH_LESS_OR_EQUAL {
-                                                                                true -> {
-                                                                                    let sa_id: u32 = join_unwrap_math_embed(arena, node.a);
-                                                                                    let sb_id: u32 = join_unwrap_math_embed(arena, node.b);
-                                                                                    match sa_id != |sa|::SYMBOLIC_NONE && sb_id != |sa|::SYMBOLIC_NONE {
-                                                                                        true ->
+                                                                            match node.kind == |sa|::PROP_NODE_MATH_EQUAL {
+                                                                                true ->
+                                                                                    join_push_rel(
+                                                                                        @mutable state.rels,
+                                                                                        @mutable state.nodes,
+                                                                                        @mutable state.node_ht,
+                                                                                        JOIN_REL_EQ,
+                                                                                        sa_id,
+                                                                                        sb_id
+                                                                                    ),
+                                                                                false ->
+                                                                                    match node.kind == |sa|::PROP_NODE_MATH_LESS_THAN {
+                                                                                        true -> join_push_strict_pair(state, sa_id, sb_id),
+                                                                                        false ->
                                                                                             join_push_rel(
                                                                                                 @mutable state.rels,
                                                                                                 @mutable state.nodes,
@@ -7193,33 +7208,39 @@ machine join_ingest_atoms_into_rels(
                                                                                                 JOIN_REL_LE,
                                                                                                 sa_id,
                                                                                                 sb_id
-                                                                                            ),
-                                                                                        false -> true
-                                                                                    }
-                                                                                },
-                                                                                false ->
-                                                                                    match node.kind == |sa|::PROP_NODE_DISJUNCTION {
-                                                                                        true -> {
-                                                                                            let tri: JoinTrichotomyNeLookup = join_match_trichotomy_ne(
-                                                                                                arena,
-                                                                                                node
-                                                                                            );
-                                                                                            match tri.found {
-                                                                                                true ->
-                                                                                                    join_push_rel(
-                                                                                                        @mutable state.rels,
-                                                                                                        @mutable state.nodes,
-                                                                                                        @mutable state.node_ht,
-                                                                                                        JOIN_REL_NE,
-                                                                                                        tri.left_term,
-                                                                                                        tri.right_term
-                                                                                                    ),
-                                                                                                false -> true
-                                                                                            }
-                                                                                        },
-                                                                                        false -> true
+                                                                                            )
                                                                                     }
                                                                             }
+                                                                    }
+                                                                }
+                                                            }
+                                                        },
+                                                        false ->
+                                                            match node.kind == |sa|::PROP_NODE_DISJUNCTION {
+                                                                true -> {
+                                                                    let tri: JoinTrichotomyNeLookup = join_match_trichotomy_ne(arena, node);
+                                                                    match tri.found {
+                                                                        true ->
+                                                                            |dynamic_buffer|::push_in_place::<u32>(@mutable state.am_idx.tri_atoms, atom_pid)
+                                                                                && join_push_rel(
+                                                                                @mutable state.rels,
+                                                                                @mutable state.nodes,
+                                                                                @mutable state.node_ht,
+                                                                                JOIN_REL_NE,
+                                                                                tri.left_term,
+                                                                                tri.right_term
+                                                                            ),
+                                                                        false ->
+                                                                            |dynamic_buffer|::push_in_place::<u32>(@mutable state.am_idx.disj_atoms, atom_pid)
+                                                                    }
+                                                                },
+                                                                false ->
+                                                                    match node.kind == |sa|::PROP_NODE_FALSEHOOD {
+                                                                        true -> {
+                                                                            state.has_contradiction = true;
+                                                                            true
+                                                                        },
+                                                                        false -> true
                                                                     }
                                                             }
                                                     }
@@ -7587,12 +7608,14 @@ machine join_ingest_structural_node_edges(
 
 // One-based links let zero denote an empty list. Order edges are keyed
 // by source node, disequalities by either endpoint's equality component.
+// Generation `epoch` replaces O(|nodes|) per-state zeroing of `heads`.
 data JoinEdgeHeads [copy] {
     order: u64;
     different: u64;
     literal: u32;
     // One-based so that a zeroed head has no literal.
     rank: u32;
+    epoch: u32;
 }
 data JoinEdgeLink [copy] {
     row: u64;
@@ -7602,6 +7625,8 @@ data JoinEdgeLink [copy] {
 data JoinEdgeIndex [linear] {
     heads: |dynamic_buffer|::DynamicBuffer<JoinEdgeHeads>;
     links: |dynamic_buffer|::DynamicBuffer<JoinEdgeLink>;
+    epoch: u32;
+    shared_idx: u64;
 }
 data JoinEdgeIndexOutcome {
     case Ok(scratch: JoinEdgeIndex);
@@ -7624,7 +7649,12 @@ machine join_edge_index_create(
                 },
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as links } ->
                     JoinEdgeIndexOutcome::Ok {
-                        scratch: JoinEdgeIndex { heads: move heads, links: move links }
+                        scratch: JoinEdgeIndex {
+                            heads: move heads,
+                            links: move links,
+                            epoch: 1u32,
+                            shared_idx: 0u64
+                        }
                     }
             }
     };
@@ -7636,7 +7666,7 @@ machine join_edge_index_release(
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    let { heads, links } = move scratch;
+    let { heads, links, epoch as _, shared_idx as _ } = move scratch;
     |dynamic_buffer|::release::<JoinEdgeLink>(move links);
     |dynamic_buffer|::release::<JoinEdgeHeads>(move heads);
 }
@@ -7649,10 +7679,20 @@ machine link_join_edge(
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
+    let epoch: u32 = index.epoch;
     let heads: @mutable [JoinEdgeHeads] = |dynamic_buffer|::as_mut_slice::<JoinEdgeHeads>(@mutable index.heads);
     let result: bool8 = match node >= heads.length {
         true -> false,
         false -> {
+            match heads[node].epoch != epoch {
+                true -> {
+                    heads[node].order = 0u64;
+                    heads[node].different = 0u64;
+                    heads[node].rank = 0u32;
+                    heads[node].epoch = epoch;
+                },
+                false -> {}
+            };
             let prior: u64 = match different {
                 true -> heads[node].different,
                 false -> heads[node].order
@@ -7700,7 +7740,7 @@ machine mark_join_unsigned(
     reaches |virtual_memory|::OsPageMemory
 {
     let word: u64 = (node as u64) >> 5u64;
-    let ready: bool8 = word < words.length || |dynamic_buffer|::resize_fill_in_place::<u32>(words, word + 1u64, 0u32);
+    let ready: bool8 = word < words.length || |dynamic_buffer|::resize_zeroed_in_place::<u32>(words, word + 1u64);
     let bits: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(words);
     let result: bool8 = match ready && word < bits.length {
         true -> {
@@ -7842,6 +7882,8 @@ machine index_literals(
     heads: @mutable [JoinEdgeHeads],
     literals: @[|ridx|::JoinConstNodeRow],
     unsigned_nodes: @[u32],
+    shared: u64,
+    epoch: u32,
     remaining: u64
 ) -> bool8
     requires remaining <= literals.length
@@ -7849,13 +7891,13 @@ machine index_literals(
     reaches none
 {
     let result: bool8 = match {
-        literals.length >= heads.length || literals.length >(NO_ROW_U32 as u64) -> false,
-        remaining == 0u64 -> drain_literals(heads, literals, unsigned_nodes, literals.length),
+        shared >= heads.length || literals.length > shared || literals.length >(NO_ROW_U32 as u64) -> false,
+        remaining == 0u64 -> drain_literals(heads, literals, unsigned_nodes, shared, epoch, literals.length),
         _ -> {
             let root: u64 = remaining - 1u64;
             heads[root].literal = clamp_u64_to_u32(root);
             match sift_literals(heads, literals, root, literals.length, literals.length) {
-                true -> index_literals(heads, literals, unsigned_nodes, root),
+                true -> index_literals(heads, literals, unsigned_nodes, shared, epoch, root),
                 false -> false
             }
         }
@@ -7867,9 +7909,11 @@ machine drain_literals(
     heads: @mutable [JoinEdgeHeads],
     literals: @[|ridx|::JoinConstNodeRow],
     unsigned_nodes: @[u32],
+    shared: u64,
+    epoch: u32,
     count: u64
 ) -> bool8
-    requires count <= literals.length && literals.length < heads.length
+    requires count <= literals.length && shared < heads.length && literals.length <= shared
     terminates by count
     reaches none
 {
@@ -7884,19 +7928,37 @@ machine drain_literals(
                 false -> false,
                 true -> {
                     let node: u64 = literals[largest as u64].node_idx as u64;
-                    let shared: u64 = heads.length - 1u64;
                     match node < shared {
                         false -> false,
                         true -> {
-                            heads[node].rank = clamp_u64_to_u32(count);
-                            match join_unsigned_member(unsigned_nodes, node) {
+                            match heads[node].epoch != epoch {
                                 true -> {
-                                    heads[shared].rank = clamp_u64_to_u32(count);
+                                    heads[node].order = 0u64;
+                                    heads[node].different = 0u64;
+                                    heads[node].rank = clamp_u64_to_u32(count);
+                                    heads[node].epoch = epoch;
                                 },
+                                false -> {
+                                    heads[node].rank = clamp_u64_to_u32(count);
+                                }
+                            };
+                            match join_unsigned_member(unsigned_nodes, node) {
+                                true ->
+                                    match heads[shared].epoch != epoch {
+                                        true -> {
+                                            heads[shared].order = 0u64;
+                                            heads[shared].different = 0u64;
+                                            heads[shared].rank = clamp_u64_to_u32(count);
+                                            heads[shared].epoch = epoch;
+                                        },
+                                        false -> {
+                                            heads[shared].rank = clamp_u64_to_u32(count);
+                                        }
+                                    },
                                 false -> {}
                             };
                             match sift_literals(heads, literals, 0u64, last, last) {
-                                true -> drain_literals(heads, literals, unsigned_nodes, last),
+                                true -> drain_literals(heads, literals, unsigned_nodes, shared, epoch, last),
                                 false -> false
                             }
                         }
@@ -7913,13 +7975,26 @@ machine build_join_edges(
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
-    |dynamic_buffer|::clear::<JoinEdgeHeads>(@mutable state.edges.heads);
     |dynamic_buffer|::clear::<JoinEdgeLink>(@mutable state.edges.links);
-    // The last head groups the outgoing masks for a shared unsigned promotion.
-    |dynamic_buffer|::resize_zeroed_in_place::<JoinEdgeHeads>(@mutable state.edges.heads, state.nodes.length +| 1u64) && index_literals(
+    match state.edges.epoch >= 4294967294u32 {
+        true -> {
+            |dynamic_buffer|::clear::<JoinEdgeHeads>(@mutable state.edges.heads);
+            state.edges.epoch = 1u32;
+        },
+        false -> {
+            state.edges.epoch = state.edges.epoch + 1u32;
+        }
+    };
+    let shared: u64 = state.nodes.length;
+    state.edges.shared_idx = shared;
+    let epoch: u32 = state.edges.epoch;
+    // The head at `shared` groups the outgoing masks for a shared unsigned promotion.
+    |dynamic_buffer|::ensure_len_zeroed_in_place::<JoinEdgeHeads>(@mutable state.edges.heads, shared +| 1u64) && index_literals(
         |dynamic_buffer|::as_mut_slice::<JoinEdgeHeads>(@mutable state.edges.heads),
         |dynamic_buffer|::as_slice::<|ridx|::JoinConstNodeRow>(@state.const_lits),
         |dynamic_buffer|::as_slice::<u32>(@state.unsigned_nodes),
+        shared,
+        epoch,
         state.const_lits.length
     ) && index_join_edges(
         @mutable state.edges,
@@ -8156,17 +8231,18 @@ machine schedule_join_node(
 {
     let heads: @[JoinEdgeHeads] = |dynamic_buffer|::as_slice::<JoinEdgeHeads>(@edges.heads);
     // Query-only literal nodes participate in constant relaxation only.
-    match node < heads.length && node +| 1u64 < heads.length {
+    match node < edges.shared_idx && node < heads.length && heads[node].epoch == edges.epoch {
         true -> {
-            match heads[node].rank > 0u32 {
+            let h: JoinEdgeHeads = heads[node];
+            match h.rank > 0u32 {
                 true -> {
-                    record_join_rank(pending, heads[node].rank, level);
+                    record_join_rank(pending, h.rank, level);
                 },
                 false -> {}
             };
-            match heads[node].order != 0u64 {
+            match h.order != 0u64 {
                 true -> {
-                    schedule_join_edges(|dynamic_buffer|::as_slice::<JoinEdgeLink>(@edges.links), heads[node].order, pending, edges.links.length);
+                    schedule_join_edges(|dynamic_buffer|::as_slice::<JoinEdgeLink>(@edges.links), h.order, pending, edges.links.length);
                 },
                 false -> {}
             };
@@ -8176,25 +8252,26 @@ machine schedule_join_node(
 }
 
 // Reachability over `(nodes, rels)` from `start_term`:
-// `reach[idx]`: `0 = unreached`, `1 = reached via <=`, `2 = reached via <`.
+// `reach[idx]`: low 2 bits encode `0 = unreached`, `1 = reached via <=`, `2 = reached via <`;
+// upper 30 bits encode the u32 generation stamp (wraps once per 1.07 billion queries).
 // Also honors exact integer constant comparisons + discrete integer step `x < K => x <= K - 1`
 // and unsigned `0 <= u` automatically!
 machine join_level(
-    encoded: u8,
-    stamp: u8
+    encoded: u32,
+    stamp: u32
 ) -> u8
     reaches none
 {
-    let result: u8 = match (encoded & 252u8) == stamp {
-        true -> encoded & 3u8,
+    let result: u8 = match (encoded & 4294967292u32) == stamp {
+        true -> (encoded & 3u32) as u8,
         false -> 0u8
     };
     result
 }
 
 machine join_reached_level(
-    encoded: u8,
-    stamp: u8,
+    encoded: u32,
+    stamp: u32,
     unsigned_nodes: @[u32],
     node: u64,
     unsigned_level: u8
@@ -8210,14 +8287,14 @@ machine join_reached_level(
 }
 
 machine join_relax_rel_edges_step(
-    stamp: u8,
+    stamp: u32,
     unsigned_nodes: @[u32],
     unsigned_level: u8,
     edges: @JoinEdgeIndex,
     pending: @mutable [u64],
     rels: @[JoinRelRow],
     cursor: u64,
-    reach: @mutable [u8]
+    reach: @mutable [u32]
 )
     requires cursor <= rels.length
     terminates by rels.length - cursor
@@ -8252,13 +8329,13 @@ machine join_relax_rel_edges_step(
                     };
                     match forward > destination {
                         true -> {
-                            reach[right] = stamp | forward;
+                            reach[right] = stamp | (forward as u32);
                             schedule_join_node(edges, right, forward, pending);
                         },
                         false ->
                             match row.kind == JOIN_REL_EQ && destination > source {
                                 true -> {
-                                    reach[left] = stamp | destination;
+                                    reach[left] = stamp | (destination as u32);
                                     schedule_join_node(edges, left, destination, pending);
                                 },
                                 false -> {}
@@ -8291,10 +8368,22 @@ machine schedule_join_unsigned(
     reaches none
 {
     let heads: @[JoinEdgeHeads] = |dynamic_buffer|::as_slice::<JoinEdgeHeads>(@edges.heads);
-    match heads.length > 0u64 {
+    let shared: u64 = edges.shared_idx;
+    match shared < heads.length && heads[shared].epoch == edges.epoch {
         true -> {
-            record_join_rank(pending, heads[heads.length - 1u64].rank, level);
-            schedule_join_edges(|dynamic_buffer|::as_slice::<JoinEdgeLink>(@edges.links), heads[heads.length - 1u64].order, pending, edges.links.length);
+            let h: JoinEdgeHeads = heads[shared];
+            match h.rank > 0u32 {
+                true -> {
+                    record_join_rank(pending, h.rank, level);
+                },
+                false -> {}
+            };
+            match h.order != 0u64 {
+                true -> {
+                    schedule_join_edges(|dynamic_buffer|::as_slice::<JoinEdgeLink>(@edges.links), h.order, pending, edges.links.length);
+                },
+                false -> {}
+            };
         },
         false -> {}
     };
@@ -8310,11 +8399,11 @@ data JoinConstMinSummary [copy] {
 }
 
 machine include_join_literals(
-    stamp: u8,
+    stamp: u32,
     unsigned_nodes: @[u32],
     unsigned_level: u8,
     const_lits: @[|ridx|::JoinConstNodeRow],
-    reach: @[u8],
+    reach: @[u32],
     cursor: u64,
     acc: JoinConstMinSummary
 ) -> JoinConstMinSummary
@@ -8366,12 +8455,12 @@ machine include_join_literals(
 
 // Only the least literal at each reach level can improve a bound.
 machine include_join_rank(
-    stamp: u8,
+    stamp: u32,
     unsigned_nodes: @[u32],
     unsigned_level: u8,
     heads: @[JoinEdgeHeads],
     literals: @[|ridx|::JoinConstNodeRow],
-    reach: @[u8],
+    reach: @[u32],
     rank: u64,
     acc: JoinConstMinSummary
 ) -> JoinConstMinSummary
@@ -8411,7 +8500,7 @@ machine join_literal_level(
 // order. Their boundaries only move left. Visit each rank at most once
 // per level, plus the first excluded rank when the minimum changes.
 machine promote_join_suffix(
-    stamp: u8,
+    stamp: u32,
     unsigned_nodes: @[u32],
     unsigned_level: u8,
     edges: @JoinEdgeIndex,
@@ -8420,7 +8509,7 @@ machine promote_join_suffix(
     mins: JoinConstMinSummary,
     end: u64,
     level: u8,
-    reach: @mutable [u8]
+    reach: @mutable [u32]
 ) -> u64
     terminates by end
     reaches none
@@ -8436,7 +8525,7 @@ machine promote_join_suffix(
                     let node: u64 = literals[index].node_idx as u64;
                     match node < reach.length && level > join_reached_level(reach[node], stamp, unsigned_nodes, node, unsigned_level) {
                         true -> {
-                            reach[node] = stamp | level;
+                            reach[node] = stamp | (level as u32);
                             schedule_join_node(edges, node, level, pending);
                         },
                         false -> {}
@@ -8453,13 +8542,13 @@ machine promote_join_suffix(
 }
 
 machine promote_join_extras(
-    stamp: u8,
+    stamp: u32,
     unsigned_nodes: @[u32],
     unsigned_level: u8,
     const_lits: @[|ridx|::JoinConstNodeRow],
     mins: JoinConstMinSummary,
     dst_pos: u64,
-    reach: @mutable [u8],
+    reach: @mutable [u32],
     changed: bool8
 ) -> bool8
     requires dst_pos <= const_lits.length
@@ -8477,7 +8566,7 @@ machine promote_join_extras(
                     let target_level: u8 = join_literal_level(mins, dst_lit);
                     match target_level > join_reached_level(reach[dst_idx], stamp, unsigned_nodes, dst_idx, unsigned_level) {
                         true -> {
-                            reach[dst_idx] = stamp | target_level;
+                            reach[dst_idx] = stamp | (target_level as u32);
 
                             true
                         },
@@ -8492,10 +8581,10 @@ machine promote_join_extras(
 }
 
 // At most two endpoints are absent from the graph. They have no incident
-// relation rows, so materialize unsigned levels in their own reach bytes.
+// relation rows, so materialize unsigned levels in their own reach entries.
 machine raise_query_unsigned(
-    reach: @mutable [u8],
-    stamp: u8,
+    reach: @mutable [u32],
+    stamp: u32,
     index: u64,
     level: u8
 )
@@ -8503,14 +8592,14 @@ machine raise_query_unsigned(
 {
     match index < reach.length && join_level(reach[index], stamp) < level {
         true -> {
-            reach[index] = stamp | level;
+            reach[index] = stamp | (level as u32);
         },
         false -> {}
     };
 }
 
 machine join_relax_const_edges_step(
-    stamp: u8,
+    stamp: u32,
     edges: @JoinEdgeIndex,
     pending: @mutable [u64],
     const_lits: @[|ridx|::JoinConstNodeRow],
@@ -8518,7 +8607,7 @@ machine join_relax_const_edges_step(
     extra_consts: @[|ridx|::JoinConstNodeRow],
     unsigned_left: u64,
     unsigned_right: u64,
-    reach: @mutable [u8],
+    reach: @mutable [u32],
     weak_end: u64,
     strict_end: u64,
     unsigned_level: u8
@@ -8588,7 +8677,7 @@ machine join_relax_const_edges_step(
 }
 
 machine join_relax_loop(
-    stamp: u8,
+    stamp: u32,
     edges: @JoinEdgeIndex,
     pending: @mutable [u64],
     const_lits: @[|ridx|::JoinConstNodeRow],
@@ -8599,7 +8688,7 @@ machine join_relax_loop(
     rels: @[JoinRelRow],
     target_idx: u64,
     stop_level: u8,
-    reach: @mutable [u8],
+    reach: @mutable [u32],
     weak_end: u64,
     strict_end: u64,
     unsigned_level: u8,
@@ -8861,6 +8950,47 @@ machine join_uf_compress_step(
     outcome
 }
 
+data JoinLitKeyLookup [copy] {
+    is_lit: bool8;
+    key: u32;
+}
+
+// Canonical value-based key for integer/boolean literals so value-equal
+// literals with distinct term handles always hash to the exact same bucket.
+machine join_scalar_lit_key(
+    arena: @|sa|::SymbolicPropArena,
+    term_id: u32
+) -> JoinLitKeyLookup
+    reaches none
+{
+    let sl: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, term_id);
+    let outcome: JoinLitKeyLookup = match {
+        !sl.found -> JoinLitKeyLookup { is_lit: false, key: 0u32 },
+        sl.node.kind == |st|::SCALAR_KIND_INTEGER -> {
+            let mag: u64 = (sl.node.b as u64) | ((sl.node.aux as u64) << 32u64);
+            let neg_tag: u64 = match sl.node.flags != 0u16 && mag != 0u64 {
+                true -> 1u64,
+                false -> 0u64
+            };
+            let h: u64 = |ridx|::math_mix_hash(7u64 + neg_tag, mag, 0u64);
+            JoinLitKeyLookup {
+                is_lit: true,
+                key: ((h & 2147483647u64) as u32) | 2147483648u32
+            }
+        },
+        sl.node.kind == |st|::SCALAR_KIND_BOOLEAN ->
+            JoinLitKeyLookup {
+                is_lit: true,
+                key: match sl.node.flags != 0u16 {
+                    true -> 2147483649u32,
+                    false -> 2147483650u32
+                }
+            },
+        _ -> JoinLitKeyLookup { is_lit: false, key: 0u32 }
+    };
+    outcome
+}
+
 machine join_collect_compound_nodes_step(
     arena: @|sa|::SymbolicPropArena,
     nodes: @[u32],
@@ -8909,6 +9039,11 @@ machine join_collect_compound_nodes_step(
                                 true -> b_hit,
                                 false -> NO_ROW_U32
                             };
+                            let a_lit: JoinLitKeyLookup = join_scalar_lit_key(arena, node.a);
+                            let b_lit: JoinLitKeyLookup = match is_binary {
+                                true -> join_scalar_lit_key(arena, node.b),
+                                false -> JoinLitKeyLookup { is_lit: false, key: 0u32 }
+                            };
                             |dynamic_buffer|::push_in_place::<JoinCompoundNode>(
                                 out_compounds,
                                 JoinCompoundNode {
@@ -8918,12 +9053,16 @@ machine join_collect_compound_nodes_step(
                                     b_term: node.b,
                                     a_idx: a_idx,
                                     b_idx: b_idx,
+                                    a_lit_key: a_lit.key,
+                                    b_lit_key: b_lit.key,
                                     aux: node.aux,
                                     flags: node.flags,
                                     kind: node.kind,
                                     type_tag: node.type_tag,
                                     is_binary: is_binary,
-                                    is_commutative: is_binary && join_is_commutative_scalar_kind(node.kind)
+                                    is_commutative: is_binary && join_is_commutative_scalar_kind(node.kind),
+                                    a_is_lit: a_lit.is_lit,
+                                    b_is_lit: b_lit.is_lit
                                 }
                             )
                         }
@@ -8957,18 +9096,132 @@ machine join_uf_operand_equiv(
             match root_match {
                 true -> true,
                 false -> {
-                    let li: JoinIntLitLookup = join_scalar_int_literal(arena, left_term);
-                    let ri: JoinIntLitLookup = join_scalar_int_literal(arena, right_term);
-                    let lb: JoinBoolLitLookup = join_scalar_bool_literal(arena, left_term);
-                    let rb: JoinBoolLitLookup = join_scalar_bool_literal(arena, right_term);
+                    let lsl: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, left_term);
                     match {
-                        li.found && ri.found -> join_compare_signed_int(li.is_neg, li.mag, ri.is_neg, ri.mag) == JOIN_CMP_EQ,
-                        lb.found && rb.found -> lb.value == rb.value,
+                        !lsl.found -> false,
+                        lsl.node.kind == |st|::SCALAR_KIND_INTEGER -> {
+                            let ri: JoinIntLitLookup = join_scalar_int_literal(arena, right_term);
+                            let l_mag: u64 = (lsl.node.b as u64) | ((lsl.node.aux as u64) << 32u64);
+                            ri.found && join_compare_signed_int(lsl.node.flags != 0u16, l_mag, ri.is_neg, ri.mag) == JOIN_CMP_EQ
+                        },
+                        lsl.node.kind == |st|::SCALAR_KIND_BOOLEAN -> {
+                            let rb: JoinBoolLitLookup = join_scalar_bool_literal(arena, right_term);
+                            rb.found && (lsl.node.flags != 0u16) == rb.value
+                        },
                         _ -> false
                     }
                 }
             }
         }
+    };
+    outcome
+}
+
+machine join_uf_operand_equiv_known(
+    arena: @|sa|::SymbolicPropArena,
+    parent: @[u32],
+    left_term: u32,
+    left_idx: u32,
+    left_is_lit: bool8,
+    right_term: u32,
+    right_idx: u32,
+    right_is_lit: bool8
+) -> bool8
+    reaches none
+{
+    let outcome: bool8 = match left_term == right_term {
+        true -> true,
+        false -> {
+            let root_match: bool8 = left_idx != NO_ROW_U32 && right_idx != NO_ROW_U32 && (left_idx as u64) < parent.length && (right_idx as u64) < parent.length
+                && join_uf_find_root(parent, left_idx, parent.length +| 1u64) == join_uf_find_root(parent, right_idx, parent.length +| 1u64);
+            match {
+                root_match -> true,
+                !left_is_lit || !right_is_lit -> false,
+                _ -> {
+                    let lsl: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, left_term);
+                    match {
+                        !lsl.found -> false,
+                        lsl.node.kind == |st|::SCALAR_KIND_INTEGER -> {
+                            let ri: JoinIntLitLookup = join_scalar_int_literal(arena, right_term);
+                            let l_mag: u64 = (lsl.node.b as u64) | ((lsl.node.aux as u64) << 32u64);
+                            ri.found && join_compare_signed_int(lsl.node.flags != 0u16, l_mag, ri.is_neg, ri.mag) == JOIN_CMP_EQ
+                        },
+                        lsl.node.kind == |st|::SCALAR_KIND_BOOLEAN -> {
+                            let rb: JoinBoolLitLookup = join_scalar_bool_literal(arena, right_term);
+                            rb.found && (lsl.node.flags != 0u16) == rb.value
+                        },
+                        _ -> false
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine join_uf_compounds_congruent(
+    arena: @|sa|::SymbolicPropArena,
+    parent: @[u32],
+    left_row: JoinCompoundNode,
+    right_row: JoinCompoundNode
+) -> bool8
+    reaches none
+{
+    let shape_match: bool8 = left_row.kind == right_row.kind && left_row.type_tag == right_row.type_tag && left_row.aux == right_row.aux && left_row.flags == right_row.flags;
+    let outcome: bool8 = match !shape_match {
+        true -> false,
+        false ->
+            match !left_row.is_binary {
+                true ->
+                    join_uf_operand_equiv_known(
+                        arena,
+                        parent,
+                        left_row.a_term,
+                        left_row.a_idx,
+                        left_row.a_is_lit,
+                        right_row.a_term,
+                        right_row.a_idx,
+                        right_row.a_is_lit
+                    ),
+                false ->
+                    (join_uf_operand_equiv_known(
+                        arena,
+                        parent,
+                        left_row.a_term,
+                        left_row.a_idx,
+                        left_row.a_is_lit,
+                        right_row.a_term,
+                        right_row.a_idx,
+                        right_row.a_is_lit
+                    ) && join_uf_operand_equiv_known(
+                        arena,
+                        parent,
+                        left_row.b_term,
+                        left_row.b_idx,
+                        left_row.b_is_lit,
+                        right_row.b_term,
+                        right_row.b_idx,
+                        right_row.b_is_lit
+                    )) || (left_row.is_commutative && join_uf_operand_equiv_known(
+                        arena,
+                        parent,
+                        left_row.a_term,
+                        left_row.a_idx,
+                        left_row.a_is_lit,
+                        right_row.b_term,
+                        right_row.b_idx,
+                        right_row.b_is_lit
+                    ) && join_uf_operand_equiv_known(
+                        arena,
+                        parent,
+                        left_row.b_term,
+                        left_row.b_idx,
+                        left_row.b_is_lit,
+                        right_row.a_term,
+                        right_row.a_idx,
+                        right_row.a_is_lit
+                    ))
+            }
     };
     outcome
 }
@@ -9006,20 +9259,7 @@ machine join_uf_congruence_inner_step(
                     match left_root == right_root {
                         true -> join_uf_congruence_inner_step(arena, compounds, left_row, right_pos + 1u64, parent, merged_rels, merged_any),
                         false -> {
-                            let congruent: bool8 = match !left_row.is_binary {
-                                true -> join_uf_operand_equiv(arena, @$parent, left_row.a_term, left_row.a_idx, right_row.a_term, right_row.a_idx),
-                                false ->
-                                    (join_uf_operand_equiv(arena, @$parent, left_row.a_term, left_row.a_idx, right_row.a_term, right_row.a_idx)
-                                        && join_uf_operand_equiv(arena, @$parent, left_row.b_term, left_row.b_idx, right_row.b_term, right_row.b_idx))
-                                        || (left_row.is_commutative && join_uf_operand_equiv(
-                                        arena,
-                                        @$parent,
-                                        left_row.a_term,
-                                        left_row.a_idx,
-                                        right_row.b_term,
-                                        right_row.b_idx
-                                    ) && join_uf_operand_equiv(arena, @$parent, left_row.b_term, left_row.b_idx, right_row.a_term, right_row.a_idx))
-                            };
+                            let congruent: bool8 = join_uf_compounds_congruent(arena, @$parent, left_row, right_row);
                             match !congruent {
                                 true -> join_uf_congruence_inner_step(arena, compounds, left_row, right_pos + 1u64, parent, merged_rels, merged_any),
                                 false -> {
@@ -9064,6 +9304,188 @@ machine join_uf_congruence_inner_step(
     outcome
 }
 
+machine join_compounds_have_in_graph_lit(
+    compounds: @[JoinCompoundNode],
+    cursor: u64
+) -> bool8
+    requires cursor <= compounds.length
+    terminates by compounds.length - cursor
+    reaches none
+{
+    let outcome: bool8 = match cursor >= compounds.length {
+        true -> false,
+        false -> {
+            let cn: JoinCompoundNode = compounds[cursor];
+            let has_in_graph: bool8 = (cn.a_is_lit && cn.a_idx != NO_ROW_U32) || (cn.is_binary && cn.b_is_lit && cn.b_idx != NO_ROW_U32);
+            match has_in_graph {
+                true -> true,
+                false -> join_compounds_have_in_graph_lit(compounds, cursor + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine join_uf_comp_op_hash_key(
+    parent: @[u32],
+    term_id: u32,
+    node_idx: u32,
+    is_lit: bool8,
+    lit_key: u32
+) -> u32
+    reaches none
+{
+    let outcome: u32 = match {
+        node_idx != NO_ROW_U32 && (node_idx as u64) < parent.length -> join_uf_find_root(parent, node_idx, parent.length +| 1u64),
+        is_lit -> lit_key,
+        _ -> term_id | 2147483648u32
+    };
+    outcome
+}
+
+machine join_uf_compound_bucket_hash(
+    parent: @[u32],
+    cn: JoinCompoundNode
+) -> u64
+    reaches none
+{
+    let ka: u32 = join_uf_comp_op_hash_key(parent, cn.a_term, cn.a_idx, cn.a_is_lit, cn.a_lit_key);
+    let kb: u32 = match cn.is_binary {
+        true -> join_uf_comp_op_hash_key(parent, cn.b_term, cn.b_idx, cn.b_is_lit, cn.b_lit_key),
+        false -> 0u32
+    };
+    let o1: u32 = match cn.is_binary && cn.is_commutative && kb < ka {
+        true -> kb,
+        false -> ka
+    };
+    let o2: u32 = match cn.is_binary && cn.is_commutative && kb < ka {
+        true -> ka,
+        false -> kb
+    };
+    |ridx|::comp_ht_hash(cn.kind, cn.type_tag, cn.aux, cn.flags, o1, o2)
+}
+
+machine join_uf_congruence_bucket_step(
+    arena: @|sa|::SymbolicPropArena,
+    compounds: @[JoinCompoundNode],
+    comp_ht: @|ridx|::JoinCompoundHashTable,
+    cur_row: JoinCompoundNode,
+    entry_idx: u32,
+    parent: @mutable [u32],
+    merged_rels: @mutable |dynamic_buffer|::DynamicBuffer<JoinRelRow>,
+    merged_any: bool8,
+    fuel: u64
+) -> u8
+    terminates by fuel
+    reaches |virtual_memory|::OsPageMemory
+{
+    let valid: bool8 = entry_idx != |ridx|::REL_IDX_NONE && (entry_idx as u64) < compounds.length;
+    let outcome: u8 = match !valid || fuel == 0u64 {
+        true ->
+            match merged_any {
+                true -> 1u8,
+                false -> 0u8
+            },
+        false -> {
+            let prev_row: JoinCompoundNode = compounds[entry_idx as u64];
+            let next_idx: u32 = |ridx|::comp_ht_next_at(comp_ht, entry_idx);
+            let in_bounds: bool8 = (prev_row.node_idx as u64) < parent.length && (cur_row.node_idx as u64) < parent.length;
+            let step_res: u8 = match !in_bounds {
+                true -> 0u8,
+                false -> {
+                    let pf: u64 = parent.length +| 1u64;
+                    let left_root: u32 = join_uf_find_root(@$parent, prev_row.node_idx, pf);
+                    let right_root: u32 = join_uf_find_root(@$parent, cur_row.node_idx, pf);
+                    match left_root == right_root || !join_uf_compounds_congruent(arena, @$parent, prev_row, cur_row) {
+                        true -> 0u8,
+                        false -> {
+                            match left_root < right_root {
+                                true ->
+                                    match (right_root as u64) < parent.length {
+                                        true -> {
+                                            parent[right_root as u64] = left_root;
+                                        },
+                                        false -> {}
+                                    },
+                                false ->
+                                    match (left_root as u64) < parent.length {
+                                        true -> {
+                                            parent[left_root as u64] = right_root;
+                                        },
+                                        false -> {}
+                                    }
+                            };
+                            match |dynamic_buffer|::push_in_place::<JoinRelRow>(
+                                    merged_rels,
+                                    JoinRelRow {
+                                        kind: JOIN_REL_EQ,
+                                        left_term: prev_row.term_id,
+                                        right_term: cur_row.term_id,
+                                        left_idx: prev_row.node_idx,
+                                        right_idx: cur_row.node_idx
+                                    }
+                                ) {
+                                true -> 1u8,
+                                false -> 2u8
+                            }
+                        }
+                    }
+                }
+            };
+            match step_res == 2u8 {
+                true -> 2u8,
+                false ->
+                    join_uf_congruence_bucket_step(
+                        arena,
+                        compounds,
+                        comp_ht,
+                        cur_row,
+                        next_idx,
+                        parent,
+                        merged_rels,
+                        merged_any || step_res == 1u8,
+                        fuel - 1u64
+                    )
+            }
+        }
+    };
+    outcome
+}
+
+machine join_uf_congruence_hashed_pass(
+    arena: @|sa|::SymbolicPropArena,
+    compounds: @[JoinCompoundNode],
+    comp_ht: @mutable |ridx|::JoinCompoundHashTable,
+    cursor: u64,
+    parent: @mutable [u32],
+    merged_rels: @mutable |dynamic_buffer|::DynamicBuffer<JoinRelRow>,
+    merged_any: bool8
+) -> u8
+    requires cursor <= compounds.length
+    terminates by compounds.length - cursor
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u8 = match cursor >= compounds.length {
+        true ->
+            match merged_any {
+                true -> 1u8,
+                false -> 0u8
+            },
+        false -> {
+            let cur_row: JoinCompoundNode = compounds[cursor];
+            let h: u64 = join_uf_compound_bucket_hash(@$parent, cur_row);
+            let head: u32 = |ridx|::comp_ht_head(@$comp_ht, h);
+            let b_res: u8 = join_uf_congruence_bucket_step(arena, compounds, @$comp_ht, cur_row, head, parent, merged_rels, false, cursor +| 1u64);
+            let ins_ok: bool8 = b_res != 2u8 && |ridx|::comp_ht_insert(comp_ht, h, clamp_u64_to_u32(cursor));
+            match !ins_ok {
+                true -> 2u8,
+                false -> join_uf_congruence_hashed_pass(arena, compounds, comp_ht, cursor + 1u64, parent, merged_rels, merged_any || b_res == 1u8)
+            }
+        }
+    };
+    outcome
+}
+
 machine join_uf_congruence_outer_step(
     arena: @|sa|::SymbolicPropArena,
     compounds: @[JoinCompoundNode],
@@ -9096,6 +9518,8 @@ machine join_uf_congruence_outer_step(
 machine join_uf_congruence_loop(
     arena: @|sa|::SymbolicPropArena,
     compounds: @[JoinCompoundNode],
+    comp_ht: @mutable |ridx|::JoinCompoundHashTable,
+    use_hash: bool8,
     parent: @mutable [u32],
     merged_rels: @mutable |dynamic_buffer|::DynamicBuffer<JoinRelRow>,
     remaining: u64
@@ -9106,11 +9530,18 @@ machine join_uf_congruence_loop(
     let outcome: bool8 = match remaining == 0u64 || compounds.length < 2u64 {
         true -> true,
         false -> {
-            let pass_res: u8 = join_uf_congruence_outer_step(arena, compounds, 0u64, parent, merged_rels, false);
+            let pass_res: u8 = match use_hash {
+                true ->
+                    match |ridx|::comp_ht_reset(comp_ht, compounds.length) {
+                        false -> 2u8,
+                        true -> join_uf_congruence_hashed_pass(arena, compounds, comp_ht, 0u64, parent, merged_rels, false)
+                    },
+                false -> join_uf_congruence_outer_step(arena, compounds, 0u64, parent, merged_rels, false)
+            };
             match {
                 pass_res == 2u8 -> false,
                 pass_res == 0u8 -> true,
-                _ -> join_uf_congruence_loop(arena, compounds, parent, merged_rels, remaining - 1u64)
+                _ -> join_uf_congruence_loop(arena, compounds, comp_ht, use_hash, parent, merged_rels, remaining - 1u64)
             }
         }
     };
@@ -9183,7 +9614,6 @@ machine join_comp_bucket_hash(
 }
 
 machine join_populate_comp_ht_step(
-    node_ht: @|ridx|::JoinNodeHashTable,
     comp: @[u32],
     compounds: @[JoinCompoundNode],
     comp_ht: @mutable |ridx|::JoinCompoundHashTable,
@@ -9195,11 +9625,10 @@ machine join_populate_comp_ht_step(
 {
     transition cursor == compounds.length {
         true -> true,
-        false -> step_c(node_ht, comp, compounds, comp_ht, cursor)
+        false -> step_c(comp, compounds, comp_ht, cursor)
     }
 
     machine step_c(
-        node_ht: @|ridx|::JoinNodeHashTable,
         comp: @[u32],
         compounds: @[JoinCompoundNode],
         comp_ht: @mutable |ridx|::JoinCompoundHashTable,
@@ -9210,11 +9639,31 @@ machine join_populate_comp_ht_step(
         reaches none
     {
         let cn: JoinCompoundNode = compounds[cursor];
-        let h: u64 = join_comp_bucket_hash(node_ht, comp, cn.kind, cn.type_tag, cn.aux, cn.flags, cn.is_binary, cn.is_commutative, cn.a_term, cn.b_term);
+        let ka: u32 = match cn.a_idx != NO_ROW_U32 && (cn.a_idx as u64) < comp.length {
+            true -> comp[cn.a_idx as u64],
+            false -> cn.a_term | 2147483648u32
+        };
+        let kb: u32 = match !cn.is_binary {
+            true -> 0u32,
+            false ->
+                match cn.b_idx != NO_ROW_U32 && (cn.b_idx as u64) < comp.length {
+                    true -> comp[cn.b_idx as u64],
+                    false -> cn.b_term | 2147483648u32
+                }
+        };
+        let o1: u32 = match cn.is_binary && cn.is_commutative && kb < ka {
+            true -> kb,
+            false -> ka
+        };
+        let o2: u32 = match cn.is_binary && cn.is_commutative && kb < ka {
+            true -> ka,
+            false -> kb
+        };
+        let h: u64 = |ridx|::comp_ht_hash(cn.kind, cn.type_tag, cn.aux, cn.flags, o1, o2);
         let ok: bool8 = |ridx|::comp_ht_insert(comp_ht, h, clamp_u64_to_u32(cursor));
         transition !ok {
             true -> false,
-            false -> join_populate_comp_ht_step(node_ht, comp, compounds, comp_ht, cursor + 1u64)
+            false -> join_populate_comp_ht_step(comp, compounds, comp_ht, cursor + 1u64)
         }
     }
 }
@@ -9338,7 +9787,16 @@ machine join_run_uf_and_congruence(
         rels_mut.length
     );
     let compounds_ro: @[JoinCompoundNode] = |dynamic_buffer|::as_slice::<JoinCompoundNode>(@state.compounds);
-    let cc_ok: bool8 = u_ok && join_uf_congruence_loop(arena, compounds_ro, parent_mut, @mutable state.merged_rels_scratch, compounds_ro.length);
+    let use_hash_cc: bool8 = compounds_ro.length >= 2u64 && !join_compounds_have_in_graph_lit(compounds_ro, 0u64);
+    let cc_ok: bool8 = u_ok && join_uf_congruence_loop(
+        arena,
+        compounds_ro,
+        @mutable state.comp_ht,
+        use_hash_cc,
+        parent_mut,
+        @mutable state.merged_rels_scratch,
+        compounds_ro.length
+    );
     let nodes_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@state.nodes);
     let read_count: u64 = state.struct_reads.length;
     let indexed: bool8 = cc_ok && index_join_reads(arena, nodes_ro, |dynamic_buffer|::as_mut_slice::<JoinReadEntry>(@mutable state.struct_reads), read_count);
@@ -9354,7 +9812,16 @@ machine join_run_uf_and_congruence(
     };
     let cc2_ok: bool8 = match {
         sr_res == 2u8 -> false,
-        sr_res == 1u8 -> join_uf_congruence_loop(arena, compounds_ro, parent_mut, @mutable state.merged_rels_scratch, compounds_ro.length),
+        sr_res == 1u8 ->
+            join_uf_congruence_loop(
+                arena,
+                compounds_ro,
+                @mutable state.comp_ht,
+                use_hash_cc,
+                parent_mut,
+                @mutable state.merged_rels_scratch,
+                compounds_ro.length
+            ),
         _ -> cc_ok
     };
     _ = join_uf_compress_step(parent_mut, 0u64, parent_mut.length);
@@ -9601,7 +10068,6 @@ machine join_build_eq_components(
     let cong_ok: bool8 = col_ok && join_run_uf_and_congruence(arena, state);
     let app_ok: bool8 = cong_ok && join_append_rel_rows_step(|dynamic_buffer|::as_slice::<JoinRelRow>(@state.merged_rels_scratch), 0u64, @mutable state.rels);
     let ht_ok: bool8 = app_ok && |ridx|::comp_ht_reset(@mutable state.comp_ht, state.compounds.length) && join_populate_comp_ht_step(
-        @state.node_ht,
         |dynamic_buffer|::as_slice::<u32>(@state.eq_comp),
         |dynamic_buffer|::as_slice::<JoinCompoundNode>(@state.compounds),
         @mutable state.comp_ht,
@@ -9611,9 +10077,10 @@ machine join_build_eq_components(
 }
 
 data JoinWorkspace [linear] {
-    reach_epoch: u8;
+    reach_epoch: u32;
     flatten: JoinFlattenScratch;
     subsumption: |dynamic_buffer|::DynamicBuffer<JoinSubsumptionFrame>;
+    subsumption_goal_cache: |ridx|::JoinNodeHashTable;
     scope: |dynamic_buffer|::DynamicBuffer<ScopeWalkItem>;
     candidates: |dynamic_buffer|::DynamicBuffer<u32>;
     query: |ridx|::JoinQueryScratch;
@@ -9639,50 +10106,63 @@ machine join_workspace_create(
                     JoinWorkspaceOutcome::Failed
                 },
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as subsumption } ->
-                    match |dynamic_buffer|::allocate::<ScopeWalkItem>(0u64) {
-                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                    match |ridx|::node_ht_create_empty() {
+                        |ridx|::JoinNodeHashTableCreateOutcome::Failed -> {
                             |dynamic_buffer|::release::<JoinSubsumptionFrame>(move subsumption);
                             join_flatten_scratch_release(move flatten);
                             JoinWorkspaceOutcome::Failed
                         },
-                        |dynamic_buffer|::CreateOutcome::Ok { buffer as scope } ->
-                            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                        |ridx|::JoinNodeHashTableCreateOutcome::Ok { table as subsumption_goal_cache } ->
+                            match |dynamic_buffer|::allocate::<ScopeWalkItem>(0u64) {
                                 |dynamic_buffer|::CreateOutcome::Failed -> {
-                                    |dynamic_buffer|::release::<ScopeWalkItem>(move scope);
+                                    |ridx|::node_ht_release(move subsumption_goal_cache);
                                     |dynamic_buffer|::release::<JoinSubsumptionFrame>(move subsumption);
                                     join_flatten_scratch_release(move flatten);
                                     JoinWorkspaceOutcome::Failed
                                 },
-                                |dynamic_buffer|::CreateOutcome::Ok { buffer as candidates } ->
-                                    match |ridx|::join_query_scratch_create() {
-                                        |ridx|::JoinQueryScratchCreateOutcome::Failed -> {
-                                            |dynamic_buffer|::release::<u32>(move candidates);
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as scope } ->
+                                    match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
                                             |dynamic_buffer|::release::<ScopeWalkItem>(move scope);
+                                            |ridx|::node_ht_release(move subsumption_goal_cache);
                                             |dynamic_buffer|::release::<JoinSubsumptionFrame>(move subsumption);
                                             join_flatten_scratch_release(move flatten);
                                             JoinWorkspaceOutcome::Failed
                                         },
-                                        |ridx|::JoinQueryScratchCreateOutcome::Ok { scratch as query } ->
-                                            match |dynamic_buffer|::allocate::<u64>(0u64) {
-                                                |dynamic_buffer|::CreateOutcome::Failed -> {
-                                                    |ridx|::join_query_scratch_release(move query);
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as candidates } ->
+                                            match |ridx|::join_query_scratch_create() {
+                                                |ridx|::JoinQueryScratchCreateOutcome::Failed -> {
                                                     |dynamic_buffer|::release::<u32>(move candidates);
                                                     |dynamic_buffer|::release::<ScopeWalkItem>(move scope);
+                                                    |ridx|::node_ht_release(move subsumption_goal_cache);
                                                     |dynamic_buffer|::release::<JoinSubsumptionFrame>(move subsumption);
                                                     join_flatten_scratch_release(move flatten);
                                                     JoinWorkspaceOutcome::Failed
                                                 },
-                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as pending } ->
-                                                    JoinWorkspaceOutcome::Ok {
-                                                        scratch: JoinWorkspace {
-                                                            reach_epoch: 0u8,
-                                                            flatten: move flatten,
-                                                            subsumption: move subsumption,
-                                                            scope: move scope,
-                                                            candidates: move candidates,
-                                                            query: move query,
-                                                            pending: move pending
-                                                        }
+                                                |ridx|::JoinQueryScratchCreateOutcome::Ok { scratch as query } ->
+                                                    match |dynamic_buffer|::allocate::<u64>(0u64) {
+                                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                            |ridx|::join_query_scratch_release(move query);
+                                                            |dynamic_buffer|::release::<u32>(move candidates);
+                                                            |dynamic_buffer|::release::<ScopeWalkItem>(move scope);
+                                                            |ridx|::node_ht_release(move subsumption_goal_cache);
+                                                            |dynamic_buffer|::release::<JoinSubsumptionFrame>(move subsumption);
+                                                            join_flatten_scratch_release(move flatten);
+                                                            JoinWorkspaceOutcome::Failed
+                                                        },
+                                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as pending } ->
+                                                            JoinWorkspaceOutcome::Ok {
+                                                                scratch: JoinWorkspace {
+                                                                    reach_epoch: 0u32,
+                                                                    flatten: move flatten,
+                                                                    subsumption: move subsumption,
+                                                                    subsumption_goal_cache: move subsumption_goal_cache,
+                                                                    scope: move scope,
+                                                                    candidates: move candidates,
+                                                                    query: move query,
+                                                                    pending: move pending
+                                                                }
+                                                            }
                                                     }
                                             }
                                     }
@@ -9699,9 +10179,10 @@ machine join_workspace_release(
     reaches |virtual_memory|::OsPageMemory
 {
     let {
-        reach_epoch,
+        reach_epoch as _,
         flatten,
         subsumption,
+        subsumption_goal_cache,
         scope,
         candidates,
         query,
@@ -9711,6 +10192,7 @@ machine join_workspace_release(
     |ridx|::join_query_scratch_release(move query);
     |dynamic_buffer|::release::<u32>(move candidates);
     |dynamic_buffer|::release::<ScopeWalkItem>(move scope);
+    |ridx|::node_ht_release(move subsumption_goal_cache);
     |dynamic_buffer|::release::<JoinSubsumptionFrame>(move subsumption);
     join_flatten_scratch_release(move flatten);
 }
@@ -9727,13 +10209,19 @@ machine join_state_terms_equiv_base(
         true -> true,
         false -> {
             let comp: @[u32] = |dynamic_buffer|::as_slice::<u32>(@state.eq_comp);
-            let l_hit: u32 = |ridx|::node_ht_lookup(@state.node_ht, left_term);
-            let r_hit: u32 = match l_hit == |ridx|::REL_IDX_NONE {
-                true -> |ridx|::REL_IDX_NONE,
-                false -> |ridx|::node_ht_lookup(@state.node_ht, right_term)
+            let eq_hit: bool8 = match comp.length == 0u64 {
+                true -> false,
+                false -> {
+                    let l_hit: u32 = |ridx|::node_ht_lookup(@state.node_ht, left_term);
+                    match l_hit == |ridx|::REL_IDX_NONE || (l_hit as u64) >= comp.length {
+                        true -> false,
+                        false -> {
+                            let r_hit: u32 = |ridx|::node_ht_lookup(@state.node_ht, right_term);
+                            r_hit != |ridx|::REL_IDX_NONE && (r_hit as u64) < comp.length && comp[l_hit as u64] == comp[r_hit as u64]
+                        }
+                    }
+                }
             };
-            let eq_hit: bool8 = l_hit != |ridx|::REL_IDX_NONE && r_hit != |ridx|::REL_IDX_NONE && (l_hit as u64) < comp.length && (r_hit as u64) < comp.length
-                && comp[l_hit as u64] == comp[r_hit as u64];
             match eq_hit {
                 true -> true,
                 false -> {
@@ -9764,10 +10252,7 @@ machine join_is_commutative_scalar_kind(
 ) -> bool8
     reaches none
 {
-    kind == |st|::SCALAR_KIND_EXACT_ADD || kind == |st|::SCALAR_KIND_WRAPPING_ADD || kind == |st|::SCALAR_KIND_SATURATING_ADD || kind == |st|::SCALAR_KIND_EXACT_MULTIPLY
-        || kind == |st|::SCALAR_KIND_WRAPPING_MULTIPLY || kind == |st|::SCALAR_KIND_SATURATING_MULTIPLY || kind == |st|::SCALAR_KIND_INTEGER_EQUAL
-        || kind == |st|::SCALAR_KIND_BOOLEAN_EQUAL || kind == |st|::SCALAR_KIND_INTEGER_BITWISE_AND || kind == |st|::SCALAR_KIND_INTEGER_BITWISE_OR
-        || kind == |st|::SCALAR_KIND_INTEGER_BITWISE_XOR
+    scalar_kind_in_mask(kind, SCALAR_COMMUTATIVE_KIND_MASK)
 }
 
 machine run_join_state_congruent_worklist(
@@ -9937,7 +10422,7 @@ machine join_scalar_is_compound(
     reaches none
 {
     let sl: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, term_id);
-    sl.found && (is_unary_scalar_for_scope(sl.node.kind) || is_binary_scalar_for_scope(sl.node.kind) || sl.node.kind == |st|::SCALAR_KIND_STRUCTURAL_READ)
+    sl.found && join_scalar_kind_is_compound(sl.node.kind)
 }
 
 machine join_state_nodes_congruent_1(
@@ -10992,29 +11477,68 @@ machine join_state_terms_equiv(
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: bool8 = match join_state_terms_equiv_base(arena, state, left_term, right_term) {
+    let outcome: bool8 = match left_term == right_term {
         true -> true,
         false -> {
-            let l_comp: bool8 = join_scalar_is_compound(arena, left_term);
-            let r_comp: bool8 = join_scalar_is_compound(arena, right_term);
-            match !l_comp && !r_comp {
-                true -> false,
+            let comp: @[u32] = |dynamic_buffer|::as_slice::<u32>(@state.eq_comp);
+            let has_comp_table: bool8 = comp.length > 0u64;
+            let l_hit: u32 = match has_comp_table {
+                true -> |ridx|::node_ht_lookup(@state.node_ht, left_term),
+                false -> |ridx|::REL_IDX_NONE
+            };
+            let r_hit_opt: u32 = match l_hit != |ridx|::REL_IDX_NONE {
+                true -> |ridx|::node_ht_lookup(@state.node_ht, right_term),
+                false -> |ridx|::REL_IDX_NONE
+            };
+            let eq_hit: bool8 = l_hit != |ridx|::REL_IDX_NONE && r_hit_opt != |ridx|::REL_IDX_NONE && (l_hit as u64) < comp.length && (r_hit_opt as u64) < comp.length
+                && comp[l_hit as u64] == comp[r_hit_opt as u64];
+            match eq_hit {
+                true -> true,
                 false -> {
-                    let l_canon: u32 = match l_comp {
-                        true -> join_state_find_congruent_node(arena, state, qscratch, left_term),
-                        false -> left_term
-                    };
-                    let r_canon: u32 = match r_comp {
-                        true -> join_state_find_congruent_node(arena, state, qscratch, right_term),
-                        false -> right_term
-                    };
-                    join_state_terms_equiv_base(arena, state, l_canon, r_canon) || (l_comp && r_comp && join_state_nodes_congruent_1(
-                        arena,
-                        state,
-                        qscratch,
-                        left_term,
-                        right_term
-                    ))
+                    let lsl: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, left_term);
+                    let l_plain_leaf: bool8 = lsl.found && !join_scalar_kind_is_special(lsl.node.kind);
+                    let has_indexed_compounds: bool8 = state.compounds.length > 0u64 || state.struct_reads.length > 0u64;
+                    match l_plain_leaf && (l_hit == |ridx|::REL_IDX_NONE || !has_indexed_compounds) {
+                        true -> false,
+                        false -> {
+                            let rsl: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, right_term);
+                            let lit_eq: bool8 = match {
+                                !lsl.found || !rsl.found -> false,
+                                lsl.node.kind == |st|::SCALAR_KIND_INTEGER && rsl.node.kind == |st|::SCALAR_KIND_INTEGER -> {
+                                    let l_mag: u64 = (lsl.node.b as u64) | ((lsl.node.aux as u64) << 32u64);
+                                    let r_mag: u64 = (rsl.node.b as u64) | ((rsl.node.aux as u64) << 32u64);
+                                    join_compare_signed_int(lsl.node.flags != 0u16, l_mag, rsl.node.flags != 0u16, r_mag) == JOIN_CMP_EQ
+                                },
+                                lsl.node.kind == |st|::SCALAR_KIND_BOOLEAN && rsl.node.kind == |st|::SCALAR_KIND_BOOLEAN ->
+                                    (lsl.node.flags != 0u16) == (rsl.node.flags != 0u16),
+                                _ -> false
+                            };
+                            match lit_eq {
+                                true -> true,
+                                false -> {
+                                    let l_comp: bool8 = lsl.found && join_scalar_kind_is_compound(lsl.node.kind);
+                                    let r_comp: bool8 = rsl.found && join_scalar_kind_is_compound(rsl.node.kind);
+                                    match !l_comp && !r_comp {
+                                        true -> false,
+                                        false -> {
+                                            let l_canon: u32 = match l_comp && l_hit == |ridx|::REL_IDX_NONE && has_indexed_compounds {
+                                                true -> join_state_find_congruent_node(arena, state, qscratch, left_term),
+                                                false -> left_term
+                                            };
+                                            let r_already_in: bool8 = l_hit != |ridx|::REL_IDX_NONE && r_hit_opt != |ridx|::REL_IDX_NONE;
+                                            let r_canon: u32 = match r_comp && !r_already_in && has_indexed_compounds {
+                                                true -> join_state_find_congruent_node(arena, state, qscratch, right_term),
+                                                false -> right_term
+                                            };
+                                            let canon_changed: bool8 = l_canon != left_term || r_canon != right_term;
+                                            (canon_changed && join_state_terms_equiv_base(arena, state, l_canon, r_canon)) || (l_comp && r_comp
+                                                && join_state_nodes_congruent_1(arena, state, qscratch, left_term, right_term))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -11032,7 +11556,7 @@ machine join_component_only(
     reaches none
 {
     let scalar: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, term);
-    scalar.found && scalar.node.kind != |st|::SCALAR_KIND_INTEGER && scalar.node.kind != |st|::SCALAR_KIND_BOOLEAN && !join_scalar_is_compound(arena, term)
+    scalar.found && !join_scalar_kind_is_special(scalar.node.kind)
 }
 
 machine join_state_has_ne_rel(
@@ -11058,7 +11582,8 @@ machine join_state_has_ne_rel(
             let indexed: bool8 = anchor != |sa|::SYMBOLIC_NONE;
             let first: u64 = match {
                 !indexed -> state.ne_rel_idxs.length,
-                node < components.length && (components[node] as u64) < heads.length -> heads[components[node] as u64].different,
+                node < components.length && (components[node] as u64) < heads.length && heads[components[node] as u64].epoch == state.edges.epoch ->
+                    heads[components[node] as u64].different,
                 _ -> 0u64
             };
             check_candidates(arena, state, qscratch, left_term, right_term, indexed, first, state.ne_rel_idxs.length)
@@ -11126,7 +11651,7 @@ machine join_state_has_ne_rel(
 }
 
 machine join_state_reach_level_in_nodes_stop(
-    reach_epoch: @mutable u8,
+    reach_epoch: @mutable u32,
     edges: @JoinEdgeIndex,
     pending_buf: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
     node_count: u64,
@@ -11136,7 +11661,7 @@ machine join_state_reach_level_in_nodes_stop(
     unsigned_left: u64,
     unsigned_right: u64,
     rels_ro: @[JoinRelRow],
-    reach_buf: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    reach_buf: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
     l_idx: u64,
     r_idx: u64,
     direct_level: u8,
@@ -11144,82 +11669,93 @@ machine join_state_reach_level_in_nodes_stop(
 ) -> u8
     reaches |virtual_memory|::OsPageMemory
 {
+    let heads_ro: @[JoinEdgeHeads] = |dynamic_buffer|::as_slice::<JoinEdgeHeads>(@edges.heads);
+    let source_dead: bool8 = l_idx < edges.shared_idx && (l_idx >= heads_ro.length || heads_ro[l_idx].epoch != edges.epoch || (heads_ro[l_idx].order == 0u64
+        && heads_ro[l_idx].rank == 0u32));
     let outcome: u8 = match direct_level >= stop_level || l_idx >= node_count || r_idx >= node_count {
         true -> direct_level,
-        false -> {
-            // Low bits encode the level. An older epoch reads as unreached.
-            // On wrap discard all old bytes before reusing the first stamp.
-            match $reach_epoch >= 252u8 {
-                true -> {
-                    |dynamic_buffer|::clear::<u8>(reach_buf);
-                    $reach_epoch = 4u8;
-                },
-                false -> {
-                    $reach_epoch = $reach_epoch + 4u8;
-                }
-            };
-            let stamp: u8 = $reach_epoch;
-            let words: u64 = (rels_ro.length +| 63u64) >> 6u64;
-            let base: u64 = join_leaf_offset(words, 3u64, 1u64);
-            let ready: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(pending_buf, base +| words +| 1u64);
-            let ok_r: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(reach_buf, node_count);
-            match !ready || pending_buf.length < 4u64 || !ok_r || reach_buf.length < node_count {
-                true -> direct_level,
-                false -> {
-                    let storage: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(reach_buf);
-                    let reach_mut: @mutable [u8] = @mutable storage[0u64..node_count];
-                    reach_mut[l_idx] = stamp | 1u8;
-                    let pending: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(pending_buf);
-                    pending[0u64] = base;
-                    pending[1u64] = const_lits.length;
-                    pending[2u64] = const_lits.length;
-                    schedule_join_node(edges, l_idx, 1u8, pending);
-                    let unsigned_level: u8 = join_relax_loop(
-                        stamp,
-                        edges,
-                        pending,
-                        const_lits,
-                        unsigned_nodes,
-                        extra_consts,
-                        unsigned_left,
-                        unsigned_right,
-                        rels_ro,
-                        r_idx,
-                        stop_level,
-                        reach_mut,
-                        const_lits.length,
-                        const_lits.length,
-                        0u8,
-                        true,
-                        sat_add_u64(node_count, 2u64)
-                    );
-                    match pending[3u64] != 0u64 {
-                        true -> {
-                            discard_join_rows(pending, words);
-                        },
-                        false -> {}
-                    };
-                    let got: u8 = join_reached_level(reach_mut[r_idx], stamp, unsigned_nodes, r_idx, unsigned_level);
-                    match got > direct_level {
-                        true -> got,
+        false ->
+            match source_dead {
+                true ->
+                    match l_idx == r_idx && direct_level < 1u8 {
+                        true -> 1u8,
                         false -> direct_level
+                    },
+                false -> {
+                    // Low 2 bits encode the level; upper 30 bits encode the generation stamp.
+                    // Wraps once per 1.07 billion queries, eliminating frequent buffer zeroing.
+                    match $reach_epoch >= 4294967292u32 {
+                        true -> {
+                            |dynamic_buffer|::clear::<u32>(reach_buf);
+                            $reach_epoch = 4u32;
+                        },
+                        false -> {
+                            $reach_epoch = $reach_epoch + 4u32;
+                        }
+                    };
+                    let stamp: u32 = $reach_epoch;
+                    let words: u64 = (rels_ro.length +| 63u64) >> 6u64;
+                    let base: u64 = join_leaf_offset(words, 3u64, 1u64);
+                    let ready: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(pending_buf, base +| words +| 1u64);
+                    let ok_r: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(reach_buf, node_count);
+                    match !ready || pending_buf.length < 4u64 || !ok_r || reach_buf.length < node_count {
+                        true -> direct_level,
+                        false -> {
+                            let storage: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(reach_buf);
+                            let reach_mut: @mutable [u32] = @mutable storage[0u64..node_count];
+                            reach_mut[l_idx] = stamp | 1u32;
+                            let pending: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(pending_buf);
+                            pending[0u64] = base;
+                            pending[1u64] = const_lits.length;
+                            pending[2u64] = const_lits.length;
+                            schedule_join_node(edges, l_idx, 1u8, pending);
+                            let unsigned_level: u8 = join_relax_loop(
+                                stamp,
+                                edges,
+                                pending,
+                                const_lits,
+                                unsigned_nodes,
+                                extra_consts,
+                                unsigned_left,
+                                unsigned_right,
+                                rels_ro,
+                                r_idx,
+                                stop_level,
+                                reach_mut,
+                                const_lits.length,
+                                const_lits.length,
+                                0u8,
+                                true,
+                                sat_add_u64(node_count, 2u64)
+                            );
+                            match pending[3u64] != 0u64 {
+                                true -> {
+                                    discard_join_rows(pending, words);
+                                },
+                                false -> {}
+                            };
+                            let got: u8 = join_reached_level(reach_mut[r_idx], stamp, unsigned_nodes, r_idx, unsigned_level);
+                            match got > direct_level {
+                                true -> got,
+                                false -> direct_level
+                            }
+                        }
                     }
                 }
             }
-        }
     };
     outcome
 }
 
 machine join_state_reach_level_in_nodes(
-    reach_epoch: @mutable u8,
+    reach_epoch: @mutable u32,
     edges: @JoinEdgeIndex,
     pending_buf: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
     node_count: u64,
     const_lits: @[|ridx|::JoinConstNodeRow],
     unsigned_nodes: @[u32],
     rels_ro: @[JoinRelRow],
-    reach_buf: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    reach_buf: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
     l_idx: u64,
     r_idx: u64,
     direct_level: u8
@@ -11245,6 +11781,36 @@ machine join_state_reach_level_in_nodes(
     )
 }
 
+data JoinNodeResolveResult [copy] {
+    term: u32;
+    node_idx: u64;
+}
+
+machine join_state_resolve_node_idx(
+    arena: @|sa|::SymbolicPropArena,
+    state: @JoinRelState,
+    qscratch: @mutable JoinWorkspace,
+    target_term: u32
+) -> JoinNodeResolveResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let hit: u32 = |ridx|::node_ht_lookup(@state.node_ht, target_term);
+    let outcome: JoinNodeResolveResult = match hit != |ridx|::REL_IDX_NONE {
+        true -> JoinNodeResolveResult { term: target_term, node_idx: hit as u64 },
+        false -> {
+            let resolved: u32 = join_state_find_congruent_node(arena, state, qscratch, target_term);
+            match resolved == target_term {
+                true -> JoinNodeResolveResult { term: target_term, node_idx: state.nodes.length },
+                false -> JoinNodeResolveResult {
+                        term: resolved,
+                        node_idx: join_state_lookup_node_idx(state, resolved)
+                    }
+            }
+        }
+    };
+    outcome
+}
+
 machine join_state_reach_level_stop(
     arena: @|sa|::SymbolicPropArena,
     state: @JoinRelState,
@@ -11256,122 +11822,142 @@ machine join_state_reach_level_stop(
     reaches |virtual_memory|::OsPageMemory
 {
     // Returns 0 = unproved, 1 = proved `<=`, 2 = proved `<`.
-    let l_term: u32 = join_state_find_congruent_node(arena, state, qscratch, left_term);
-    let r_term: u32 = join_state_find_congruent_node(arena, state, qscratch, right_term);
-    let li: JoinIntLitLookup = join_scalar_int_literal(arena, l_term);
-    let ri: JoinIntLitLookup = join_scalar_int_literal(arena, r_term);
-    let r_unsigned: bool8 = join_scalar_term_is_unsigned_int(arena, r_term);
-    let direct_level: u8 = match {
-        l_term == r_term -> 1u8,
-        li.found && ri.found -> {
-            let cmp: u8 = join_compare_signed_int(li.is_neg, li.mag, ri.is_neg, ri.mag);
-            match {
-                cmp == JOIN_CMP_LT -> 2u8,
-                cmp == JOIN_CMP_EQ -> 1u8,
-                _ -> 0u8
-            }
-        },
-        li.found && !li.is_neg && li.mag == 0u64 && r_unsigned -> 1u8,
-        li.found && li.is_neg && r_unsigned -> 2u8,
-        _ -> 0u8
-    };
-    let outcome: u8 = match direct_level >= stop_level {
-        true -> direct_level,
+    let outcome: u8 = match left_term == right_term && stop_level <= 1u8 {
+        true -> 1u8,
         false -> {
-            let base_nodes: @[u32] = |dynamic_buffer|::as_slice::<u32>(@state.nodes);
-            let base_consts: @[|ridx|::JoinConstNodeRow] = |dynamic_buffer|::as_slice::<|ridx|::JoinConstNodeRow>(@state.const_lits);
-            let base_unsigned: @[u32] = |dynamic_buffer|::as_slice::<u32>(@state.unsigned_nodes);
-            let rels_ro: @[JoinRelRow] = |dynamic_buffer|::as_slice::<JoinRelRow>(@state.rels);
+            let l_res: JoinNodeResolveResult = join_state_resolve_node_idx(arena, state, qscratch, left_term);
+            let r_res: JoinNodeResolveResult = join_state_resolve_node_idx(arena, state, qscratch, right_term);
+            let l_term: u32 = l_res.term;
+            let r_term: u32 = r_res.term;
+            let l_base: u64 = l_res.node_idx;
+            let r_base: u64 = r_res.node_idx;
             let comp_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@state.eq_comp);
-            let l_base: u64 = join_state_lookup_node_idx(state, l_term);
-            let r_base: u64 = join_state_lookup_node_idx(state, r_term);
-            let eq_same: bool8 = l_base < comp_ro.length && r_base < comp_ro.length && comp_ro[l_base] == comp_ro[r_base];
-            let l_isolated: bool8 = l_base >= base_nodes.length && !li.found;
-            let r_isolated: bool8 = r_base >= base_nodes.length && !ri.found && !r_unsigned;
-            match {
-                eq_same && stop_level <= 1u8 -> 1u8,
-                l_isolated || r_isolated -> direct_level,
-                l_base < base_nodes.length && r_base < base_nodes.length ->
-                    join_state_reach_level_in_nodes_stop(
-                        @mutable qscratch.reach_epoch,
-                        @state.edges,
-                        @mutable qscratch.pending,
-                        base_nodes.length,
-                        base_consts,
-                        base_unsigned,
-                        base_consts[0u64..0u64],
-                        base_nodes.length,
-                        base_nodes.length,
-                        rels_ro,
-                        @mutable qscratch.query.reach_buf,
-                        l_base,
-                        r_base,
-                        match eq_same && direct_level < 1u8 {
-                            true -> 1u8,
-                            false -> direct_level
+            let eq_same: bool8 = l_term == r_term || (l_base < comp_ro.length && r_base < comp_ro.length && comp_ro[l_base] == comp_ro[r_base]);
+            match eq_same && stop_level <= 1u8 {
+                true -> 1u8,
+                false -> {
+                    let base_nodes: @[u32] = |dynamic_buffer|::as_slice::<u32>(@state.nodes);
+                    let l_in_base: bool8 = l_base < base_nodes.length;
+                    let r_in_base: bool8 = r_base < base_nodes.length;
+                    let li: JoinIntLitLookup = join_scalar_int_literal(arena, l_term);
+                    let ri: JoinIntLitLookup = match li.found || !r_in_base {
+                        true -> join_scalar_int_literal(arena, r_term),
+                        false -> JoinIntLitLookup { found: false, int_type_id: 0u32, is_neg: false, mag: 0u64 }
+                    };
+                    let need_r_unsigned: bool8 = (li.found && !ri.found && (li.is_neg || li.mag == 0u64)) || (!r_in_base && !ri.found);
+                    let r_unsigned: bool8 = match need_r_unsigned {
+                        true -> join_scalar_term_is_unsigned_int(arena, r_term),
+                        false -> false
+                    };
+                    let direct_level: u8 = match {
+                        l_term == r_term -> 1u8,
+                        li.found && ri.found -> {
+                            let cmp: u8 = join_compare_signed_int(li.is_neg, li.mag, ri.is_neg, ri.mag);
+                            match {
+                                cmp == JOIN_CMP_LT -> 2u8,
+                                cmp == JOIN_CMP_EQ -> 1u8,
+                                _ -> 0u8
+                            }
                         },
-                        stop_level
-                    ),
-                _ -> {
-                    let add_left: bool8 = l_base >= base_nodes.length;
-                    let add_right: bool8 = r_base >= base_nodes.length && r_term != l_term;
-                    let after_left: u64 = match add_left {
-                        true -> base_nodes.length +| 1u64,
-                        false -> base_nodes.length
+                        li.found && !li.is_neg && li.mag == 0u64 && r_unsigned -> 1u8,
+                        li.found && li.is_neg && r_unsigned -> 2u8,
+                        _ -> 0u8
                     };
-                    let count: u64 = match add_right {
-                        true -> after_left +| 1u64,
-                        false -> after_left
-                    };
-                    let right_index: u64 = match add_right {
-                        true -> after_left,
-                        false -> r_base
-                    };
-                    let unsigned_left: u64 = match add_left && join_scalar_term_is_unsigned_int(arena, l_term) {
-                        true -> l_base,
-                        false -> count
-                    };
-                    let unsigned_right: u64 = match add_right && r_unsigned {
-                        true -> right_index,
-                        false -> count
-                    };
-                    // A missing left endpoint is necessarily a literal (see l_isolated).
-                    let left_literal: |ridx|::JoinConstNodeRow = |ridx|::JoinConstNodeRow {
-                        node_idx: clamp_u64_to_u32(l_base),
-                        is_neg: li.is_neg,
-                        mag: li.mag
-                    };
-                    let right_literal: |ridx|::JoinConstNodeRow = |ridx|::JoinConstNodeRow {
-                        node_idx: clamp_u64_to_u32(right_index),
-                        is_neg: ri.is_neg,
-                        mag: ri.mag
-                    };
-                    let extra: [|ridx|::JoinConstNodeRow; 2] = [left_literal, right_literal];
-                    let start: u64 = match add_left {
-                        true -> 0u64,
-                        false -> 1u64
-                    };
-                    let end: u64 = match add_right && ri.found {
-                        true -> 2u64,
-                        false -> 1u64
-                    };
-                    join_state_reach_level_in_nodes_stop(
-                        @mutable qscratch.reach_epoch,
-                        @state.edges,
-                        @mutable qscratch.pending,
-                        count,
-                        base_consts,
-                        base_unsigned,
-                        @extra[start..end],
-                        unsigned_left,
-                        unsigned_right,
-                        rels_ro,
-                        @mutable qscratch.query.reach_buf,
-                        l_base,
-                        right_index,
-                        direct_level,
-                        stop_level
-                    )
+                    match direct_level >= stop_level {
+                        true -> direct_level,
+                        false -> {
+                            let l_isolated: bool8 = !l_in_base && !li.found;
+                            let r_isolated: bool8 = !r_in_base && !ri.found && !r_unsigned;
+                            match {
+                                l_isolated || r_isolated -> direct_level,
+                                l_in_base && r_in_base ->
+                                    join_state_reach_level_in_nodes_stop(
+                                        @mutable qscratch.reach_epoch,
+                                        @state.edges,
+                                        @mutable qscratch.pending,
+                                        base_nodes.length,
+                                        |dynamic_buffer|::as_slice::<|ridx|::JoinConstNodeRow>(@state.const_lits),
+                                        |dynamic_buffer|::as_slice::<u32>(@state.unsigned_nodes),
+                                        |dynamic_buffer|::as_slice::<|ridx|::JoinConstNodeRow>(@state.const_lits)[0u64..0u64],
+                                        base_nodes.length,
+                                        base_nodes.length,
+                                        |dynamic_buffer|::as_slice::<JoinRelRow>(@state.rels),
+                                        @mutable qscratch.query.reach_buf,
+                                        l_base,
+                                        r_base,
+                                        match eq_same && direct_level < 1u8 {
+                                            true -> 1u8,
+                                            false -> direct_level
+                                        },
+                                        stop_level
+                                    ),
+                                _ -> {
+                                    let base_consts: @[|ridx|::JoinConstNodeRow] = |dynamic_buffer|::as_slice::<|ridx|::JoinConstNodeRow>(@state.const_lits);
+                                    let base_unsigned: @[u32] = |dynamic_buffer|::as_slice::<u32>(@state.unsigned_nodes);
+                                    let rels_ro: @[JoinRelRow] = |dynamic_buffer|::as_slice::<JoinRelRow>(@state.rels);
+                                    let add_left: bool8 = !l_in_base;
+                                    let add_right: bool8 = !r_in_base && r_term != l_term;
+                                    let after_left: u64 = match add_left {
+                                        true -> base_nodes.length +| 1u64,
+                                        false -> base_nodes.length
+                                    };
+                                    let count: u64 = match add_right {
+                                        true -> after_left +| 1u64,
+                                        false -> after_left
+                                    };
+                                    let right_index: u64 = match add_right {
+                                        true -> after_left,
+                                        false -> r_base
+                                    };
+                                    let unsigned_left: u64 = match add_left && join_scalar_term_is_unsigned_int(arena, l_term) {
+                                        true -> l_base,
+                                        false -> count
+                                    };
+                                    let unsigned_right: u64 = match add_right && r_unsigned {
+                                        true -> right_index,
+                                        false -> count
+                                    };
+                                    // A missing left endpoint is necessarily a literal (see l_isolated).
+                                    let left_literal: |ridx|::JoinConstNodeRow = |ridx|::JoinConstNodeRow {
+                                        node_idx: clamp_u64_to_u32(l_base),
+                                        is_neg: li.is_neg,
+                                        mag: li.mag
+                                    };
+                                    let right_literal: |ridx|::JoinConstNodeRow = |ridx|::JoinConstNodeRow {
+                                        node_idx: clamp_u64_to_u32(right_index),
+                                        is_neg: ri.is_neg,
+                                        mag: ri.mag
+                                    };
+                                    let extra: [|ridx|::JoinConstNodeRow; 2] = [left_literal, right_literal];
+                                    let start: u64 = match add_left {
+                                        true -> 0u64,
+                                        false -> 1u64
+                                    };
+                                    let end: u64 = match add_right && ri.found {
+                                        true -> 2u64,
+                                        false -> 1u64
+                                    };
+                                    join_state_reach_level_in_nodes_stop(
+                                        @mutable qscratch.reach_epoch,
+                                        @state.edges,
+                                        @mutable qscratch.pending,
+                                        count,
+                                        base_consts,
+                                        base_unsigned,
+                                        @extra[start..end],
+                                        unsigned_left,
+                                        unsigned_right,
+                                        rels_ro,
+                                        @mutable qscratch.query.reach_buf,
+                                        l_base,
+                                        right_index,
+                                        direct_level,
+                                        stop_level
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -11468,7 +12054,8 @@ machine join_state_check_const_contradiction(
         false -> {
             let c: |ridx|::JoinConstNodeRow = consts[cursor];
             let nidx: u64 = c.node_idx as u64;
-            let is_exit: bool8 = (nidx < heads.length && heads[nidx].order != 0u64) || (has_unsigned && (c.is_neg || c.mag == 0u64));
+            let is_exit: bool8 = (nidx < state.edges.shared_idx && nidx < heads.length && heads[nidx].epoch == state.edges.epoch && heads[nidx].order != 0u64)
+                || (has_unsigned && (c.is_neg || c.mag == 0u64));
             let hit: bool8 = is_exit && nidx < state.nodes.length && join_state_reach_level_in_nodes(
                 @mutable qscratch.reach_epoch,
                 @state.edges,
@@ -11612,20 +12199,18 @@ machine join_scalar_embed_canon_hash(
 {
     let hit: u32 = |ridx|::node_ht_lookup(@state.node_ht, scalar_id);
     let comp_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@state.eq_comp);
-    let special_ro: @[u8] = |dynamic_buffer|::as_slice::<u8>(@state.am_idx.comp_has_special);
+    let special_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@state.am_idx.comp_has_special);
     let outcome: JoinMathCanonHash = match hit != |ridx|::REL_IDX_NONE && (hit as u64) < comp_ro.length {
         true -> {
             let root: u64 = comp_ro[hit as u64] as u64;
-            match root < special_ro.length && special_ro[root] == 0u8 {
+            match root < special_ro.length && special_ro[root] != state.am_idx.special_epoch {
                 true -> JoinMathCanonHash { exact: true, hash: |ridx|::math_mix_hash(3u64, root, 0u64) },
                 false -> JoinMathCanonHash { exact: false, hash: 0u64 }
             }
         },
         false -> {
-            let special: bool8 = join_scalar_is_compound(arena, scalar_id) || join_scalar_int_literal(arena, scalar_id).found || join_scalar_bool_literal(
-                arena,
-                scalar_id
-            ).found;
+            let sl: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, scalar_id);
+            let special: bool8 = sl.found && join_scalar_kind_is_special(sl.node.kind);
             match special {
                 true -> JoinMathCanonHash { exact: false, hash: 0u64 },
                 false -> JoinMathCanonHash {
@@ -11740,7 +12325,8 @@ machine join_mark_special_comps_step(
     arena: @|sa|::SymbolicPropArena,
     nodes: @[u32],
     eq_comp: @[u32],
-    special: @mutable [u8],
+    special: @mutable [u32],
+    special_epoch: u32,
     cursor: u64
 )
     requires cursor <= nodes.length
@@ -11752,14 +12338,16 @@ machine join_mark_special_comps_step(
         true -> {
             let term_id: u32 = nodes[cursor];
             let root: u64 = eq_comp[cursor] as u64;
-            match root < special.length && special[root] == 0u8 {
-                true ->
-                    match join_scalar_is_compound(arena, term_id) || join_scalar_int_literal(arena, term_id).found || join_scalar_bool_literal(arena, term_id).found {
+            match root < special.length && special[root] != special_epoch {
+                true -> {
+                    let sl: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, term_id);
+                    match sl.found && join_scalar_kind_is_special(sl.node.kind) {
                         true -> {
-                            special[root] = 1u8;
+                            special[root] = special_epoch;
                         },
                         false -> {}
-                    },
+                    };
+                },
                 false -> {}
             };
         },
@@ -11767,7 +12355,7 @@ machine join_mark_special_comps_step(
     };
     transition done {
         true -> {},
-        false -> join_mark_special_comps_step(arena, nodes, eq_comp, special, cursor + 1u64)
+        false -> join_mark_special_comps_step(arena, nodes, eq_comp, special, special_epoch, cursor + 1u64)
     }
 }
 
@@ -11823,10 +12411,18 @@ machine join_build_math_rel_index(
             true
         },
         false -> {
-            |dynamic_buffer|::clear::<u8>(@mutable state.am_idx.comp_has_special);
             |dynamic_buffer|::clear::<u32>(@mutable state.am_idx.math_complex_idxs);
+            match state.am_idx.special_epoch >= 4294967294u32 {
+                true -> {
+                    |dynamic_buffer|::clear::<u32>(@mutable state.am_idx.comp_has_special);
+                    state.am_idx.special_epoch = 1u32;
+                },
+                false -> {
+                    state.am_idx.special_epoch = state.am_idx.special_epoch + 1u32;
+                }
+            };
             let nlen: u64 = state.nodes.length;
-            let sp_ok: bool8 = |dynamic_buffer|::resize_fill_in_place::<u8>(@mutable state.am_idx.comp_has_special, nlen, 0u8);
+            let sp_ok: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable state.am_idx.comp_has_special, nlen);
             match !sp_ok {
                 true -> false,
                 false -> {
@@ -11834,7 +12430,8 @@ machine join_build_math_rel_index(
                         arena,
                         |dynamic_buffer|::as_slice::<u32>(@state.nodes),
                         |dynamic_buffer|::as_slice::<u32>(@state.eq_comp),
-                        |dynamic_buffer|::as_mut_slice::<u8>(@mutable state.am_idx.comp_has_special),
+                        |dynamic_buffer|::as_mut_slice::<u32>(@mutable state.am_idx.comp_has_special),
+                        state.am_idx.special_epoch,
                         0u64
                     );
                     let ht_ok: bool8 = |ridx|::comp_ht_reset(@mutable state.am_idx.math_canon_ht, mcount);
@@ -12455,8 +13052,68 @@ data JoinSubsumptionFrame [copy] {
     kind: u8;
     prem_id: u32;
     goal_id: u32;
+    member_start: u32;
     next_idx: u32;
     count: u32;
+}
+
+machine join_subsumes_member_at(
+    arena: @|sa|::SymbolicPropArena,
+    kind: u8,
+    member_start: u32,
+    count: u32,
+    member_idx: u32
+) -> |sa|::U32HandleLookup
+    reaches none
+{
+    let prop_kind: u8 = match kind == SUB_ALL_PREM_DISJ || kind == SUB_ANY_GOAL_DISJ || kind == SUB_ANY_GOAL_DISJ_THEN_PREM_CONJ {
+        true -> |sa|::PROP_NODE_DISJUNCTION,
+        false -> |sa|::PROP_NODE_CONJUNCTION
+    };
+    |sa|::symbolic_arena_member_at(arena, |sa|::PropositionNode { kind: prop_kind, a: member_start, b: count,.. }, member_idx)
+}
+
+machine join_subsumes_state_proves_goal_cached(
+    arena: @|sa|::SymbolicPropArena,
+    state: @JoinRelState,
+    qscratch: @mutable JoinWorkspace,
+    goal_id: u32,
+    gn: |sa|::PropositionNode
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let cached: u32 = |ridx|::node_ht_lookup(@qscratch.subsumption_goal_cache, goal_id);
+    let outcome: bool8 = match {
+        cached == 1u32 -> true,
+        cached == 2u32 -> false,
+        _ -> {
+            let proved: bool8 = match gn.kind != |sa|::PROP_NODE_CONJUNCTION && gn.kind != |sa|::PROP_NODE_DISJUNCTION && gn.kind != |sa|::PROP_NODE_SQUASH
+                    && gn.kind != |sa|::PROP_NODE_BOXED {
+                true -> join_state_proves_atomic(arena, state, qscratch, goal_id),
+                false -> {
+                    let in_atoms: bool8 = state.has_contradiction || join_state_has_atom(state, goal_id);
+                    match in_atoms {
+                        true -> true,
+                        false ->
+                            match gn.kind == |sa|::PROP_NODE_DISJUNCTION {
+                                false -> false,
+                                true -> {
+                                    let tri: JoinTrichotomyNeLookup = join_match_trichotomy_ne(arena, gn);
+                                    tri.found && join_state_has_ne_rel(arena, state, qscratch, tri.left_term, tri.right_term)
+                                }
+                            }
+                    }
+                }
+            };
+            let tag: u32 = match proved {
+                true -> 1u32,
+                false -> 2u32
+            };
+            _ = |ridx|::node_ht_insert(@mutable qscratch.subsumption_goal_cache, goal_id, tag);
+            proved
+        }
+    };
+    outcome
 }
 
 machine join_subsumes_atomic(
@@ -12465,7 +13122,8 @@ machine join_subsumes_atomic(
     qscratch: @mutable JoinWorkspace,
     goal_id: u32,
     pn: |sa|::PropositionNode,
-    gn: |sa|::PropositionNode
+    gn: |sa|::PropositionNode,
+    goal_state_unproved: bool8
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
@@ -12491,22 +13149,9 @@ machine join_subsumes_atomic(
     let outcome: bool8 = match direct_leaf {
         true -> true,
         false ->
-            match gn.kind != |sa|::PROP_NODE_CONJUNCTION && gn.kind != |sa|::PROP_NODE_DISJUNCTION && gn.kind != |sa|::PROP_NODE_SQUASH && gn.kind != |sa|::PROP_NODE_BOXED {
-                true -> join_state_proves_atomic(arena, state, qscratch, goal_id),
-                false -> {
-                    let in_atoms: bool8 = state.has_contradiction || join_state_has_atom(state, goal_id);
-                    match in_atoms {
-                        true -> true,
-                        false ->
-                            match gn.kind == |sa|::PROP_NODE_DISJUNCTION {
-                                false -> false,
-                                true -> {
-                                    let tri: JoinTrichotomyNeLookup = join_match_trichotomy_ne(arena, gn);
-                                    tri.found && join_state_has_ne_rel(arena, state, qscratch, tri.left_term, tri.right_term)
-                                }
-                            }
-                    }
-                }
+            match goal_state_unproved {
+                true -> false,
+                false -> join_subsumes_state_proves_goal_cached(arena, state, qscratch, goal_id, gn)
             }
     };
     outcome
@@ -12521,6 +13166,7 @@ machine run_join_subsumes_loop(
     result: bool8,
     cur_prem: u32,
     cur_goal: u32,
+    goal_state_unproved: bool8,
     fuel: u64
 ) -> bool8
     terminates by fuel
@@ -12535,152 +13181,190 @@ machine run_join_subsumes_loop(
                     match slen == 0u64 {
                         true -> result,
                         false -> {
-                            let f: JoinSubsumptionFrame = |dynamic_buffer|::as_slice::<JoinSubsumptionFrame>(@qscratch.subsumption)[slen - 1u64];
-                            |dynamic_buffer|::truncate::<JoinSubsumptionFrame>(@mutable qscratch.subsumption, slen - 1u64);
+                            let top_idx: u64 = slen - 1u64;
+                            let f: JoinSubsumptionFrame = |dynamic_buffer|::as_slice::<JoinSubsumptionFrame>(@qscratch.subsumption)[top_idx];
                             match {
                                 f.kind == SUB_ALL_PREM_DISJ ->
                                     match !result {
-                                        true -> run_join_subsumes_loop(arena, state, qscratch, true, false, 0u32, 0u32, fuel - 1u64),
+                                        true -> {
+                                            |dynamic_buffer|::truncate::<JoinSubsumptionFrame>(@mutable qscratch.subsumption, top_idx);
+                                            run_join_subsumes_loop(arena, state, qscratch, true, false, 0u32, 0u32, false, fuel - 1u64)
+                                        },
                                         false ->
                                             match f.next_idx >= f.count {
-                                                true -> run_join_subsumes_loop(arena, state, qscratch, true, true, 0u32, 0u32, fuel - 1u64),
+                                                true -> {
+                                                    |dynamic_buffer|::truncate::<JoinSubsumptionFrame>(@mutable qscratch.subsumption, top_idx);
+                                                    run_join_subsumes_loop(arena, state, qscratch, true, true, 0u32, 0u32, false, fuel - 1u64)
+                                                },
                                                 false -> {
-                                                    let pl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, f.prem_id);
-                                                    let m: |sa|::U32HandleLookup = match pl.found {
-                                                        true -> |sa|::symbolic_arena_member_at(arena, pl.node, f.next_idx),
-                                                        false -> |sa|::U32HandleLookup { found: false, handle: |sa|::SYMBOLIC_NONE }
-                                                    };
-                                                    let next_f: JoinSubsumptionFrame = JoinSubsumptionFrame {
-                                                        kind: SUB_ALL_PREM_DISJ,
-                                                        prem_id: f.prem_id,
-                                                        goal_id: f.goal_id,
-                                                        next_idx: f.next_idx +| 1u32,
-                                                        count: f.count
-                                                    };
-                                                    match !m.found || !|dynamic_buffer|::push_in_place::<JoinSubsumptionFrame>(
-                                                            @mutable qscratch.subsumption,
-                                                            next_f
-                                                        ) {
+                                                    let m: |sa|::U32HandleLookup = join_subsumes_member_at(
+                                                        arena,
+                                                        SUB_ALL_PREM_DISJ,
+                                                        f.member_start,
+                                                        f.count,
+                                                        f.next_idx
+                                                    );
+                                                    match !m.found {
                                                         true -> false,
-                                                        false -> run_join_subsumes_loop(arena, state, qscratch, false, false, m.handle, f.goal_id, fuel - 1u64)
+                                                        false -> {
+                                                            let frames_mut: @mutable [JoinSubsumptionFrame] = |dynamic_buffer|::as_mut_slice::<JoinSubsumptionFrame>(@mutable qscratch.subsumption);
+                                                            frames_mut[top_idx].next_idx = f.next_idx +| 1u32;
+                                                            run_join_subsumes_loop(arena, state, qscratch, false, false, m.handle, f.goal_id, true, fuel - 1u64)
+                                                        }
                                                     }
                                                 }
                                             }
                                     },
                                 f.kind == SUB_ALL_GOAL_CONJ ->
                                     match !result {
-                                        true -> run_join_subsumes_loop(arena, state, qscratch, true, false, 0u32, 0u32, fuel - 1u64),
+                                        true -> {
+                                            |dynamic_buffer|::truncate::<JoinSubsumptionFrame>(@mutable qscratch.subsumption, top_idx);
+                                            run_join_subsumes_loop(arena, state, qscratch, true, false, 0u32, 0u32, false, fuel - 1u64)
+                                        },
                                         false ->
                                             match f.next_idx >= f.count {
-                                                true -> run_join_subsumes_loop(arena, state, qscratch, true, true, 0u32, 0u32, fuel - 1u64),
+                                                true -> {
+                                                    |dynamic_buffer|::truncate::<JoinSubsumptionFrame>(@mutable qscratch.subsumption, top_idx);
+                                                    run_join_subsumes_loop(arena, state, qscratch, true, true, 0u32, 0u32, false, fuel - 1u64)
+                                                },
                                                 false -> {
-                                                    let gl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, f.goal_id);
-                                                    let m: |sa|::U32HandleLookup = match gl.found {
-                                                        true -> |sa|::symbolic_arena_member_at(arena, gl.node, f.next_idx),
-                                                        false -> |sa|::U32HandleLookup { found: false, handle: |sa|::SYMBOLIC_NONE }
-                                                    };
-                                                    let next_f: JoinSubsumptionFrame = JoinSubsumptionFrame {
-                                                        kind: SUB_ALL_GOAL_CONJ,
-                                                        prem_id: f.prem_id,
-                                                        goal_id: f.goal_id,
-                                                        next_idx: f.next_idx +| 1u32,
-                                                        count: f.count
-                                                    };
-                                                    match !m.found || !|dynamic_buffer|::push_in_place::<JoinSubsumptionFrame>(
-                                                            @mutable qscratch.subsumption,
-                                                            next_f
-                                                        ) {
+                                                    let m: |sa|::U32HandleLookup = join_subsumes_member_at(
+                                                        arena,
+                                                        SUB_ALL_GOAL_CONJ,
+                                                        f.member_start,
+                                                        f.count,
+                                                        f.next_idx
+                                                    );
+                                                    match !m.found {
                                                         true -> false,
-                                                        false -> run_join_subsumes_loop(arena, state, qscratch, false, false, f.prem_id, m.handle, fuel - 1u64)
+                                                        false -> {
+                                                            let frames_mut: @mutable [JoinSubsumptionFrame] = |dynamic_buffer|::as_mut_slice::<JoinSubsumptionFrame>(@mutable qscratch.subsumption);
+                                                            frames_mut[top_idx].next_idx = f.next_idx +| 1u32;
+                                                            run_join_subsumes_loop(
+                                                                arena,
+                                                                state,
+                                                                qscratch,
+                                                                false,
+                                                                false,
+                                                                f.prem_id,
+                                                                m.handle,
+                                                                false,
+                                                                fuel - 1u64
+                                                            )
+                                                        }
                                                     }
                                                 }
                                             }
                                     },
                                 f.kind == SUB_ANY_GOAL_DISJ ->
                                     match result {
-                                        true -> run_join_subsumes_loop(arena, state, qscratch, true, true, 0u32, 0u32, fuel - 1u64),
+                                        true -> {
+                                            |dynamic_buffer|::truncate::<JoinSubsumptionFrame>(@mutable qscratch.subsumption, top_idx);
+                                            run_join_subsumes_loop(arena, state, qscratch, true, true, 0u32, 0u32, false, fuel - 1u64)
+                                        },
                                         false ->
                                             match f.next_idx >= f.count {
-                                                true -> run_join_subsumes_loop(arena, state, qscratch, true, false, 0u32, 0u32, fuel - 1u64),
+                                                true -> {
+                                                    |dynamic_buffer|::truncate::<JoinSubsumptionFrame>(@mutable qscratch.subsumption, top_idx);
+                                                    run_join_subsumes_loop(arena, state, qscratch, true, false, 0u32, 0u32, false, fuel - 1u64)
+                                                },
                                                 false -> {
-                                                    let gl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, f.goal_id);
-                                                    let m: |sa|::U32HandleLookup = match gl.found {
-                                                        true -> |sa|::symbolic_arena_member_at(arena, gl.node, f.next_idx),
-                                                        false -> |sa|::U32HandleLookup { found: false, handle: |sa|::SYMBOLIC_NONE }
-                                                    };
-                                                    let next_f: JoinSubsumptionFrame = JoinSubsumptionFrame {
-                                                        kind: SUB_ANY_GOAL_DISJ,
-                                                        prem_id: f.prem_id,
-                                                        goal_id: f.goal_id,
-                                                        next_idx: f.next_idx +| 1u32,
-                                                        count: f.count
-                                                    };
-                                                    match !m.found || !|dynamic_buffer|::push_in_place::<JoinSubsumptionFrame>(
-                                                            @mutable qscratch.subsumption,
-                                                            next_f
-                                                        ) {
+                                                    let m: |sa|::U32HandleLookup = join_subsumes_member_at(
+                                                        arena,
+                                                        SUB_ANY_GOAL_DISJ,
+                                                        f.member_start,
+                                                        f.count,
+                                                        f.next_idx
+                                                    );
+                                                    match !m.found {
                                                         true -> false,
-                                                        false -> run_join_subsumes_loop(arena, state, qscratch, false, false, f.prem_id, m.handle, fuel - 1u64)
+                                                        false -> {
+                                                            let frames_mut: @mutable [JoinSubsumptionFrame] = |dynamic_buffer|::as_mut_slice::<JoinSubsumptionFrame>(@mutable qscratch.subsumption);
+                                                            frames_mut[top_idx].next_idx = f.next_idx +| 1u32;
+                                                            run_join_subsumes_loop(
+                                                                arena,
+                                                                state,
+                                                                qscratch,
+                                                                false,
+                                                                false,
+                                                                f.prem_id,
+                                                                m.handle,
+                                                                false,
+                                                                fuel - 1u64
+                                                            )
+                                                        }
                                                     }
                                                 }
                                             }
                                     },
                                 f.kind == SUB_ANY_GOAL_DISJ_THEN_PREM_CONJ ->
                                     match result {
-                                        true -> run_join_subsumes_loop(arena, state, qscratch, true, true, 0u32, 0u32, fuel - 1u64),
+                                        true -> {
+                                            |dynamic_buffer|::truncate::<JoinSubsumptionFrame>(@mutable qscratch.subsumption, top_idx);
+                                            run_join_subsumes_loop(arena, state, qscratch, true, true, 0u32, 0u32, false, fuel - 1u64)
+                                        },
                                         false ->
                                             match f.next_idx < f.count {
                                                 true -> {
-                                                    let gl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, f.goal_id);
-                                                    let m: |sa|::U32HandleLookup = match gl.found {
-                                                        true -> |sa|::symbolic_arena_member_at(arena, gl.node, f.next_idx),
-                                                        false -> |sa|::U32HandleLookup { found: false, handle: |sa|::SYMBOLIC_NONE }
-                                                    };
-                                                    let next_f: JoinSubsumptionFrame = JoinSubsumptionFrame {
-                                                        kind: SUB_ANY_GOAL_DISJ_THEN_PREM_CONJ,
-                                                        prem_id: f.prem_id,
-                                                        goal_id: f.goal_id,
-                                                        next_idx: f.next_idx +| 1u32,
-                                                        count: f.count
-                                                    };
-                                                    match !m.found || !|dynamic_buffer|::push_in_place::<JoinSubsumptionFrame>(
-                                                            @mutable qscratch.subsumption,
-                                                            next_f
-                                                        ) {
+                                                    let m: |sa|::U32HandleLookup = join_subsumes_member_at(
+                                                        arena,
+                                                        SUB_ANY_GOAL_DISJ_THEN_PREM_CONJ,
+                                                        f.member_start,
+                                                        f.count,
+                                                        f.next_idx
+                                                    );
+                                                    match !m.found {
                                                         true -> false,
-                                                        false -> run_join_subsumes_loop(arena, state, qscratch, false, false, f.prem_id, m.handle, fuel - 1u64)
+                                                        false -> {
+                                                            let frames_mut: @mutable [JoinSubsumptionFrame] = |dynamic_buffer|::as_mut_slice::<JoinSubsumptionFrame>(@mutable qscratch.subsumption);
+                                                            frames_mut[top_idx].next_idx = f.next_idx +| 1u32;
+                                                            run_join_subsumes_loop(
+                                                                arena,
+                                                                state,
+                                                                qscratch,
+                                                                false,
+                                                                false,
+                                                                f.prem_id,
+                                                                m.handle,
+                                                                false,
+                                                                fuel - 1u64
+                                                            )
+                                                        }
                                                     }
                                                 },
                                                 false -> {
                                                     let pl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, f.prem_id);
                                                     match !pl.found || pl.node.kind != |sa|::PROP_NODE_CONJUNCTION || pl.node.b == 0u32 {
-                                                        true -> run_join_subsumes_loop(arena, state, qscratch, true, false, 0u32, 0u32, fuel - 1u64),
+                                                        true -> {
+                                                            |dynamic_buffer|::truncate::<JoinSubsumptionFrame>(@mutable qscratch.subsumption, top_idx);
+                                                            run_join_subsumes_loop(arena, state, qscratch, true, false, 0u32, 0u32, false, fuel - 1u64)
+                                                        },
                                                         false -> {
                                                             let m: |sa|::U32HandleLookup = |sa|::symbolic_arena_member_at(arena, pl.node, 0u32);
-                                                            let next_f: JoinSubsumptionFrame = JoinSubsumptionFrame {
-                                                                kind: SUB_ANY_PREM_CONJ,
-                                                                prem_id: f.prem_id,
-                                                                goal_id: f.goal_id,
-                                                                next_idx: 1u32,
-                                                                count: pl.node.b
-                                                            };
-                                                            match !m.found || !|dynamic_buffer|::push_in_place::<JoinSubsumptionFrame>(
-                                                                    @mutable qscratch.subsumption,
-                                                                    next_f
-                                                                ) {
+                                                            match !m.found {
                                                                 true -> false,
-                                                                false ->
+                                                                false -> {
+                                                                    let frames_mut: @mutable [JoinSubsumptionFrame] = |dynamic_buffer|::as_mut_slice::<JoinSubsumptionFrame>(@mutable qscratch.subsumption);
+                                                                    frames_mut[top_idx] = JoinSubsumptionFrame {
+                                                                        kind: SUB_ANY_PREM_CONJ,
+                                                                        prem_id: f.prem_id,
+                                                                        goal_id: f.goal_id,
+                                                                        member_start: pl.node.a,
+                                                                        next_idx: 1u32,
+                                                                        count: pl.node.b
+                                                                    };
                                                                     run_join_subsumes_loop(
                                                                         arena,
                                                                         state,
                                                                         qscratch,
-
                                                                         false,
                                                                         false,
                                                                         m.handle,
                                                                         f.goal_id,
+                                                                        true,
                                                                         fuel - 1u64
                                                                     )
+                                                                }
                                                             }
                                                         }
                                                     }
@@ -12689,29 +13373,31 @@ machine run_join_subsumes_loop(
                                     },
                                 f.kind == SUB_ANY_PREM_CONJ ->
                                     match result {
-                                        true -> run_join_subsumes_loop(arena, state, qscratch, true, true, 0u32, 0u32, fuel - 1u64),
+                                        true -> {
+                                            |dynamic_buffer|::truncate::<JoinSubsumptionFrame>(@mutable qscratch.subsumption, top_idx);
+                                            run_join_subsumes_loop(arena, state, qscratch, true, true, 0u32, 0u32, false, fuel - 1u64)
+                                        },
                                         false ->
                                             match f.next_idx >= f.count {
-                                                true -> run_join_subsumes_loop(arena, state, qscratch, true, false, 0u32, 0u32, fuel - 1u64),
+                                                true -> {
+                                                    |dynamic_buffer|::truncate::<JoinSubsumptionFrame>(@mutable qscratch.subsumption, top_idx);
+                                                    run_join_subsumes_loop(arena, state, qscratch, true, false, 0u32, 0u32, false, fuel - 1u64)
+                                                },
                                                 false -> {
-                                                    let pl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, f.prem_id);
-                                                    let m: |sa|::U32HandleLookup = match pl.found {
-                                                        true -> |sa|::symbolic_arena_member_at(arena, pl.node, f.next_idx),
-                                                        false -> |sa|::U32HandleLookup { found: false, handle: |sa|::SYMBOLIC_NONE }
-                                                    };
-                                                    let next_f: JoinSubsumptionFrame = JoinSubsumptionFrame {
-                                                        kind: SUB_ANY_PREM_CONJ,
-                                                        prem_id: f.prem_id,
-                                                        goal_id: f.goal_id,
-                                                        next_idx: f.next_idx +| 1u32,
-                                                        count: f.count
-                                                    };
-                                                    match !m.found || !|dynamic_buffer|::push_in_place::<JoinSubsumptionFrame>(
-                                                            @mutable qscratch.subsumption,
-                                                            next_f
-                                                        ) {
+                                                    let m: |sa|::U32HandleLookup = join_subsumes_member_at(
+                                                        arena,
+                                                        SUB_ANY_PREM_CONJ,
+                                                        f.member_start,
+                                                        f.count,
+                                                        f.next_idx
+                                                    );
+                                                    match !m.found {
                                                         true -> false,
-                                                        false -> run_join_subsumes_loop(arena, state, qscratch, false, false, m.handle, f.goal_id, fuel - 1u64)
+                                                        false -> {
+                                                            let frames_mut: @mutable [JoinSubsumptionFrame] = |dynamic_buffer|::as_mut_slice::<JoinSubsumptionFrame>(@mutable qscratch.subsumption);
+                                                            frames_mut[top_idx].next_idx = f.next_idx +| 1u32;
+                                                            run_join_subsumes_loop(arena, state, qscratch, false, false, m.handle, f.goal_id, true, fuel - 1u64)
+                                                        }
                                                     }
                                                 }
                                             }
@@ -12723,28 +13409,29 @@ machine run_join_subsumes_loop(
                 },
                 false ->
                     match cur_prem == cur_goal {
-                        true -> run_join_subsumes_loop(arena, state, qscratch, true, true, 0u32, 0u32, fuel - 1u64),
+                        true -> run_join_subsumes_loop(arena, state, qscratch, true, true, 0u32, 0u32, false, fuel - 1u64),
                         false -> {
                             let pl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, cur_prem);
                             let gl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, cur_goal);
                             match !pl.found || !gl.found {
-                                true -> run_join_subsumes_loop(arena, state, qscratch, true, false, 0u32, 0u32, fuel - 1u64),
+                                true -> run_join_subsumes_loop(arena, state, qscratch, true, false, 0u32, 0u32, false, fuel - 1u64),
                                 false -> {
                                     let pn: |sa|::PropositionNode = pl.node;
                                     let gn: |sa|::PropositionNode = gl.node;
-                                    match join_subsumes_atomic(arena, state, qscratch, cur_goal, pn, gn) {
-                                        true -> run_join_subsumes_loop(arena, state, qscratch, true, true, 0u32, 0u32, fuel - 1u64),
+                                    match join_subsumes_atomic(arena, state, qscratch, cur_goal, pn, gn, goal_state_unproved) {
+                                        true -> run_join_subsumes_loop(arena, state, qscratch, true, true, 0u32, 0u32, false, fuel - 1u64),
                                         false ->
                                             match {
                                                 pn.kind == |sa|::PROP_NODE_DISJUNCTION ->
                                                     match pn.b == 0u32 {
-                                                        true -> run_join_subsumes_loop(arena, state, qscratch, true, true, 0u32, 0u32, fuel - 1u64),
+                                                        true -> run_join_subsumes_loop(arena, state, qscratch, true, true, 0u32, 0u32, false, fuel - 1u64),
                                                         false -> {
                                                             let m: |sa|::U32HandleLookup = |sa|::symbolic_arena_member_at(arena, pn, 0u32);
                                                             let fr: JoinSubsumptionFrame = JoinSubsumptionFrame {
                                                                 kind: SUB_ALL_PREM_DISJ,
                                                                 prem_id: cur_prem,
                                                                 goal_id: cur_goal,
+                                                                member_start: pn.a,
                                                                 next_idx: 1u32,
                                                                 count: pn.b
                                                             };
@@ -12762,6 +13449,7 @@ machine run_join_subsumes_loop(
                                                                         false,
                                                                         m.handle,
                                                                         cur_goal,
+                                                                        true,
                                                                         fuel - 1u64
                                                                     )
                                                             }
@@ -12769,13 +13457,14 @@ machine run_join_subsumes_loop(
                                                     },
                                                 gn.kind == |sa|::PROP_NODE_CONJUNCTION ->
                                                     match gn.b == 0u32 {
-                                                        true -> run_join_subsumes_loop(arena, state, qscratch, true, true, 0u32, 0u32, fuel - 1u64),
+                                                        true -> run_join_subsumes_loop(arena, state, qscratch, true, true, 0u32, 0u32, false, fuel - 1u64),
                                                         false -> {
                                                             let m: |sa|::U32HandleLookup = |sa|::symbolic_arena_member_at(arena, gn, 0u32);
                                                             let fr: JoinSubsumptionFrame = JoinSubsumptionFrame {
                                                                 kind: SUB_ALL_GOAL_CONJ,
                                                                 prem_id: cur_prem,
                                                                 goal_id: cur_goal,
+                                                                member_start: gn.a,
                                                                 next_idx: 1u32,
                                                                 count: gn.b
                                                             };
@@ -12793,6 +13482,7 @@ machine run_join_subsumes_loop(
                                                                         false,
                                                                         cur_prem,
                                                                         m.handle,
+                                                                        false,
                                                                         fuel - 1u64
                                                                     )
                                                             }
@@ -12808,6 +13498,7 @@ machine run_join_subsumes_loop(
                                                         kind: fkind,
                                                         prem_id: cur_prem,
                                                         goal_id: cur_goal,
+                                                        member_start: gn.a,
                                                         next_idx: 1u32,
                                                         count: gn.b
                                                     };
@@ -12816,7 +13507,8 @@ machine run_join_subsumes_loop(
                                                             fr
                                                         ) {
                                                         true -> false,
-                                                        false -> run_join_subsumes_loop(arena, state, qscratch, false, false, cur_prem, m.handle, fuel - 1u64)
+                                                        false ->
+                                                            run_join_subsumes_loop(arena, state, qscratch, false, false, cur_prem, m.handle, false, fuel - 1u64)
                                                     }
                                                 },
                                                 pn.kind == |sa|::PROP_NODE_CONJUNCTION && pn.b > 0u32 -> {
@@ -12825,6 +13517,7 @@ machine run_join_subsumes_loop(
                                                         kind: SUB_ANY_PREM_CONJ,
                                                         prem_id: cur_prem,
                                                         goal_id: cur_goal,
+                                                        member_start: pn.a,
                                                         next_idx: 1u32,
                                                         count: pn.b
                                                     };
@@ -12833,10 +13526,11 @@ machine run_join_subsumes_loop(
                                                             fr
                                                         ) {
                                                         true -> false,
-                                                        false -> run_join_subsumes_loop(arena, state, qscratch, false, false, m.handle, cur_goal, fuel - 1u64)
+                                                        false ->
+                                                            run_join_subsumes_loop(arena, state, qscratch, false, false, m.handle, cur_goal, true, fuel - 1u64)
                                                     }
                                                 },
-                                                _ -> run_join_subsumes_loop(arena, state, qscratch, true, false, 0u32, 0u32, fuel - 1u64)
+                                                _ -> run_join_subsumes_loop(arena, state, qscratch, true, false, 0u32, 0u32, false, fuel - 1u64)
                                             }
                                     }
                                 }
@@ -12861,7 +13555,7 @@ machine join_prop_subsumes(
     // Scale above `DEFAULT_INFERRED_ATOM_BUDGET` (4096) so multi-field record
     // disjunctions (e.g. 25-30 conjuncts/arm) never starve linear arm matching.
     let step_budget: u64 = (DEFAULT_INFERRED_ATOM_BUDGET as u64) *| 4u64;
-    let proved: bool8 = run_join_subsumes_loop(arena, state, qscratch, false, false, prem_id, goal_id, step_budget);
+    let proved: bool8 = run_join_subsumes_loop(arena, state, qscratch, false, false, prem_id, goal_id, false, step_budget);
     proved
 }
 
@@ -12869,29 +13563,21 @@ machine join_state_proves_disj_by_subsumption_step(
     arena: @|sa|::SymbolicPropArena,
     state: @JoinRelState,
     qscratch: @mutable JoinWorkspace,
-    atoms: @[u32],
+    disj_atoms: @[u32],
     goal_id: u32,
     cursor: u64
 ) -> bool8
-    requires cursor <= atoms.length
-    terminates by atoms.length - cursor
+    requires cursor <= disj_atoms.length
+    terminates by disj_atoms.length - cursor
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: bool8 = match cursor >= atoms.length {
+    let outcome: bool8 = match cursor >= disj_atoms.length {
         true -> false,
         false -> {
-            let pid: u32 = atoms[cursor];
-            let pl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, pid);
-            let matched: bool8 = pl.found && pl.node.kind == |sa|::PROP_NODE_DISJUNCTION && !join_match_trichotomy_ne(arena, pl.node).found && join_prop_subsumes(
-                arena,
-                state,
-                qscratch,
-                pid,
-                goal_id
-            );
-            match matched {
+            let pid: u32 = disj_atoms[cursor];
+            match join_prop_subsumes(arena, state, qscratch, pid, goal_id) {
                 true -> true,
-                false -> join_state_proves_disj_by_subsumption_step(arena, state, qscratch, atoms, goal_id, cursor + 1u64)
+                false -> join_state_proves_disj_by_subsumption_step(arena, state, qscratch, disj_atoms, goal_id, cursor + 1u64)
             }
         }
     };
@@ -12906,8 +13592,15 @@ machine join_state_proves_disj_by_subsumption(
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
-    let atoms_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@state.atoms);
-    join_state_proves_disj_by_subsumption_step(arena, state, qscratch, atoms_ro, goal_id, 0u64)
+    let disj_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@state.am_idx.disj_atoms);
+    let outcome: bool8 = match disj_ro.length == 0u64 {
+        true -> false,
+        false -> {
+            |ridx|::node_ht_clear(@mutable qscratch.subsumption_goal_cache);
+            join_state_proves_disj_by_subsumption_step(arena, state, qscratch, disj_ro, goal_id, 0u64)
+        }
+    };
+    outcome
 }
 
 // Evaluates arbitrary-depth `PROP_NODE_CONJUNCTION` / `PROP_NODE_DISJUNCTION` /
@@ -13108,7 +13801,8 @@ data JoinSplitFrame [copy] {
 machine join_collect_prop_values_walk(
     seen: @mutable |ridx|::JoinNodeHashTable,
     arena: @|sa|::SymbolicPropArena,
-    skip_atoms: @[u32],
+    skip_state: @JoinRelState,
+    check_skip: bool8,
     stack: @mutable |dynamic_buffer|::DynamicBuffer<ScopeWalkItem>,
     out_values: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
     fuel: u64
@@ -13125,7 +13819,7 @@ machine join_collect_prop_values_walk(
             let pushed: bool8 = match {
                 item.kind == SCOPE_WALK_PROP -> {
                     let pl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, item.handle);
-                    match !pl.found || (skip_atoms.length > 0u64 && u32_slice_contains(skip_atoms, item.handle, 0u64)) {
+                    match !pl.found || (check_skip && join_state_has_atom(skip_state, item.handle)) {
                         true -> true,
                         false -> {
                             let n: |sa|::PropositionNode = pl.node;
@@ -13186,7 +13880,7 @@ machine join_collect_prop_values_walk(
             };
             match !pushed {
                 true -> false,
-                false -> join_collect_prop_values_walk(seen, arena, skip_atoms, stack, out_values, fuel - 1u64)
+                false -> join_collect_prop_values_walk(seen, arena, skip_state, check_skip, stack, out_values, fuel - 1u64)
             }
         }
     };
@@ -13198,7 +13892,8 @@ machine join_collect_prop_values(
     seen: @mutable |ridx|::JoinNodeHashTable,
     arena: @|sa|::SymbolicPropArena,
     prop_id: u32,
-    skip_atoms: @[u32],
+    skip_state: @JoinRelState,
+    check_skip: bool8,
     out_values: @mutable |dynamic_buffer|::DynamicBuffer<u32>
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
@@ -13209,7 +13904,8 @@ machine join_collect_prop_values(
     let ok: bool8 = |dynamic_buffer|::push_in_place::<ScopeWalkItem>(scope_stack, ScopeWalkItem { kind: SCOPE_WALK_PROP, handle: prop_id }) && join_collect_prop_values_walk(
         seen,
         arena,
-        skip_atoms,
+        skip_state,
+        check_skip,
         scope_stack,
         out_values,
         2048u64
@@ -13243,6 +13939,7 @@ machine join_count_shared_u32(
 machine join_prop_value_overlap_score(
     qscratch: @mutable JoinWorkspace,
     arena: @|sa|::SymbolicPropArena,
+    state: @JoinRelState,
     prop_id: u32,
     target_values: @[u32]
 ) -> u64
@@ -13251,13 +13948,13 @@ machine join_prop_value_overlap_score(
     let outcome: u64 = match target_values.length == 0u64 {
         true -> 0u64,
         false -> {
-            let empty_skip: [u32; 0] = [];
             let ok: bool8 = join_collect_prop_values(
                 @mutable qscratch.scope,
                 @mutable qscratch.flatten.seen,
                 arena,
                 prop_id,
-                @empty_skip[..],
+                state,
+                false,
                 @mutable qscratch.candidates
             );
             let score: u64 = match ok {
@@ -13273,29 +13970,30 @@ machine join_prop_value_overlap_score(
 machine join_find_best_overlapping_disj(
     qscratch: @mutable JoinWorkspace,
     arena: @|sa|::SymbolicPropArena,
-    atoms: @[u32],
+    state: @JoinRelState,
+    disj_atoms: @[u32],
     already_split: @[u32],
     goal_values: @[u32],
     cursor: u64,
     best_prop: u32,
     best_score: u64
 ) -> u32
-    requires cursor <= atoms.length
-    terminates by atoms.length - cursor
+    requires cursor <= disj_atoms.length
+    terminates by disj_atoms.length - cursor
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: u32 = match cursor >= atoms.length {
+    let outcome: u32 = match cursor >= disj_atoms.length {
         true -> best_prop,
         false -> {
-            let cand: u32 = atoms[cursor];
+            let cand: u32 = disj_atoms[cursor];
             let pl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, cand);
             let base_ok: bool8 = pl.found && pl.node.kind == |sa|::PROP_NODE_DISJUNCTION && pl.node.b > 0u32 && pl.node.b <= 16u32 && !u32_slice_contains(
                 already_split,
                 cand,
                 0u64
-            ) && !join_match_trichotomy_ne(arena, pl.node).found;
+            );
             let score: u64 = match base_ok {
-                true -> join_prop_value_overlap_score(qscratch, arena, cand, goal_values),
+                true -> join_prop_value_overlap_score(qscratch, arena, state, cand, goal_values),
                 false -> 0u64
             };
             let better: bool8 = score > 0u64 && score >= best_score;
@@ -13307,36 +14005,35 @@ machine join_find_best_overlapping_disj(
                 true -> score,
                 false -> best_score
             };
-            join_find_best_overlapping_disj(qscratch, arena, atoms, already_split, goal_values, cursor + 1u64, next_prop, next_score)
+            join_find_best_overlapping_disj(qscratch, arena, state, disj_atoms, already_split, goal_values, cursor + 1u64, next_prop, next_score)
         }
     };
     outcome
 }
 
-machine join_find_unsplit_disj_premise_pass(
+machine join_find_unsplit_disj_list_pass(
     arena: @|sa|::SymbolicPropArena,
-    atoms: @[u32],
+    candidates: @[u32],
     already_split: @[u32],
-    skip_trichotomy: bool8,
     cursor: u64
 ) -> u32
-    requires cursor <= atoms.length
-    terminates by atoms.length - cursor
+    requires cursor <= candidates.length
+    terminates by candidates.length - cursor
     reaches none
 {
-    let outcome: u32 = match cursor >= atoms.length {
+    let outcome: u32 = match cursor >= candidates.length {
         true -> |sa|::SYMBOLIC_NONE,
         false -> {
-            let cand: u32 = atoms[cursor];
+            let cand: u32 = candidates[cursor];
             let pl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, cand);
             let eligible: bool8 = pl.found && pl.node.kind == |sa|::PROP_NODE_DISJUNCTION && pl.node.b > 0u32 && pl.node.b <= 16u32 && !u32_slice_contains(
                 already_split,
                 cand,
                 0u64
-            ) && (!skip_trichotomy || !join_match_trichotomy_ne(arena, pl.node).found);
+            );
             match eligible {
                 true -> cand,
-                false -> join_find_unsplit_disj_premise_pass(arena, atoms, already_split, skip_trichotomy, cursor + 1u64)
+                false -> join_find_unsplit_disj_list_pass(arena, candidates, already_split, cursor + 1u64)
             }
         }
     };
@@ -13352,26 +14049,41 @@ machine join_find_unsplit_disj_premise_pass(
 machine join_find_unsplit_disj_premise_atom(
     qscratch: @mutable JoinWorkspace,
     arena: @|sa|::SymbolicPropArena,
-    atoms: @[u32],
+    state: @JoinRelState,
     already_split: @[u32],
     goal_id: u32,
     goal_values_buf: @mutable |dynamic_buffer|::DynamicBuffer<u32>
 ) -> u32
     reaches |virtual_memory|::OsPageMemory
 {
-    let collected: bool8 = join_collect_prop_values(@mutable qscratch.scope, @mutable qscratch.flatten.seen, arena, goal_id, atoms, goal_values_buf);
-    let goal_vals: @[u32] = |dynamic_buffer|::as_slice::<u32>(@$goal_values_buf);
-    let tier1: u32 = match collected && goal_vals.length > 0u64 {
-        true -> join_find_best_overlapping_disj(qscratch, arena, atoms, already_split, goal_vals, 0u64, |sa|::SYMBOLIC_NONE, 0u64),
-        false -> |sa|::SYMBOLIC_NONE
-    };
-    let outcome: u32 = match tier1 != |sa|::SYMBOLIC_NONE {
-        true -> tier1,
+    let disj_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@state.am_idx.disj_atoms);
+    let tri_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@state.am_idx.tri_atoms);
+    let outcome: u32 = match disj_ro.length == 0u64 {
+        true -> join_find_unsplit_disj_list_pass(arena, tri_ro, already_split, 0u64),
         false -> {
-            let tier2: u32 = join_find_unsplit_disj_premise_pass(arena, atoms, already_split, true, 0u64);
-            match tier2 != |sa|::SYMBOLIC_NONE {
-                true -> tier2,
-                false -> join_find_unsplit_disj_premise_pass(arena, atoms, already_split, false, 0u64)
+            let collected: bool8 = join_collect_prop_values(
+                @mutable qscratch.scope,
+                @mutable qscratch.flatten.seen,
+                arena,
+                goal_id,
+                state,
+                true,
+                goal_values_buf
+            );
+            let goal_vals: @[u32] = |dynamic_buffer|::as_slice::<u32>(@$goal_values_buf);
+            let tier1: u32 = match collected && goal_vals.length > 0u64 {
+                true -> join_find_best_overlapping_disj(qscratch, arena, state, disj_ro, already_split, goal_vals, 0u64, |sa|::SYMBOLIC_NONE, 0u64),
+                false -> |sa|::SYMBOLIC_NONE
+            };
+            match tier1 != |sa|::SYMBOLIC_NONE {
+                true -> tier1,
+                false -> {
+                    let tier2: u32 = join_find_unsplit_disj_list_pass(arena, disj_ro, already_split, 0u64);
+                    match tier2 != |sa|::SYMBOLIC_NONE {
+                        true -> tier2,
+                        false -> join_find_unsplit_disj_list_pass(arena, tri_ro, already_split, 0u64)
+                    }
+                }
             }
         }
     };
@@ -13593,7 +14305,7 @@ machine run_join_case_split_loop(
                                     join_find_unsplit_disj_premise_atom(
                                         qscratch,
                                         arena,
-                                        |dynamic_buffer|::as_slice::<u32>(@current.atoms),
+                                        current,
                                         splits_ro[frame.split_start..(frame.split_start + frame.split_len)],
                                         frame.goal_id,
                                         goal_values_buf
