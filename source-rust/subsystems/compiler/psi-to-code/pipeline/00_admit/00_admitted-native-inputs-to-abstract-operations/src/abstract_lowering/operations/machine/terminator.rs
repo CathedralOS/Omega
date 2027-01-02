@@ -42,6 +42,7 @@ pub(super) fn lower_terminator<'machine>(
     structural_types: &[terminal_psi::StructuralTypeDeclaration],
     value_types: &crate::abstract_lowering::operations::ValueTypeTable,
     inhabitation: &std::sync::OnceLock<Option<terminal_semantics::inhabitation::Inhabitation>>,
+    folded_conditional: Option<bool>,
     return_sources: &mut Option<terminal_semantics::normal_completion::ReturnSources<'machine>>,
     operations: &mut Vec<AbstractOperation>,
 ) -> Result<(), LoweringError> {
@@ -134,11 +135,22 @@ pub(super) fn lower_terminator<'machine>(
                     cleanup_actions: runtime_cleanup_actions(module, &successor.cleanup_actions),
                 })
             };
-            operations.push(AbstractOperation::Conditional {
-                condition: *condition,
-                when_true: lower_successor(when_true)?,
-                when_false: lower_successor(when_false)?,
-            });
+            if let Some(taken) = folded_conditional {
+                let chosen = lower_successor(if taken { when_true } else { when_false })?;
+                operations.push(AbstractOperation::Jump {
+                    psi_edge: chosen.psi_edge,
+                    target: chosen.target,
+                    structural_bindings: chosen.structural_bindings,
+                    bindings: chosen.bindings,
+                    cleanup_actions: chosen.cleanup_actions,
+                });
+            } else {
+                operations.push(AbstractOperation::Conditional {
+                    condition: *condition,
+                    when_true: lower_successor(when_true)?,
+                    when_false: lower_successor(when_false)?,
+                });
+            }
         }
         Terminator::StructuralCase {
             source,
@@ -566,6 +578,7 @@ mod return_structural_tests {
             types,
             &value_types,
             &inhabitation,
+            None,
             &mut return_sources,
             &mut operations,
         )?;

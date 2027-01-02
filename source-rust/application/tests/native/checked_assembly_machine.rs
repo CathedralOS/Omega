@@ -3839,3 +3839,140 @@ public machine main() {
         project::assert_output_refused(&out, &[expected], label);
     }
 }
+
+#[test]
+fn cross_target_cpu_supports_prunes_foreign_crypto_asm_and_supports_secret_ternary() {
+    let source = r#"
+use {omega}/language/core/hardware/x86_64.omg as x86;
+use {omega}/language/core/hardware/aarch64.omg as arm;
+use {omega}/language/core/secret.omg as secret;
+
+asm machine aes_x86(state: @mutable [u8; 16], key: @[u8; 16])
+    requires |x86|::cpu_supports(|x86|::Feature::AesNi)
+{
+    aesenc $state, key;
+    ret;
+}
+
+asm machine aes_arm(state: @mutable [u8; 16], key: @[u8; 16])
+    requires |arm|::cpu_supports(|arm|::Feature::Aes)
+{
+    aese $state, key;
+    ret;
+}
+
+asm machine sha_x86_secret(
+    state: @mutable [|secret|::Secret<u32>; 4],
+    abef: @[|secret|::Secret<u32>; 4],
+    words: @[|secret|::Secret<u32>; 4]
+)
+    requires |x86|::cpu_supports(|x86|::Feature::ShaNi)
+{
+    sha256rnds2 $state, abef, words;
+    ret;
+}
+
+asm machine sha_arm_secret(
+    state: @mutable [|secret|::Secret<u32>; 4],
+    efgh: @[|secret|::Secret<u32>; 4],
+    words: @[|secret|::Secret<u32>; 4]
+)
+    requires |arm|::cpu_supports(|arm|::Feature::Sha2)
+{
+    sha256h $state, efgh, words;
+    ret;
+}
+
+public machine main()
+    crashes? Trap
+{
+    let state: [u8; 16] = [
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
+    ];
+    let key: [u8; 16] = [
+        1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8,
+        1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8
+    ];
+    match |x86|::cpu_supports(|x86|::Feature::AesNi) {
+        true -> aes_x86(@mutable state, @key),
+        false -> match |arm|::cpu_supports(|arm|::Feature::Aes) {
+            true -> aes_arm(@mutable state, @key),
+            false -> {}
+        }
+    };
+
+    let s: [|secret|::Secret<u32>; 4] = [
+        0x6a09e667u32 as |secret|::Secret<u32>,
+        0xbb67ae85u32 as |secret|::Secret<u32>,
+        0x3c6ef372u32 as |secret|::Secret<u32>,
+        0xa54ff53au32 as |secret|::Secret<u32>
+    ];
+    let b: [|secret|::Secret<u32>; 4] = [
+        0x510e527fu32 as |secret|::Secret<u32>,
+        0x9b05688cu32 as |secret|::Secret<u32>,
+        0x1f83d9abu32 as |secret|::Secret<u32>,
+        0x5be0cd19u32 as |secret|::Secret<u32>
+    ];
+    let w: [|secret|::Secret<u32>; 4] = [
+        0x428a2f98u32 as |secret|::Secret<u32>,
+        0x71374491u32 as |secret|::Secret<u32>,
+        0xb5c0fbcfu32 as |secret|::Secret<u32>,
+        0xe9b5dba5u32 as |secret|::Secret<u32>
+    ];
+    match |x86|::cpu_supports(|x86|::Feature::ShaNi) {
+        true -> sha_x86_secret(@mutable s, @b, @w),
+        false -> match |arm|::cpu_supports(|arm|::Feature::Sha2) {
+            true -> sha_arm_secret(@mutable s, @b, @w),
+            false -> {}
+        }
+    };
+}
+"#;
+    let build = r#"
+use {omega}/language/core/hardware/aarch64.omg as arm;
+use main.omg as app;
+
+machine build(plan: @mutable BuildPlan) {
+    plan.product = BuildProduct::Application { name: "cross_crypto" };
+    plan.cpu_features.linux_arm64[0] = CpuFeatureSetting::<|arm|::Feature>::Set { feature: |arm|::Feature::Dit, policy: CpuFeaturePolicy::Guaranteed };
+    plan.cpu_features.linux_arm64[1] = CpuFeatureSetting::<|arm|::Feature>::Set { feature: |arm|::Feature::Sb, policy: CpuFeaturePolicy::Guaranteed };
+    plan.cpu_features.macos_arm64[0] = CpuFeatureSetting::<|arm|::Feature>::Set { feature: |arm|::Feature::Dit, policy: CpuFeaturePolicy::Guaranteed };
+    plan.cpu_features.macos_arm64[1] = CpuFeatureSetting::<|arm|::Feature>::Set { feature: |arm|::Feature::Sb, policy: CpuFeaturePolicy::Guaranteed };
+    Build::bind(plan, linux_x86_64::ProgramEntry, |app|::main);
+    Build::bind(plan, linux_arm64::ProgramEntry, |app|::main);
+    Build::bind(plan, macos_arm64::ProgramEntry, |app|::main);
+}
+"#;
+    let dir = project::stage(
+        "cross-target-cpu-supports-pruning",
+        &[("main.omg", source), ("build.omg", build)],
+    );
+    for target in ["linux_x86_64", "linux_arm64", "macos_arm64"] {
+        let out_dir = format!("out_{target}");
+        let (out, _) = observations::run(
+            &dir,
+            &[
+                "build",
+                "--offline",
+                "--every-validator",
+                "--target",
+                target,
+                "--build-dir",
+                &out_dir,
+            ],
+            &["build.omg"],
+        );
+        assert!(
+            out.status.success(),
+            "cross-target build for {target} failed:\n{}",
+            project::combined_output(&out)
+        );
+    }
+    let (psi_out, _) = observations::run(&dir, &["run", "--target", "macos_arm64"], &["build.omg"]);
+    assert!(
+        psi_out.status.success(),
+        "Psi execution of cross-target crypto dispatch failed:\n{}",
+        project::combined_output(&psi_out)
+    );
+}
