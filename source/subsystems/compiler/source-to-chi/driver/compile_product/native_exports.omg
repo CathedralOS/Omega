@@ -133,35 +133,40 @@ machine materialize(
             let plan: |layouts|::Plan = plans.entries[index];
             let start: u64 = pool.length;
             let end: u64 = start +| plan.byte_size;
-            let limit: u64 = end +| plan.byte_size;
             match {
                 plan.application.record_type != carrier || plan.target.name != target ->
                     materialize(typed, facts, plans, carrier, schema, target, value, row, pool, index + 1),
                 plan.application.schema_type != schema || value.kind != |prepared|::CONST_AGGREGATE || value.record_owner == 0 || value.record_owner != |types|::type_data_a(@typed.pool, schema) ->
                     false,
                 value.u64_val == 0 || value.i64_val < 0 || (value.i64_val as u64) != plan.field_count -> false,
-                plan.byte_size == 0 || plan.byte_alignment == 0 || end > 4294967295u64 || !|buffers|::ensure_len_zeroed_in_place::<u8>(pool, limit) -> false,
-                _ -> {
-                    let storage: @mutable [u8] = |buffers|::as_mut_slice::<u8>(pool);
-                    let ok: bool8 = match start < end && end < limit && limit <= storage.length {
-                        false -> false,
-                        true ->
-                            encode(
-                                typed,
-                                |prepared|::aggregate_operands_slice(facts),
-                                plans,
-                                plan,
-                                value.u64_val - 1,
-                                @mutable storage[start..end],
-                                @mutable storage[end..limit],
-                                0
-                            )
-                    };
-                    |buffers|::truncate::<u8>(pool, end);
-                    row.initializer = |native|::Span { start: start, end: end };
-                    row.alignment = plan.byte_alignment;
-                    ok
-                }
+                plan.byte_size == 0 || plan.byte_alignment == 0 || end > 4294967295u64 || !|buffers|::ensure_len_zeroed_in_place::<u8>(pool, end) -> false,
+                _ ->
+                    match |buffers|::with_zeroed::<u8>(plan.byte_size) {
+                        |buffers|::CreateOutcome::Failed -> false,
+                        |buffers|::CreateOutcome::Ok { buffer as occupied_buffer } -> {
+                            mutable occupied: |buffers|::DynamicBuffer<u8> = move occupied_buffer;
+                            let storage: @mutable [u8] = |buffers|::as_mut_slice::<u8>(pool);
+                            let occupied_slice: @mutable [u8] = |buffers|::as_mut_slice::<u8>(@mutable occupied);
+                            let ok: bool8 = match start < end && end <= storage.length && occupied_slice.length == plan.byte_size {
+                                false -> false,
+                                true ->
+                                    encode(
+                                        typed,
+                                        |prepared|::aggregate_operands_slice(facts),
+                                        plans,
+                                        plan,
+                                        value.u64_val - 1,
+                                        @mutable storage[start..end],
+                                        occupied_slice,
+                                        0
+                                    )
+                            };
+                            |buffers|::release::<u8>(move occupied);
+                            row.initializer = |native|::Span { start: start, end: end };
+                            row.alignment = plan.byte_alignment;
+                            ok
+                        }
+                    }
             }
         }
     };
