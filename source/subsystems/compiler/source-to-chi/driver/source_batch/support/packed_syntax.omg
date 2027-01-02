@@ -3927,6 +3927,1136 @@ public machine append(
     outcome
 }
 
+machine append_column<T [copy]>(
+    destination: @mutable |dynamic_buffer|::DynamicBuffer<T>,
+    source: @|dynamic_buffer|::DynamicBuffer<T>,
+    base_range: Range,
+    source_tail: Range
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match {
+        base_range.start > 18446744073709551615u64 - base_range.len -> false,
+        source_tail.start > 18446744073709551615u64 - source_tail.len -> false,
+        _ -> {
+            let base_start: u64 = base_range.start + base_range.len;
+            let copy_len: u64 = source_tail.start + source_tail.len;
+            match {
+                copy_len == 0u64 -> true,
+                copy_len > source.length || base_start > 18446744073709551615u64 - copy_len -> false,
+                !|dynamic_buffer|::ensure_len_zeroed_in_place::<T>(destination, base_start + copy_len) -> false,
+                _ ->
+                    |slice|::copy_range::<T>(
+                        |dynamic_buffer|::as_slice::<T>(source),
+                        |dynamic_buffer|::as_mut_slice::<T>(destination),
+                        0u64,
+                        base_start,
+                        copy_len
+                    )
+            }
+        }
+    };
+    outcome
+}
+
+machine append_byte_column(
+    destination: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    source: @|dynamic_buffer|::DynamicBuffer<u8>,
+    base_range: Range,
+    source_tail: Range
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match {
+        base_range.start > 18446744073709551615u64 - base_range.len -> false,
+        source_tail.start > 18446744073709551615u64 - source_tail.len -> false,
+        _ -> {
+            let base_start: u64 = base_range.start + base_range.len;
+            let copy_len: u64 = source_tail.start + source_tail.len;
+            match {
+                copy_len == 0u64 -> true,
+                copy_len > source.length || base_start > 18446744073709551615u64 - copy_len -> false,
+                !|dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(destination, base_start + copy_len) -> false,
+                _ ->
+                    |slice|::copy_bytes_range(
+                        |dynamic_buffer|::as_slice::<u8>(source),
+                        |dynamic_buffer|::as_mut_slice::<u8>(destination),
+                        0u64,
+                        base_start,
+                        copy_len
+                    )
+            }
+        }
+    };
+    outcome
+}
+
+machine shift_range(
+    entry_range: Range,
+    base_range: Range
+) -> Range {
+    let base_end: u64 = base_range.start +| base_range.len;
+    Range { start: base_end +| entry_range.start, len: entry_range.len }
+}
+
+machine range_fits_within(
+    entry_range: Range,
+    base_range: Range,
+    source_tail: Range
+) -> bool8 {
+    let outcome: bool8 = match {
+        base_range.start > 18446744073709551615u64 - base_range.len -> false,
+        source_tail.start > 18446744073709551615u64 - source_tail.len -> false,
+        entry_range.start > 18446744073709551615u64 - entry_range.len -> false,
+        _ -> {
+            let base_end: u64 = base_range.start + base_range.len;
+            let source_total: u64 = source_tail.start + source_tail.len;
+            entry_range.start + entry_range.len <= source_total && base_end <= 18446744073709551615u64 - source_total
+        }
+    };
+    outcome
+}
+
+machine merge_group_0(
+    destination: @mutable Block,
+    source: @Block,
+    base_entry: @DirectoryEntry,
+    source_tail: @DirectoryEntry
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    append_byte_column(
+        @mutable destination.tokens_decoded_bytes,
+        @source.tokens_decoded_bytes,
+        base_entry.tokens_decoded_bytes,
+        source_tail.tokens_decoded_bytes
+    ) && append_byte_column(@mutable destination.spelling_bytes, @source.spelling_bytes, base_entry.spelling_bytes, source_tail.spelling_bytes)
+        && append_column::<|string_pool|::Occurrence>(
+        @mutable destination.spelling_entries,
+        @source.spelling_entries,
+        base_entry.spelling_entries,
+        source_tail.spelling_entries
+    ) && append_column::<|parser|::Root>(@mutable destination.roots_items, @source.roots_items, base_entry.roots_items, source_tail.roots_items)
+        && append_column::<|identifiers|::Identifier>(
+        @mutable destination.roots_members,
+        @source.roots_members,
+        base_entry.roots_members,
+        source_tail.roots_members
+    ) && append_column::<|imports|::UseItem>(@mutable destination.roots_imports, @source.roots_imports, base_entry.roots_imports, source_tail.roots_imports)
+        && append_column::<|machines|::Machine>(
+        @mutable destination.roots_signatures_items,
+        @source.roots_signatures_items,
+        base_entry.roots_signatures_items,
+        source_tail.roots_signatures_items
+    ) && append_column::<|machines|::ConformanceMember>(
+        @mutable destination.roots_conformances_items,
+        @source.roots_conformances_items,
+        base_entry.roots_conformances_items,
+        source_tail.roots_conformances_items
+    )
+}
+
+machine merge_group_1(
+    destination: @mutable Block,
+    source: @Block,
+    base_entry: @DirectoryEntry,
+    source_tail: @DirectoryEntry
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    append_column::<|machines|::SatisfiesClause>(
+        @mutable destination.roots_clauses_realizations,
+        @source.roots_clauses_realizations,
+        base_entry.roots_clauses_realizations,
+        source_tail.roots_clauses_realizations
+    ) && append_column::<|machines|::OperationalClause>(
+        @mutable destination.roots_clauses_items,
+        @source.roots_clauses_items,
+        base_entry.roots_clauses_items,
+        source_tail.roots_clauses_items
+    ) && append_column::<|machines|::ProofFact>(
+        @mutable destination.roots_clauses_facts,
+        @source.roots_clauses_facts,
+        base_entry.roots_clauses_facts,
+        source_tail.roots_clauses_facts
+    ) && append_column::<|relocation|::SyntaxSourceSpan>(
+        @mutable destination.roots_clauses_fact_spans,
+        @source.roots_clauses_fact_spans,
+        base_entry.roots_clauses_fact_spans,
+        source_tail.roots_clauses_fact_spans
+    ) && append_column::<|machines|::NativeCallbackParameterNode>(
+        @mutable destination.roots_parameters_callbacks,
+        @source.roots_parameters_callbacks,
+        base_entry.roots_parameters_callbacks,
+        source_tail.roots_parameters_callbacks
+    ) && append_column::<|machines|::StateParameterNode>(
+        @mutable destination.roots_parameters_items,
+        @source.roots_parameters_items,
+        base_entry.roots_parameters_items,
+        source_tail.roots_parameters_items
+    ) && append_column::<|qualifiers|::FileQualifier>(
+        @mutable destination.roots_qualifiers_rows,
+        @source.roots_qualifiers_rows,
+        base_entry.roots_qualifiers_rows,
+        source_tail.roots_qualifiers_rows
+    ) && append_column::<u64>(
+        @mutable destination.trees_retired_members_values,
+        @source.trees_retired_members_values,
+        base_entry.trees_retired_members_values,
+        source_tail.trees_retired_members_values
+    )
+}
+
+machine merge_group_2(
+    destination: @mutable Block,
+    source: @Block,
+    base_entry: @DirectoryEntry,
+    source_tail: @DirectoryEntry
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    append_column::<u64>(
+        @mutable destination.trees_retired_payload_fields_values,
+        @source.trees_retired_payload_fields_values,
+        base_entry.trees_retired_payload_fields_values,
+        source_tail.trees_retired_payload_fields_values
+    ) && append_column::<|identifiers|::Identifier>(
+        @mutable destination.trees_generics_lifetimes,
+        @source.trees_generics_lifetimes,
+        base_entry.trees_generics_lifetimes,
+        source_tail.trees_generics_lifetimes
+    ) && append_column::<|declarations|::TypeParameter>(
+        @mutable destination.trees_generics_types,
+        @source.trees_generics_types,
+        base_entry.trees_generics_types,
+        source_tail.trees_generics_types
+    ) && append_column::<|math|::TypeNode>(
+        @mutable destination.trees_mathematics_types,
+        @source.trees_mathematics_types,
+        base_entry.trees_mathematics_types,
+        source_tail.trees_mathematics_types
+    ) && append_column::<|math|::Parameter>(
+        @mutable destination.trees_mathematics_parameters,
+        @source.trees_mathematics_parameters,
+        base_entry.trees_mathematics_parameters,
+        source_tail.trees_mathematics_parameters
+    ) && append_column::<|declarations|::DataMember>(
+        @mutable destination.trees_data_members,
+        @source.trees_data_members,
+        base_entry.trees_data_members,
+        source_tail.trees_data_members
+    ) && append_column::<|declarations|::DataDefinition>(
+        @mutable destination.trees_inline_data_defs,
+        @source.trees_inline_data_defs,
+        base_entry.trees_inline_data_defs,
+        source_tail.trees_inline_data_defs
+    ) && append_column::<|declarations|::DataMember>(
+        @mutable destination.trees_inline_data_members,
+        @source.trees_inline_data_members,
+        base_entry.trees_inline_data_members,
+        source_tail.trees_inline_data_members
+    )
+}
+
+machine merge_group_3(
+    destination: @mutable Block,
+    source: @Block,
+    base_entry: @DirectoryEntry,
+    source_tail: @DirectoryEntry
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    append_column::<|declarations|::DataField>(
+        @mutable destination.trees_payload_fields,
+        @source.trees_payload_fields,
+        base_entry.trees_payload_fields,
+        source_tail.trees_payload_fields
+    ) && append_column::<|machines|::Machine>(
+        @mutable destination.trees_nested_machines_items,
+        @source.trees_nested_machines_items,
+        base_entry.trees_nested_machines_items,
+        source_tail.trees_nested_machines_items
+    ) && append_column::<|values|::MatchSubjectCapture>(
+        @mutable destination.expr_subjects,
+        @source.expr_subjects,
+        base_entry.expr_subjects,
+        source_tail.expr_subjects
+    ) && append_column::<|values|::MatchPattern>(@mutable destination.expr_patterns, @source.expr_patterns, base_entry.expr_patterns, source_tail.expr_patterns)
+        && append_column::<|values|::TableMatchField>(
+        @mutable destination.expr_match_fields,
+        @source.expr_match_fields,
+        base_entry.expr_match_fields,
+        source_tail.expr_match_fields
+    ) && append_column::<|values|::TableMatchArm>(@mutable destination.expr_arms, @source.expr_arms, base_entry.expr_arms, source_tail.expr_arms)
+        && append_column::<|values|::ExpressionQualifier>(
+        @mutable destination.expr_qualifiers,
+        @source.expr_qualifiers,
+        base_entry.expr_qualifiers,
+        source_tail.expr_qualifiers
+    ) && append_column::<|values|::ExpressionNode>(@mutable destination.expr_nodes, @source.expr_nodes, base_entry.expr_nodes, source_tail.expr_nodes)
+}
+
+machine merge_group_4(
+    destination: @mutable Block,
+    source: @Block,
+    base_entry: @DirectoryEntry,
+    source_tail: @DirectoryEntry
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    append_column::<|relocation|::SyntaxSourceSpan>(@mutable destination.expr_spans, @source.expr_spans, base_entry.expr_spans, source_tail.expr_spans)
+        && append_column::<|relocation|::PageHandle>(
+        @mutable destination.expr_expression_handles,
+        @source.expr_expression_handles,
+        base_entry.expr_expression_handles,
+        source_tail.expr_expression_handles
+    ) && append_column::<|identifiers|::Identifier>(
+        @mutable destination.expr_path_members,
+        @source.expr_path_members,
+        base_entry.expr_path_members,
+        source_tail.expr_path_members
+    ) && append_byte_column(
+        @mutable destination.expr_path_text_owned_bytes,
+        @source.expr_path_text_owned_bytes,
+        base_entry.expr_path_text_owned_bytes,
+        source_tail.expr_path_text_owned_bytes
+    ) && append_column::<|values|::TableStructLiteralField>(
+        @mutable destination.expr_fields,
+        @source.expr_fields,
+        base_entry.expr_fields,
+        source_tail.expr_fields
+    ) && append_column::<|values|::StaticMachineArgument>(
+        @mutable destination.expr_static_arguments,
+        @source.expr_static_arguments,
+        base_entry.expr_static_arguments,
+        source_tail.expr_static_arguments
+    ) && append_column::<u32>(
+        @mutable destination.expr_static_argument_ends,
+        @source.expr_static_argument_ends,
+        base_entry.expr_static_argument_ends,
+        source_tail.expr_static_argument_ends
+    ) && append_column::<|identifiers|::Identifier>(
+        @mutable destination.expr_lifetimes,
+        @source.expr_lifetimes,
+        base_entry.expr_lifetimes,
+        source_tail.expr_lifetimes
+    )
+}
+
+machine merge_group_5(
+    destination: @mutable Block,
+    source: @Block,
+    base_entry: @DirectoryEntry,
+    source_tail: @DirectoryEntry
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    append_column::<|values|::TableMemberExpression>(
+        @mutable destination.expr_member_expressions,
+        @source.expr_member_expressions,
+        base_entry.expr_member_expressions,
+        source_tail.expr_member_expressions
+    ) && append_column::<|values|::TableCallExpression>(
+        @mutable destination.expr_call_expressions,
+        @source.expr_call_expressions,
+        base_entry.expr_call_expressions,
+        source_tail.expr_call_expressions
+    ) && append_column::<|values|::TableIntegerExpression>(
+        @mutable destination.expr_integer_expressions,
+        @source.expr_integer_expressions,
+        base_entry.expr_integer_expressions,
+        source_tail.expr_integer_expressions
+    ) && append_column::<|values|::TableCastExpression>(
+        @mutable destination.expr_cast_expressions,
+        @source.expr_cast_expressions,
+        base_entry.expr_cast_expressions,
+        source_tail.expr_cast_expressions
+    ) && append_column::<|values|::TableStructLiteral>(
+        @mutable destination.expr_struct_literals,
+        @source.expr_struct_literals,
+        base_entry.expr_struct_literals,
+        source_tail.expr_struct_literals
+    ) && append_column::<|float_spelling|::FloatSpelling>(
+        @mutable destination.expr_float_spellings,
+        @source.expr_float_spellings,
+        base_entry.expr_float_spellings,
+        source_tail.expr_float_spellings
+    ) && append_column::<|values|::TableMembershipExpression>(
+        @mutable destination.expr_membership_expressions,
+        @source.expr_membership_expressions,
+        base_entry.expr_membership_expressions,
+        source_tail.expr_membership_expressions
+    ) && append_column::<|values|::TableNameExtra>(
+        @mutable destination.expr_name_extras,
+        @source.expr_name_extras,
+        base_entry.expr_name_extras,
+        source_tail.expr_name_extras
+    )
+}
+
+machine merge_group_6(
+    destination: @mutable Block,
+    source: @Block,
+    base_entry: @DirectoryEntry,
+    source_tail: @DirectoryEntry
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    append_column::<|assembly|::AuthoredAssembly>(
+        @mutable destination.flow_assembly_graphs,
+        @source.flow_assembly_graphs,
+        base_entry.flow_assembly_graphs,
+        source_tail.flow_assembly_graphs
+    ) && append_column::<|assembly|::Block>(
+        @mutable destination.flow_assembly_blocks,
+        @source.flow_assembly_blocks,
+        base_entry.flow_assembly_blocks,
+        source_tail.flow_assembly_blocks
+    ) && append_column::<|assembly|::Instruction>(
+        @mutable destination.flow_assembly_instructions,
+        @source.flow_assembly_instructions,
+        base_entry.flow_assembly_instructions,
+        source_tail.flow_assembly_instructions
+    ) && append_column::<|relocation|::PageHandle>(
+        @mutable destination.flow_assembly_operands,
+        @source.flow_assembly_operands,
+        base_entry.flow_assembly_operands,
+        source_tail.flow_assembly_operands
+    ) && append_column::<|assembly|::Fact>(
+        @mutable destination.flow_assembly_facts,
+        @source.flow_assembly_facts,
+        base_entry.flow_assembly_facts,
+        source_tail.flow_assembly_facts
+    ) && append_column::<|assembly|::RegisterBinding>(
+        @mutable destination.flow_assembly_registers,
+        @source.flow_assembly_registers,
+        base_entry.flow_assembly_registers,
+        source_tail.flow_assembly_registers
+    ) && append_column::<|relocation|::PageHandle>(@mutable destination.flow_handles, @source.flow_handles, base_entry.flow_handles, source_tail.flow_handles)
+        && append_column::<|relocation|::PageHandle>(
+        @mutable destination.flow_block_statements,
+        @source.flow_block_statements,
+        base_entry.flow_block_statements,
+        source_tail.flow_block_statements
+    )
+}
+
+machine merge_group_7(
+    destination: @mutable Block,
+    source: @Block,
+    base_entry: @DirectoryEntry,
+    source_tail: @DirectoryEntry
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    append_column::<|flow|::TableDispatch>(
+        @mutable destination.flow_dispatches_items,
+        @source.flow_dispatches_items,
+        base_entry.flow_dispatches_items,
+        source_tail.flow_dispatches_items
+    ) && append_column::<|relocation|::PageHandle>(
+        @mutable destination.flow_dispatches_subjects,
+        @source.flow_dispatches_subjects,
+        base_entry.flow_dispatches_subjects,
+        source_tail.flow_dispatches_subjects
+    ) && append_column::<|flow|::DispatchArm>(
+        @mutable destination.flow_dispatches_arms,
+        @source.flow_dispatches_arms,
+        base_entry.flow_dispatches_arms,
+        source_tail.flow_dispatches_arms
+    ) && append_column::<|flow|::DispatchPattern>(
+        @mutable destination.flow_dispatches_patterns,
+        @source.flow_dispatches_patterns,
+        base_entry.flow_dispatches_patterns,
+        source_tail.flow_dispatches_patterns
+    ) && append_column::<|flow|::TableOutcomeProofSelector>(
+        @mutable destination.flow_dispatches_outcome_proof_selectors,
+        @source.flow_dispatches_outcome_proof_selectors,
+        base_entry.flow_dispatches_outcome_proof_selectors,
+        source_tail.flow_dispatches_outcome_proof_selectors
+    ) && append_column::<|flow|::StatementNode>(
+        @mutable destination.flow_statements,
+        @source.flow_statements,
+        base_entry.flow_statements,
+        source_tail.flow_statements
+    ) && append_column::<|flow|::TableLocalData>(
+        @mutable destination.flow_local_data,
+        @source.flow_local_data,
+        base_entry.flow_local_data,
+        source_tail.flow_local_data
+    ) && append_column::<|flow|::TableTransition>(
+        @mutable destination.flow_transitions,
+        @source.flow_transitions,
+        base_entry.flow_transitions,
+        source_tail.flow_transitions
+    )
+}
+
+machine merge_group_8(
+    destination: @mutable Block,
+    source: @Block,
+    base_entry: @DirectoryEntry,
+    source_tail: @DirectoryEntry
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    append_column::<|flow|::TableProofOutputBindingStatement>(
+        @mutable destination.flow_proof_output_bindings,
+        @source.flow_proof_output_bindings,
+        base_entry.flow_proof_output_bindings,
+        source_tail.flow_proof_output_bindings
+    ) && append_column::<|flow|::TableAssignment>(
+        @mutable destination.flow_assignments,
+        @source.flow_assignments,
+        base_entry.flow_assignments,
+        source_tail.flow_assignments
+    ) && append_column::<|flow|::TransitionTargetNode>(
+        @mutable destination.flow_targets,
+        @source.flow_targets,
+        base_entry.flow_targets,
+        source_tail.flow_targets
+    ) && append_column::<|flow|::TableProofOutputSelector>(
+        @mutable destination.flow_selectors,
+        @source.flow_selectors,
+        base_entry.flow_selectors,
+        source_tail.flow_selectors
+    ) && append_byte_column(
+        @mutable destination.flow_generated_names_owned_bytes,
+        @source.flow_generated_names_owned_bytes,
+        base_entry.flow_generated_names_owned_bytes,
+        source_tail.flow_generated_names_owned_bytes
+    ) && append_byte_column(
+        @mutable destination.refs_generated_names_owned_bytes,
+        @source.refs_generated_names_owned_bytes,
+        base_entry.refs_generated_names_owned_bytes,
+        source_tail.refs_generated_names_owned_bytes
+    ) && append_column::<|types|::TypeReferenceNode>(@mutable destination.refs_nodes, @source.refs_nodes, base_entry.refs_nodes, source_tail.refs_nodes)
+}
+
+machine merge_group_9(
+    destination: @mutable Block,
+    source: @Block,
+    base_entry: @DirectoryEntry,
+    source_tail: @DirectoryEntry
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    append_column::<|identifiers|::Identifier>(@mutable destination.refs_names, @source.refs_names, base_entry.refs_names, source_tail.refs_names)
+        && append_column::<|types|::DomainConstraint>(
+        @mutable destination.refs_constraints,
+        @source.refs_constraints,
+        base_entry.refs_constraints,
+        source_tail.refs_constraints
+    ) && append_column::<|relocation|::PageHandle>(
+        @mutable destination.refs_arguments,
+        @source.refs_arguments,
+        base_entry.refs_arguments,
+        source_tail.refs_arguments
+    ) && append_column::<|identifiers|::Identifier>(
+        @mutable destination.refs_lifetimes,
+        @source.refs_lifetimes,
+        base_entry.refs_lifetimes,
+        source_tail.refs_lifetimes
+    )
+}
+
+machine directory_entry_fits(
+    entry: @DirectoryEntry,
+    base_entry: @DirectoryEntry,
+    source_tail: @DirectoryEntry
+) -> bool8 {
+    let g0: bool8 = range_fits_within(entry.tokens_decoded_bytes, base_entry.tokens_decoded_bytes, source_tail.tokens_decoded_bytes) && range_fits_within(
+        entry.spelling_bytes,
+        base_entry.spelling_bytes,
+        source_tail.spelling_bytes
+    ) && range_fits_within(entry.spelling_entries, base_entry.spelling_entries, source_tail.spelling_entries) && range_fits_within(
+        entry.roots_items,
+        base_entry.roots_items,
+        source_tail.roots_items
+    ) && range_fits_within(entry.roots_members, base_entry.roots_members, source_tail.roots_members) && range_fits_within(
+        entry.roots_imports,
+        base_entry.roots_imports,
+        source_tail.roots_imports
+    ) && range_fits_within(entry.roots_signatures_items, base_entry.roots_signatures_items, source_tail.roots_signatures_items) && range_fits_within(
+        entry.roots_conformances_items,
+        base_entry.roots_conformances_items,
+        source_tail.roots_conformances_items
+    );
+    let g1: bool8 = range_fits_within(entry.roots_clauses_realizations, base_entry.roots_clauses_realizations, source_tail.roots_clauses_realizations)
+        && range_fits_within(entry.roots_clauses_items, base_entry.roots_clauses_items, source_tail.roots_clauses_items) && range_fits_within(
+        entry.roots_clauses_facts,
+        base_entry.roots_clauses_facts,
+        source_tail.roots_clauses_facts
+    ) && range_fits_within(entry.roots_clauses_fact_spans, base_entry.roots_clauses_fact_spans, source_tail.roots_clauses_fact_spans) && range_fits_within(
+        entry.roots_parameters_callbacks,
+        base_entry.roots_parameters_callbacks,
+        source_tail.roots_parameters_callbacks
+    ) && range_fits_within(entry.roots_parameters_items, base_entry.roots_parameters_items, source_tail.roots_parameters_items) && range_fits_within(
+        entry.roots_qualifiers_rows,
+        base_entry.roots_qualifiers_rows,
+        source_tail.roots_qualifiers_rows
+    ) && range_fits_within(entry.trees_retired_members_values, base_entry.trees_retired_members_values, source_tail.trees_retired_members_values);
+    let g2: bool8 = range_fits_within(
+        entry.trees_retired_payload_fields_values,
+        base_entry.trees_retired_payload_fields_values,
+        source_tail.trees_retired_payload_fields_values
+    ) && range_fits_within(entry.trees_generics_lifetimes, base_entry.trees_generics_lifetimes, source_tail.trees_generics_lifetimes) && range_fits_within(
+        entry.trees_generics_types,
+        base_entry.trees_generics_types,
+        source_tail.trees_generics_types
+    ) && range_fits_within(entry.trees_mathematics_types, base_entry.trees_mathematics_types, source_tail.trees_mathematics_types) && range_fits_within(
+        entry.trees_mathematics_parameters,
+        base_entry.trees_mathematics_parameters,
+        source_tail.trees_mathematics_parameters
+    ) && range_fits_within(entry.trees_data_members, base_entry.trees_data_members, source_tail.trees_data_members) && range_fits_within(
+        entry.trees_inline_data_defs,
+        base_entry.trees_inline_data_defs,
+        source_tail.trees_inline_data_defs
+    ) && range_fits_within(entry.trees_inline_data_members, base_entry.trees_inline_data_members, source_tail.trees_inline_data_members);
+    let g3: bool8 = range_fits_within(entry.trees_payload_fields, base_entry.trees_payload_fields, source_tail.trees_payload_fields) && range_fits_within(
+        entry.trees_nested_machines_items,
+        base_entry.trees_nested_machines_items,
+        source_tail.trees_nested_machines_items
+    ) && range_fits_within(entry.expr_subjects, base_entry.expr_subjects, source_tail.expr_subjects) && range_fits_within(
+        entry.expr_patterns,
+        base_entry.expr_patterns,
+        source_tail.expr_patterns
+    ) && range_fits_within(entry.expr_match_fields, base_entry.expr_match_fields, source_tail.expr_match_fields) && range_fits_within(
+        entry.expr_arms,
+        base_entry.expr_arms,
+        source_tail.expr_arms
+    ) && range_fits_within(entry.expr_qualifiers, base_entry.expr_qualifiers, source_tail.expr_qualifiers) && range_fits_within(
+        entry.expr_nodes,
+        base_entry.expr_nodes,
+        source_tail.expr_nodes
+    );
+    let g4: bool8 = range_fits_within(entry.expr_spans, base_entry.expr_spans, source_tail.expr_spans) && range_fits_within(
+        entry.expr_expression_handles,
+        base_entry.expr_expression_handles,
+        source_tail.expr_expression_handles
+    ) && range_fits_within(entry.expr_path_members, base_entry.expr_path_members, source_tail.expr_path_members) && range_fits_within(
+        entry.expr_path_text_owned_bytes,
+        base_entry.expr_path_text_owned_bytes,
+        source_tail.expr_path_text_owned_bytes
+    ) && range_fits_within(entry.expr_fields, base_entry.expr_fields, source_tail.expr_fields) && range_fits_within(
+        entry.expr_static_arguments,
+        base_entry.expr_static_arguments,
+        source_tail.expr_static_arguments
+    ) && range_fits_within(entry.expr_static_argument_ends, base_entry.expr_static_argument_ends, source_tail.expr_static_argument_ends) && range_fits_within(
+        entry.expr_lifetimes,
+        base_entry.expr_lifetimes,
+        source_tail.expr_lifetimes
+    );
+    let g5: bool8 = range_fits_within(entry.expr_member_expressions, base_entry.expr_member_expressions, source_tail.expr_member_expressions)
+        && range_fits_within(entry.expr_call_expressions, base_entry.expr_call_expressions, source_tail.expr_call_expressions) && range_fits_within(
+        entry.expr_integer_expressions,
+        base_entry.expr_integer_expressions,
+        source_tail.expr_integer_expressions
+    ) && range_fits_within(entry.expr_cast_expressions, base_entry.expr_cast_expressions, source_tail.expr_cast_expressions) && range_fits_within(
+        entry.expr_struct_literals,
+        base_entry.expr_struct_literals,
+        source_tail.expr_struct_literals
+    ) && range_fits_within(entry.expr_float_spellings, base_entry.expr_float_spellings, source_tail.expr_float_spellings) && range_fits_within(
+        entry.expr_membership_expressions,
+        base_entry.expr_membership_expressions,
+        source_tail.expr_membership_expressions
+    ) && range_fits_within(entry.expr_name_extras, base_entry.expr_name_extras, source_tail.expr_name_extras);
+    let g6: bool8 = range_fits_within(entry.flow_assembly_graphs, base_entry.flow_assembly_graphs, source_tail.flow_assembly_graphs) && range_fits_within(
+        entry.flow_assembly_blocks,
+        base_entry.flow_assembly_blocks,
+        source_tail.flow_assembly_blocks
+    ) && range_fits_within(entry.flow_assembly_instructions, base_entry.flow_assembly_instructions, source_tail.flow_assembly_instructions) && range_fits_within(
+        entry.flow_assembly_operands,
+        base_entry.flow_assembly_operands,
+        source_tail.flow_assembly_operands
+    ) && range_fits_within(entry.flow_assembly_facts, base_entry.flow_assembly_facts, source_tail.flow_assembly_facts) && range_fits_within(
+        entry.flow_assembly_registers,
+        base_entry.flow_assembly_registers,
+        source_tail.flow_assembly_registers
+    ) && range_fits_within(entry.flow_handles, base_entry.flow_handles, source_tail.flow_handles) && range_fits_within(
+        entry.flow_block_statements,
+        base_entry.flow_block_statements,
+        source_tail.flow_block_statements
+    );
+    let g7: bool8 = range_fits_within(entry.flow_dispatches_items, base_entry.flow_dispatches_items, source_tail.flow_dispatches_items) && range_fits_within(
+        entry.flow_dispatches_subjects,
+        base_entry.flow_dispatches_subjects,
+        source_tail.flow_dispatches_subjects
+    ) && range_fits_within(entry.flow_dispatches_arms, base_entry.flow_dispatches_arms, source_tail.flow_dispatches_arms) && range_fits_within(
+        entry.flow_dispatches_patterns,
+        base_entry.flow_dispatches_patterns,
+        source_tail.flow_dispatches_patterns
+    ) && range_fits_within(
+        entry.flow_dispatches_outcome_proof_selectors,
+        base_entry.flow_dispatches_outcome_proof_selectors,
+        source_tail.flow_dispatches_outcome_proof_selectors
+    ) && range_fits_within(entry.flow_statements, base_entry.flow_statements, source_tail.flow_statements) && range_fits_within(
+        entry.flow_local_data,
+        base_entry.flow_local_data,
+        source_tail.flow_local_data
+    ) && range_fits_within(entry.flow_transitions, base_entry.flow_transitions, source_tail.flow_transitions);
+    let g8: bool8 = range_fits_within(entry.flow_proof_output_bindings, base_entry.flow_proof_output_bindings, source_tail.flow_proof_output_bindings)
+        && range_fits_within(entry.flow_assignments, base_entry.flow_assignments, source_tail.flow_assignments) && range_fits_within(
+        entry.flow_targets,
+        base_entry.flow_targets,
+        source_tail.flow_targets
+    ) && range_fits_within(entry.flow_selectors, base_entry.flow_selectors, source_tail.flow_selectors) && range_fits_within(
+        entry.flow_generated_names_owned_bytes,
+        base_entry.flow_generated_names_owned_bytes,
+        source_tail.flow_generated_names_owned_bytes
+    ) && range_fits_within(entry.refs_generated_names_owned_bytes, base_entry.refs_generated_names_owned_bytes, source_tail.refs_generated_names_owned_bytes)
+        && range_fits_within(entry.refs_nodes, base_entry.refs_nodes, source_tail.refs_nodes);
+    let g9: bool8 = range_fits_within(entry.refs_names, base_entry.refs_names, source_tail.refs_names) && range_fits_within(
+        entry.refs_constraints,
+        base_entry.refs_constraints,
+        source_tail.refs_constraints
+    ) && range_fits_within(entry.refs_arguments, base_entry.refs_arguments, source_tail.refs_arguments) && range_fits_within(
+        entry.refs_lifetimes,
+        base_entry.refs_lifetimes,
+        source_tail.refs_lifetimes
+    );
+    g0 && g1 && g2 && g3 && g4 && g5 && g6 && g7 && g8 && g9
+}
+
+machine shift_directory_entry(
+    entry: @DirectoryEntry,
+    base_entry: @DirectoryEntry
+) -> DirectoryEntry {
+    DirectoryEntry {
+        file: entry.file,
+        source: entry.source,
+        tokens_decoded_bytes: shift_range(entry.tokens_decoded_bytes, base_entry.tokens_decoded_bytes),
+        spelling_length: entry.spelling_length,
+        spelling_direct: entry.spelling_direct,
+        spelling_bytes: shift_range(entry.spelling_bytes, base_entry.spelling_bytes),
+        spelling_entries: shift_range(entry.spelling_entries, base_entry.spelling_entries),
+        roots_items: shift_range(entry.roots_items, base_entry.roots_items),
+        roots_members: shift_range(entry.roots_members, base_entry.roots_members),
+        roots_imports: shift_range(entry.roots_imports, base_entry.roots_imports),
+        roots_signatures_items: shift_range(entry.roots_signatures_items, base_entry.roots_signatures_items),
+        roots_conformances_items: shift_range(entry.roots_conformances_items, base_entry.roots_conformances_items),
+        roots_clauses_realizations: shift_range(entry.roots_clauses_realizations, base_entry.roots_clauses_realizations),
+        roots_clauses_items: shift_range(entry.roots_clauses_items, base_entry.roots_clauses_items),
+        roots_clauses_facts: shift_range(entry.roots_clauses_facts, base_entry.roots_clauses_facts),
+        roots_clauses_fact_spans: shift_range(entry.roots_clauses_fact_spans, base_entry.roots_clauses_fact_spans),
+        roots_parameters_callbacks: shift_range(entry.roots_parameters_callbacks, base_entry.roots_parameters_callbacks),
+        roots_parameters_items: shift_range(entry.roots_parameters_items, base_entry.roots_parameters_items),
+        roots_qualifiers_rows: shift_range(entry.roots_qualifiers_rows, base_entry.roots_qualifiers_rows),
+        trees_retired_members_values: shift_range(entry.trees_retired_members_values, base_entry.trees_retired_members_values),
+        trees_retired_payload_fields_values: shift_range(entry.trees_retired_payload_fields_values, base_entry.trees_retired_payload_fields_values),
+        trees_generics_lifetimes: shift_range(entry.trees_generics_lifetimes, base_entry.trees_generics_lifetimes),
+        trees_generics_types: shift_range(entry.trees_generics_types, base_entry.trees_generics_types),
+        trees_mathematics_types: shift_range(entry.trees_mathematics_types, base_entry.trees_mathematics_types),
+        trees_mathematics_parameters: shift_range(entry.trees_mathematics_parameters, base_entry.trees_mathematics_parameters),
+        trees_data_members: shift_range(entry.trees_data_members, base_entry.trees_data_members),
+        trees_inline_data_defs: shift_range(entry.trees_inline_data_defs, base_entry.trees_inline_data_defs),
+        trees_inline_data_members: shift_range(entry.trees_inline_data_members, base_entry.trees_inline_data_members),
+        trees_payload_fields: shift_range(entry.trees_payload_fields, base_entry.trees_payload_fields),
+        trees_nested_machines_items: shift_range(entry.trees_nested_machines_items, base_entry.trees_nested_machines_items),
+        expr_subjects: shift_range(entry.expr_subjects, base_entry.expr_subjects),
+        expr_patterns: shift_range(entry.expr_patterns, base_entry.expr_patterns),
+        expr_match_fields: shift_range(entry.expr_match_fields, base_entry.expr_match_fields),
+        expr_arms: shift_range(entry.expr_arms, base_entry.expr_arms),
+        expr_qualifiers: shift_range(entry.expr_qualifiers, base_entry.expr_qualifiers),
+        expr_nodes: shift_range(entry.expr_nodes, base_entry.expr_nodes),
+        expr_spans: shift_range(entry.expr_spans, base_entry.expr_spans),
+        expr_expression_handles: shift_range(entry.expr_expression_handles, base_entry.expr_expression_handles),
+        expr_path_members: shift_range(entry.expr_path_members, base_entry.expr_path_members),
+        expr_path_text_owned_bytes: shift_range(entry.expr_path_text_owned_bytes, base_entry.expr_path_text_owned_bytes),
+        expr_fields: shift_range(entry.expr_fields, base_entry.expr_fields),
+        expr_static_arguments: shift_range(entry.expr_static_arguments, base_entry.expr_static_arguments),
+        expr_static_argument_ends: shift_range(entry.expr_static_argument_ends, base_entry.expr_static_argument_ends),
+        expr_lifetimes: shift_range(entry.expr_lifetimes, base_entry.expr_lifetimes),
+        expr_member_expressions: shift_range(entry.expr_member_expressions, base_entry.expr_member_expressions),
+        expr_call_expressions: shift_range(entry.expr_call_expressions, base_entry.expr_call_expressions),
+        expr_integer_expressions: shift_range(entry.expr_integer_expressions, base_entry.expr_integer_expressions),
+        expr_cast_expressions: shift_range(entry.expr_cast_expressions, base_entry.expr_cast_expressions),
+        expr_struct_literals: shift_range(entry.expr_struct_literals, base_entry.expr_struct_literals),
+        expr_float_spellings: shift_range(entry.expr_float_spellings, base_entry.expr_float_spellings),
+        expr_membership_expressions: shift_range(entry.expr_membership_expressions, base_entry.expr_membership_expressions),
+        expr_name_extras: shift_range(entry.expr_name_extras, base_entry.expr_name_extras),
+        flow_assembly_graphs: shift_range(entry.flow_assembly_graphs, base_entry.flow_assembly_graphs),
+        flow_assembly_blocks: shift_range(entry.flow_assembly_blocks, base_entry.flow_assembly_blocks),
+        flow_assembly_instructions: shift_range(entry.flow_assembly_instructions, base_entry.flow_assembly_instructions),
+        flow_assembly_operands: shift_range(entry.flow_assembly_operands, base_entry.flow_assembly_operands),
+        flow_assembly_facts: shift_range(entry.flow_assembly_facts, base_entry.flow_assembly_facts),
+        flow_assembly_registers: shift_range(entry.flow_assembly_registers, base_entry.flow_assembly_registers),
+        flow_handles: shift_range(entry.flow_handles, base_entry.flow_handles),
+        flow_block_statements: shift_range(entry.flow_block_statements, base_entry.flow_block_statements),
+        flow_dispatches_items: shift_range(entry.flow_dispatches_items, base_entry.flow_dispatches_items),
+        flow_dispatches_subjects: shift_range(entry.flow_dispatches_subjects, base_entry.flow_dispatches_subjects),
+        flow_dispatches_arms: shift_range(entry.flow_dispatches_arms, base_entry.flow_dispatches_arms),
+        flow_dispatches_patterns: shift_range(entry.flow_dispatches_patterns, base_entry.flow_dispatches_patterns),
+        flow_dispatches_outcome_proof_selectors: shift_range(entry.flow_dispatches_outcome_proof_selectors, base_entry.flow_dispatches_outcome_proof_selectors),
+        flow_statements: shift_range(entry.flow_statements, base_entry.flow_statements),
+        flow_local_data: shift_range(entry.flow_local_data, base_entry.flow_local_data),
+        flow_transitions: shift_range(entry.flow_transitions, base_entry.flow_transitions),
+        flow_proof_output_bindings: shift_range(entry.flow_proof_output_bindings, base_entry.flow_proof_output_bindings),
+        flow_assignments: shift_range(entry.flow_assignments, base_entry.flow_assignments),
+        flow_targets: shift_range(entry.flow_targets, base_entry.flow_targets),
+        flow_selectors: shift_range(entry.flow_selectors, base_entry.flow_selectors),
+        flow_generated_names_owned_bytes: shift_range(entry.flow_generated_names_owned_bytes, base_entry.flow_generated_names_owned_bytes),
+        refs_generated_names_owned_bytes: shift_range(entry.refs_generated_names_owned_bytes, base_entry.refs_generated_names_owned_bytes),
+        refs_nodes: shift_range(entry.refs_nodes, base_entry.refs_nodes),
+        refs_names: shift_range(entry.refs_names, base_entry.refs_names),
+        refs_constraints: shift_range(entry.refs_constraints, base_entry.refs_constraints),
+        refs_arguments: shift_range(entry.refs_arguments, base_entry.refs_arguments),
+        refs_lifetimes: shift_range(entry.refs_lifetimes, base_entry.refs_lifetimes),
+        root_kinds: entry.root_kinds,
+        non_empty_groups: entry.non_empty_groups
+    }
+}
+
+// Deterministically append every packed page of `source` onto `destination` in
+// exact index order using one bulk column copy per column. Produces a
+// bit-for-bit identical `Block` to calling `append` serially on the combined
+// file sequence. Fails closed without advancing `destination.packed_count`.
+public machine append_block(
+    destination: @mutable Block,
+    source: @Block
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let source_count: u64 = source.packed_count;
+    let base_count: u64 = destination.packed_count;
+    let outcome: bool8 = match {
+        source_count == 0u64 -> true,
+        source_count > source.entries.length || base_count > destination.entries.length -> false,
+        base_count > 18446744073709551615u64 - source_count -> false,
+        _ -> {
+            let new_count: u64 = base_count + source_count;
+            let source_entries: @[DirectoryEntry] = |dynamic_buffer|::as_slice::<DirectoryEntry>(@source.entries);
+            let source_tail: DirectoryEntry = source_entries[source_count - 1u64];
+            let base_entry: DirectoryEntry = match base_count == 0u64 {
+                true -> DirectoryEntry { .. },
+                false -> {
+                    let destination_entries: @[DirectoryEntry] = |dynamic_buffer|::as_slice::<DirectoryEntry>(@destination.entries);
+                    destination_entries[base_count - 1u64]
+                }
+            };
+            match {
+                !validate_entries(source_entries, source_count, @base_entry, @source_tail, 0u64) -> false,
+                !|dynamic_buffer|::ensure_len_zeroed_in_place::<DirectoryEntry>(@mutable destination.entries, new_count) -> false,
+                !merge_group_0(destination, source, @base_entry, @source_tail) -> false,
+                !merge_group_1(destination, source, @base_entry, @source_tail) -> false,
+                !merge_group_2(destination, source, @base_entry, @source_tail) -> false,
+                !merge_group_3(destination, source, @base_entry, @source_tail) -> false,
+                !merge_group_4(destination, source, @base_entry, @source_tail) -> false,
+                !merge_group_5(destination, source, @base_entry, @source_tail) -> false,
+                !merge_group_6(destination, source, @base_entry, @source_tail) -> false,
+                !merge_group_7(destination, source, @base_entry, @source_tail) -> false,
+                !merge_group_8(destination, source, @base_entry, @source_tail) -> false,
+                !merge_group_9(destination, source, @base_entry, @source_tail) -> false,
+                _ -> {
+                    let destination_mutable: @mutable [DirectoryEntry] = |dynamic_buffer|::as_mut_slice::<DirectoryEntry>(@mutable destination.entries);
+                    match new_count <= destination_mutable.length {
+                        true -> {
+                            copy_shifted_entries(source_entries, destination_mutable, base_count, source_count, @base_entry, 0u64);
+                            destination.packed_count = new_count;
+                            true
+                        },
+                        false -> false
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine validate_entries(
+        source_entries: @[DirectoryEntry],
+        source_count: u64,
+        base_entry: @DirectoryEntry,
+        source_tail: @DirectoryEntry,
+        entry_index: u64
+    ) -> bool8
+        requires source_count <= source_entries.length && entry_index <= source_count
+        terminates by source_count - entry_index
+    {
+        let valid: bool8 = match entry_index == source_count {
+            true -> true,
+            false ->
+                match directory_entry_fits(@source_entries[entry_index], base_entry, source_tail) {
+                    true -> validate_entries(source_entries, source_count, base_entry, source_tail, entry_index + 1u64),
+                    false -> false
+                }
+        };
+        valid
+    }
+
+    machine copy_shifted_entries(
+        source_entries: @[DirectoryEntry],
+        destination_entries: @mutable [DirectoryEntry],
+        base_count: u64,
+        source_count: u64,
+        base_entry: @DirectoryEntry,
+        entry_index: u64
+    )
+        requires source_count <= source_entries.length
+        requires base_count <= destination_entries.length
+        requires source_count <= destination_entries.length - base_count
+        requires entry_index <= source_count
+        terminates by source_count - entry_index
+    {
+        match entry_index == source_count {
+            true -> {},
+            false -> {
+                destination_entries[base_count + entry_index] = shift_directory_entry(@source_entries[entry_index], base_entry);
+                copy_shifted_entries(source_entries, destination_entries, base_count, source_count, base_entry, entry_index + 1u64)
+            }
+        };
+    }
+}
+
+machine range_equal(
+    left: Range,
+    right: Range
+) -> bool8 {
+    left.start == right.start && left.len == right.len
+}
+
+machine bytes_prefix_equal(
+    left: @[u8],
+    right: @[u8],
+    byte_count: u64
+) -> bool8 {
+    let outcome: bool8 = match byte_count <= left.length && byte_count <= right.length {
+        false -> false,
+        true -> step(left, right, 0u64, byte_count)
+    };
+    outcome
+
+    machine step(
+        left: @[u8],
+        right: @[u8],
+        cursor: u64,
+        byte_count: u64
+    ) -> bool8
+        requires byte_count <= left.length && byte_count <= right.length && cursor <= byte_count
+        terminates by byte_count - cursor
+    {
+        transition {
+            cursor == byte_count -> true,
+            left[cursor] != right[cursor] -> false,
+            _ -> step(left, right, cursor + 1u64, byte_count)
+        }
+    }
+}
+
+machine u32_prefix_equal(
+    left: @[u32],
+    right: @[u32],
+    element_count: u64
+) -> bool8 {
+    let outcome: bool8 = match element_count <= left.length && element_count <= right.length {
+        false -> false,
+        true -> step(left, right, 0u64, element_count)
+    };
+    outcome
+
+    machine step(
+        left: @[u32],
+        right: @[u32],
+        cursor: u64,
+        element_count: u64
+    ) -> bool8
+        requires element_count <= left.length && element_count <= right.length && cursor <= element_count
+        terminates by element_count - cursor
+    {
+        transition {
+            cursor == element_count -> true,
+            left[cursor] != right[cursor] -> false,
+            _ -> step(left, right, cursor + 1u64, element_count)
+        }
+    }
+}
+
+machine u64_prefix_equal(
+    left: @[u64],
+    right: @[u64],
+    element_count: u64
+) -> bool8 {
+    let outcome: bool8 = match element_count <= left.length && element_count <= right.length {
+        false -> false,
+        true -> step(left, right, 0u64, element_count)
+    };
+    outcome
+
+    machine step(
+        left: @[u64],
+        right: @[u64],
+        cursor: u64,
+        element_count: u64
+    ) -> bool8
+        requires element_count <= left.length && element_count <= right.length && cursor <= element_count
+        terminates by element_count - cursor
+    {
+        transition {
+            cursor == element_count -> true,
+            left[cursor] != right[cursor] -> false,
+            _ -> step(left, right, cursor + 1u64, element_count)
+        }
+    }
+}
+
+machine directory_entries_equal(
+    left: @DirectoryEntry,
+    right: @DirectoryEntry
+) -> bool8 {
+    let header_ok: bool8 = left.file.source_id.index == right.file.source_id.index && left.file.source.start == right.file.source.start && left.file.source.len == right.file.source.len
+        && left.file.path.start == right.file.path.start && left.file.path.len == right.file.path.len && left.file.origin == right.file.origin
+        && left.source.generation == right.source.generation && left.source.text_offset == right.source.text_offset && left.source.text_len == right.source.text_len
+        && left.spelling_length == right.spelling_length && left.spelling_direct == right.spelling_direct && left.root_kinds == right.root_kinds
+        && left.non_empty_groups == right.non_empty_groups;
+    let g0: bool8 = range_equal(left.tokens_decoded_bytes, right.tokens_decoded_bytes) && range_equal(left.spelling_bytes, right.spelling_bytes)
+        && range_equal(left.spelling_entries, right.spelling_entries) && range_equal(left.roots_items, right.roots_items) && range_equal(
+        left.roots_members,
+        right.roots_members
+    ) && range_equal(left.roots_imports, right.roots_imports) && range_equal(left.roots_signatures_items, right.roots_signatures_items) && range_equal(
+        left.roots_conformances_items,
+        right.roots_conformances_items
+    );
+    let g1: bool8 = range_equal(left.roots_clauses_realizations, right.roots_clauses_realizations) && range_equal(
+        left.roots_clauses_items,
+        right.roots_clauses_items
+    ) && range_equal(left.roots_clauses_facts, right.roots_clauses_facts) && range_equal(left.roots_clauses_fact_spans, right.roots_clauses_fact_spans)
+        && range_equal(left.roots_parameters_callbacks, right.roots_parameters_callbacks) && range_equal(
+        left.roots_parameters_items,
+        right.roots_parameters_items
+    ) && range_equal(left.roots_qualifiers_rows, right.roots_qualifiers_rows) && range_equal(
+        left.trees_retired_members_values,
+        right.trees_retired_members_values
+    );
+    let g2: bool8 = range_equal(left.trees_retired_payload_fields_values, right.trees_retired_payload_fields_values) && range_equal(
+        left.trees_generics_lifetimes,
+        right.trees_generics_lifetimes
+    ) && range_equal(left.trees_generics_types, right.trees_generics_types) && range_equal(left.trees_mathematics_types, right.trees_mathematics_types)
+        && range_equal(left.trees_mathematics_parameters, right.trees_mathematics_parameters) && range_equal(left.trees_data_members, right.trees_data_members)
+        && range_equal(left.trees_inline_data_defs, right.trees_inline_data_defs) && range_equal(
+        left.trees_inline_data_members,
+        right.trees_inline_data_members
+    );
+    let g3: bool8 = range_equal(left.trees_payload_fields, right.trees_payload_fields) && range_equal(
+        left.trees_nested_machines_items,
+        right.trees_nested_machines_items
+    ) && range_equal(left.expr_subjects, right.expr_subjects) && range_equal(left.expr_patterns, right.expr_patterns) && range_equal(
+        left.expr_match_fields,
+        right.expr_match_fields
+    ) && range_equal(left.expr_arms, right.expr_arms) && range_equal(left.expr_qualifiers, right.expr_qualifiers) && range_equal(
+        left.expr_nodes,
+        right.expr_nodes
+    );
+    let g4: bool8 = range_equal(left.expr_spans, right.expr_spans) && range_equal(left.expr_expression_handles, right.expr_expression_handles)
+        && range_equal(left.expr_path_members, right.expr_path_members) && range_equal(left.expr_path_text_owned_bytes, right.expr_path_text_owned_bytes)
+        && range_equal(left.expr_fields, right.expr_fields) && range_equal(left.expr_static_arguments, right.expr_static_arguments) && range_equal(
+        left.expr_static_argument_ends,
+        right.expr_static_argument_ends
+    ) && range_equal(left.expr_lifetimes, right.expr_lifetimes);
+    let g5: bool8 = range_equal(left.expr_member_expressions, right.expr_member_expressions) && range_equal(
+        left.expr_call_expressions,
+        right.expr_call_expressions
+    ) && range_equal(left.expr_integer_expressions, right.expr_integer_expressions) && range_equal(left.expr_cast_expressions, right.expr_cast_expressions)
+        && range_equal(left.expr_struct_literals, right.expr_struct_literals) && range_equal(left.expr_float_spellings, right.expr_float_spellings)
+        && range_equal(left.expr_membership_expressions, right.expr_membership_expressions) && range_equal(left.expr_name_extras, right.expr_name_extras);
+    let g6: bool8 = range_equal(left.flow_assembly_graphs, right.flow_assembly_graphs) && range_equal(left.flow_assembly_blocks, right.flow_assembly_blocks)
+        && range_equal(left.flow_assembly_instructions, right.flow_assembly_instructions) && range_equal(
+        left.flow_assembly_operands,
+        right.flow_assembly_operands
+    ) && range_equal(left.flow_assembly_facts, right.flow_assembly_facts) && range_equal(left.flow_assembly_registers, right.flow_assembly_registers)
+        && range_equal(left.flow_handles, right.flow_handles) && range_equal(left.flow_block_statements, right.flow_block_statements);
+    let g7: bool8 = range_equal(left.flow_dispatches_items, right.flow_dispatches_items) && range_equal(
+        left.flow_dispatches_subjects,
+        right.flow_dispatches_subjects
+    ) && range_equal(left.flow_dispatches_arms, right.flow_dispatches_arms) && range_equal(left.flow_dispatches_patterns, right.flow_dispatches_patterns)
+        && range_equal(left.flow_dispatches_outcome_proof_selectors, right.flow_dispatches_outcome_proof_selectors) && range_equal(
+        left.flow_statements,
+        right.flow_statements
+    ) && range_equal(left.flow_local_data, right.flow_local_data) && range_equal(left.flow_transitions, right.flow_transitions);
+    let g8: bool8 = range_equal(left.flow_proof_output_bindings, right.flow_proof_output_bindings) && range_equal(left.flow_assignments, right.flow_assignments)
+        && range_equal(left.flow_targets, right.flow_targets) && range_equal(left.flow_selectors, right.flow_selectors) && range_equal(
+        left.flow_generated_names_owned_bytes,
+        right.flow_generated_names_owned_bytes
+    ) && range_equal(left.refs_generated_names_owned_bytes, right.refs_generated_names_owned_bytes) && range_equal(left.refs_nodes, right.refs_nodes);
+    let g9: bool8 = range_equal(left.refs_names, right.refs_names) && range_equal(left.refs_constraints, right.refs_constraints) && range_equal(
+        left.refs_arguments,
+        right.refs_arguments
+    ) && range_equal(left.refs_lifetimes, right.refs_lifetimes);
+    header_ok && g0 && g1 && g2 && g3 && g4 && g5 && g6 && g7 && g8 && g9
+}
+
+// Verifies exact directory layout, every column span, and raw scalar/byte
+// columns match between two packed blocks (used by strip parity checks).
+public machine blocks_have_identical_layout(
+    left: @Block,
+    right: @Block
+) -> bool8 {
+    let count: u64 = left.packed_count;
+    let outcome: bool8 = match {
+        count != right.packed_count -> false,
+        count == 0u64 -> true,
+        count > left.entries.length || count > right.entries.length -> false,
+        _ -> {
+            let left_entries: @[DirectoryEntry] = |dynamic_buffer|::as_slice::<DirectoryEntry>(@left.entries);
+            let right_entries: @[DirectoryEntry] = |dynamic_buffer|::as_slice::<DirectoryEntry>(@right.entries);
+            let last: DirectoryEntry = left_entries[count - 1u64];
+            let entries_ok: bool8 = check_entries(left_entries, right_entries, count, 0u64);
+            let bytes_ok: bool8 = bytes_prefix_equal(
+                |dynamic_buffer|::as_slice::<u8>(@left.tokens_decoded_bytes),
+                |dynamic_buffer|::as_slice::<u8>(@right.tokens_decoded_bytes),
+                last.tokens_decoded_bytes.start +| last.tokens_decoded_bytes.len
+            ) && bytes_prefix_equal(
+                |dynamic_buffer|::as_slice::<u8>(@left.spelling_bytes),
+                |dynamic_buffer|::as_slice::<u8>(@right.spelling_bytes),
+                last.spelling_bytes.start +| last.spelling_bytes.len
+            ) && bytes_prefix_equal(
+                |dynamic_buffer|::as_slice::<u8>(@left.expr_path_text_owned_bytes),
+                |dynamic_buffer|::as_slice::<u8>(@right.expr_path_text_owned_bytes),
+                last.expr_path_text_owned_bytes.start +| last.expr_path_text_owned_bytes.len
+            ) && bytes_prefix_equal(
+                |dynamic_buffer|::as_slice::<u8>(@left.flow_generated_names_owned_bytes),
+                |dynamic_buffer|::as_slice::<u8>(@right.flow_generated_names_owned_bytes),
+                last.flow_generated_names_owned_bytes.start +| last.flow_generated_names_owned_bytes.len
+            ) && bytes_prefix_equal(
+                |dynamic_buffer|::as_slice::<u8>(@left.refs_generated_names_owned_bytes),
+                |dynamic_buffer|::as_slice::<u8>(@right.refs_generated_names_owned_bytes),
+                last.refs_generated_names_owned_bytes.start +| last.refs_generated_names_owned_bytes.len
+            );
+            let scalars_ok: bool8 = u64_prefix_equal(
+                |dynamic_buffer|::as_slice::<u64>(@left.trees_retired_members_values),
+                |dynamic_buffer|::as_slice::<u64>(@right.trees_retired_members_values),
+                last.trees_retired_members_values.start +| last.trees_retired_members_values.len
+            ) && u64_prefix_equal(
+                |dynamic_buffer|::as_slice::<u64>(@left.trees_retired_payload_fields_values),
+                |dynamic_buffer|::as_slice::<u64>(@right.trees_retired_payload_fields_values),
+                last.trees_retired_payload_fields_values.start +| last.trees_retired_payload_fields_values.len
+            ) && u32_prefix_equal(
+                |dynamic_buffer|::as_slice::<u32>(@left.expr_static_argument_ends),
+                |dynamic_buffer|::as_slice::<u32>(@right.expr_static_argument_ends),
+                last.expr_static_argument_ends.start +| last.expr_static_argument_ends.len
+            );
+            entries_ok && bytes_ok && scalars_ok
+        }
+    };
+    outcome
+
+    machine check_entries(
+        left_entries: @[DirectoryEntry],
+        right_entries: @[DirectoryEntry],
+        count: u64,
+        entry_index: u64
+    ) -> bool8
+        requires count <= left_entries.length && count <= right_entries.length && entry_index <= count
+        terminates by count - entry_index
+    {
+        let matched: bool8 = match {
+            entry_index == count -> true,
+            !directory_entries_equal(@left_entries[entry_index], @right_entries[entry_index]) -> false,
+            _ -> check_entries(left_entries, right_entries, count, entry_index + 1u64)
+        };
+        matched
+    }
+}
+
 public machine read<'a>(
     v: View<'a>,
     index: u64,

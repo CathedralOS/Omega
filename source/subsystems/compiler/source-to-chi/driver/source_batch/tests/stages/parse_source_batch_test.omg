@@ -12,6 +12,7 @@ use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/contracts_and_types/data.omg as records;
 use source-syntax/source_syntax.omg as syntax;
 use driver/source_batch/stages/parse_source_batch.omg as batch;
+use driver/source_batch/stages/parse_scalar_source_batch.omg as scalar_batch;
 use driver/source_batch/semantics/declared_boundary_types.omg as declared_boundary;
 use driver/source_batch/support/packed_syntax.omg as packed;
 use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
@@ -847,4 +848,776 @@ machine verify_static_selection_type_expr_summaries(
     |test_helpers|::require_true(!|packed|::lacks_kinds(summary_const_expr, |packed|::KIND_HEADER_EXPRS));
     |test_helpers|::require_true(summary_plain_name.known && |packed|::lacks_kinds(summary_plain_name, |packed|::KIND_TYPE_EXPRS));
     |test_helpers|::require_true(summary_cyclic.known && !|packed|::lacks_kinds(summary_cyclic, |packed|::KIND_TYPE_EXPRS));
+}
+
+machine open_parse_scratch(
+) -> |syntax|::ParseScratch
+    crashes? Trap
+{
+    let outcome: |syntax|::ParseScratch = match |parser|::parse_scratch_create() {
+        |parser|::ParseScratchCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |parser|::ParseScratchCreateOutcome::Ok { scratch } -> move scratch
+    };
+    outcome
+}
+
+machine verify_pages_match(
+    left: @|packed|::Block,
+    right: @|packed|::Block,
+    left_page: @mutable |syntax|::ParsedText,
+    right_page: @mutable |syntax|::ParsedText,
+    page_index: u64,
+    total_pages: u64
+)
+    requires page_index <= total_pages
+    terminates by total_pages - page_index
+    crashes? Trap
+{
+    match page_index == total_pages {
+        true -> {},
+        false -> {
+            |test_helpers|::require_true(read_page(left, page_index, left_page));
+            |test_helpers|::require_true(read_page(right, page_index, right_page));
+            |test_helpers|::require_true(left_page.roots.tables.text.sources[0].generation == right_page.roots.tables.text.sources[0].generation);
+            |test_helpers|::require_true(left_page.roots.tables.text.sources[0].text_len == right_page.roots.tables.text.sources[0].text_len);
+            |test_helpers|::require_true(left_page.roots.count == right_page.roots.count);
+            |test_helpers|::require_true(left_page.roots.import_count == right_page.roots.import_count);
+            |test_helpers|::require_true(left_page.roots.tables.expressions.count == right_page.roots.tables.expressions.count);
+            |test_helpers|::require_true(left_page.roots.tables.statements.count == right_page.roots.tables.statements.count);
+            |test_helpers|::require_true(left_page.roots.tables.type_references.count == right_page.roots.tables.type_references.count);
+            |test_helpers|::require_true(left_page.roots.tables.spellings.length == right_page.roots.tables.spellings.length);
+            |test_helpers|::require_true(left_page.tokens.decoded_byte_len == right_page.tokens.decoded_byte_len);
+            verify_pages_match(left, right, left_page, right_page, page_index + 1u64, total_pages)
+        }
+    };
+}
+
+public machine test_parse_selected_slices_strip_parity_1_vs_4()
+    satisfies ParseSourceBatchTests::run
+    crashes? Trap
+{
+    let source0: @[u8] = "public const BASE: u64 = 7u64; public data Pair [copy] { left: u64; right: u64; }";
+    let source1: @[u8] = "public data Tag [copy] { case Alpha; case Beta(value: u64); }";
+    let source2: @[u8] = "public trait Metric { machine score(value: u64) -> u64; }";
+    let source3: @[u8] = "public machine add_one(value: u64) -> u64 { value +% 1u64 }";
+    let source4: @[u8] = "public machine choose(flag: bool8, left: u64, right: u64) -> u64 { transition flag { true -> left, false -> right } }";
+    let source5: @[u8] = "public data Boxed<T [copy]> [copy] { inner: T; }";
+    let source6: @[u8] = "public machine double_sum(left: u64, right: u64) -> u64 { let total: u64 = left +% right; total +% total }";
+    let source7: @[u8] = "public const TAIL_LIMIT: u64 = 64u64; public machine clamp_tail(value: u64) -> u64 { let bounded: u64 = match value > TAIL_LIMIT { true -> TAIL_LIMIT, false -> value }; bounded }";
+
+    mutable pool: [u8; 1024];
+    mutable cursor: u64 = 0u64;
+    let s0_start: u64 = cursor;
+    |test_helpers|::require_true(|slice|::copy_range::<u8>(source0, @mutable pool[..], 0u64, s0_start, source0.length));
+    cursor = cursor + source0.length;
+    let s1_start: u64 = cursor;
+    |test_helpers|::require_true(|slice|::copy_range::<u8>(source1, @mutable pool[..], 0u64, s1_start, source1.length));
+    cursor = cursor + source1.length;
+    let s2_start: u64 = cursor;
+    |test_helpers|::require_true(|slice|::copy_range::<u8>(source2, @mutable pool[..], 0u64, s2_start, source2.length));
+    cursor = cursor + source2.length;
+    let s3_start: u64 = cursor;
+    |test_helpers|::require_true(|slice|::copy_range::<u8>(source3, @mutable pool[..], 0u64, s3_start, source3.length));
+    cursor = cursor + source3.length;
+    let s4_start: u64 = cursor;
+    |test_helpers|::require_true(|slice|::copy_range::<u8>(source4, @mutable pool[..], 0u64, s4_start, source4.length));
+    cursor = cursor + source4.length;
+    let s5_start: u64 = cursor;
+    |test_helpers|::require_true(|slice|::copy_range::<u8>(source5, @mutable pool[..], 0u64, s5_start, source5.length));
+    cursor = cursor + source5.length;
+    let s6_start: u64 = cursor;
+    |test_helpers|::require_true(|slice|::copy_range::<u8>(source6, @mutable pool[..], 0u64, s6_start, source6.length));
+    cursor = cursor + source6.length;
+    let s7_start: u64 = cursor;
+    |test_helpers|::require_true(|slice|::copy_range::<u8>(source7, @mutable pool[..], 0u64, s7_start, source7.length));
+    cursor = cursor + source7.length;
+
+    let files: [|custody|::SourceFile; 8] = [
+        |test_helpers|::source_file_span(0u64, s0_start, source0.length),
+        |test_helpers|::source_file_span(1u64, s1_start, source1.length),
+        |test_helpers|::source_file_span(2u64, s2_start, source2.length),
+        |test_helpers|::source_file_span(3u64, s3_start, source3.length),
+        |test_helpers|::source_file_span(4u64, s4_start, source4.length),
+        |test_helpers|::source_file_span(5u64, s5_start, source5.length),
+        |test_helpers|::source_file_span(6u64, s6_start, source6.length),
+        |test_helpers|::source_file_span(7u64, s7_start, source7.length)
+    ];
+    let bytes: @[u8] = @pool[..cursor];
+    let no_flags: [bool8; 0] = [];
+    let explicit_flags: [bool8; 8] = [true, false, true, true, true, false, true, true];
+
+    // Verify both SEL_ALL (8/8 files) and SEL_EXPLICIT (6/8 files) with 1 strip vs 4 strips.
+    verify_selected_mode(@files[..], bytes, |sources|::SEL_ALL, @no_flags[..], 0u64, 7u32, 8u64);
+    verify_selected_mode(@files[..], bytes, |sources|::SEL_EXPLICIT, @explicit_flags[..], 8u64, 13u32, 6u64);
+
+    machine verify_selected_mode(
+        files: @[|custody|::SourceFile],
+        bytes: @[u8],
+        kind: u8,
+        flags: @[bool8],
+        flag_len: u64,
+        first_page: u32,
+        expected_count: u64
+    )
+        requires files.length == 8u64
+        crashes? Trap
+    {
+        mutable serial_block: |packed|::Block = |test_helpers|::open_packed_block();
+        mutable one_strip_block: |packed|::Block = |test_helpers|::open_packed_block();
+        mutable four_strip_block: |packed|::Block = |test_helpers|::open_packed_block();
+        mutable worker_block: |packed|::Block = |test_helpers|::open_packed_block();
+        mutable worker_scratch: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+        mutable worker_parse_scratch: |syntax|::ParseScratch = open_parse_scratch();
+        mutable compare_left: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+        mutable compare_right: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+        mutable one_outcomes: [|batch|::FileParseOutcome; 8];
+        mutable four_outcomes: [|batch|::FileParseOutcome; 8];
+
+        match |batch|::parse_selected_slices(files, bytes, kind, flags, flag_len, first_page, @mutable serial_block) {
+            |batch|::BatchResult::Complete { count } -> |test_helpers|::require_true(count == expected_count),
+            _ -> {
+                crash Trap;
+            }
+        };
+
+        let one_strip: |batch|::StripParseOutcome = |batch|::parse_selected_slices_strip(
+            files,
+            bytes,
+            kind,
+            flags,
+            flag_len,
+            first_page,
+            0u64,
+            0u64,
+            8u64,
+            @mutable worker_scratch,
+            @mutable worker_parse_scratch,
+            @mutable worker_block,
+            @mutable one_outcomes[..]
+        );
+        let merged_one: |batch|::StripParseOutcome = |batch|::merge_parsed_strip_block(
+            @mutable one_strip_block,
+            @worker_block,
+            |batch|::empty_strip_parse_outcome(0u64),
+            one_strip,
+            false
+        );
+        match merged_one.result {
+            |batch|::BatchResult::Complete { count } -> |test_helpers|::require_true(count == expected_count),
+            _ -> {
+                crash Trap;
+            }
+        };
+
+        // 4 strips [0..2), [2..4), [4..6), [6..8) reusing one worker scratch + one strip block.
+        mutable combined: |batch|::StripParseOutcome = |batch|::empty_strip_parse_outcome(0u64);
+        let strip0: |batch|::StripParseOutcome = |batch|::parse_selected_slices_strip(
+            files,
+            bytes,
+            kind,
+            flags,
+            flag_len,
+            first_page,
+            |batch|::count_selected_before(kind, flags, flag_len, 0u64),
+            0u64,
+            2u64,
+            @mutable worker_scratch,
+            @mutable worker_parse_scratch,
+            @mutable worker_block,
+            @mutable four_outcomes[0..2]
+        );
+        combined = |batch|::merge_parsed_strip_block(@mutable four_strip_block, @worker_block, combined, strip0, false);
+
+        let strip1: |batch|::StripParseOutcome = |batch|::parse_selected_slices_strip(
+            files,
+            bytes,
+            kind,
+            flags,
+            flag_len,
+            first_page,
+            |batch|::count_selected_before(kind, flags, flag_len, 2u64),
+            2u64,
+            4u64,
+            @mutable worker_scratch,
+            @mutable worker_parse_scratch,
+            @mutable worker_block,
+            @mutable four_outcomes[2..4]
+        );
+        combined = |batch|::merge_parsed_strip_block(@mutable four_strip_block, @worker_block, combined, strip1, false);
+
+        let strip2: |batch|::StripParseOutcome = |batch|::parse_selected_slices_strip(
+            files,
+            bytes,
+            kind,
+            flags,
+            flag_len,
+            first_page,
+            |batch|::count_selected_before(kind, flags, flag_len, 4u64),
+            4u64,
+            6u64,
+            @mutable worker_scratch,
+            @mutable worker_parse_scratch,
+            @mutable worker_block,
+            @mutable four_outcomes[4..6]
+        );
+        combined = |batch|::merge_parsed_strip_block(@mutable four_strip_block, @worker_block, combined, strip2, false);
+
+        let strip3: |batch|::StripParseOutcome = |batch|::parse_selected_slices_strip(
+            files,
+            bytes,
+            kind,
+            flags,
+            flag_len,
+            first_page,
+            |batch|::count_selected_before(kind, flags, flag_len, 6u64),
+            6u64,
+            8u64,
+            @mutable worker_scratch,
+            @mutable worker_parse_scratch,
+            @mutable worker_block,
+            @mutable four_outcomes[6..8]
+        );
+        combined = |batch|::merge_parsed_strip_block(@mutable four_strip_block, @worker_block, combined, strip3, false);
+
+        match combined.result {
+            |batch|::BatchResult::Complete { count } -> |test_helpers|::require_true(count == expected_count),
+            _ -> {
+                crash Trap;
+            }
+        };
+        |test_helpers|::require_true(|packed|::blocks_have_identical_layout(@serial_block, @one_strip_block));
+        |test_helpers|::require_true(|packed|::blocks_have_identical_layout(@serial_block, @four_strip_block));
+        verify_pages_match(@serial_block, @four_strip_block, @mutable compare_left, @mutable compare_right, 0u64, expected_count);
+        verify_outcomes_match(@one_outcomes[..], @four_outcomes[..], 0u64);
+
+        |syntax|::parsed_text_release(move compare_right);
+        |syntax|::parsed_text_release(move compare_left);
+        |parser|::parse_scratch_release(move worker_parse_scratch);
+        |syntax|::parsed_text_release(move worker_scratch);
+        |packed|::block_release(move worker_block);
+        |packed|::block_release(move four_strip_block);
+        |packed|::block_release(move one_strip_block);
+        |packed|::block_release(move serial_block);
+    }
+
+    machine verify_outcomes_match(
+        left: @[|batch|::FileParseOutcome],
+        right: @[|batch|::FileParseOutcome],
+        cursor: u64
+    )
+        requires left.length == right.length && cursor <= left.length
+        terminates by left.length - cursor
+        crashes? Trap
+    {
+        match cursor == left.length {
+            true -> {},
+            false -> {
+                |test_helpers|::require_true(left[cursor].source_id == right[cursor].source_id);
+                |test_helpers|::require_true(left[cursor].generation == right[cursor].generation);
+                |test_helpers|::require_true(left[cursor].selected == right[cursor].selected);
+                |test_helpers|::require_true(left[cursor].packed_index == right[cursor].packed_index);
+                |test_helpers|::require_true(left[cursor].invalid_source == right[cursor].invalid_source);
+                |test_helpers|::require_true(left[cursor].capacity_error == right[cursor].capacity_error);
+                |test_helpers|::require_true(left[cursor].result in |syntax|::ParseResult::Complete && right[cursor].result in |syntax|::ParseResult::Complete);
+                verify_outcomes_match(left, right, cursor + 1u64)
+            }
+        };
+    }
+}
+
+public machine test_parse_range_and_scalar_strip_parity_1_vs_4()
+    satisfies ParseSourceBatchTests::run
+    crashes? Trap
+{
+    let entry_src: @[u8] = "/*entry*/";
+    let f1: @[u8] = "public data Point [copy] { horizontal: u64; vertical: u64; }";
+    let f2: @[u8] = "public const SCALE: u64 = 4u64;";
+    let f3: @[u8] = "public machine origin() -> u64 { 0u64 }";
+    let f4: @[u8] = "public machine step(current: u64) -> u64 { current +% 2u64 }";
+    let f5: @[u8] = "public data Flag [copy] { case Off; case On; }";
+    let f6: @[u8] = "public machine toggle(value: bool8) -> bool8 { !value }";
+    let f7: @[u8] = "public trait Counter { machine count() -> u64; }";
+    let f8: @[u8] = "public machine clamp_small(value: u64) -> u64 { transition value > 8u64 { true -> 8u64, false -> value } }";
+
+    mutable pool: [u8; 1024];
+    mutable cursor: u64 = 0u64;
+    let p0: u64 = cursor;
+    |test_helpers|::require_true(|slice|::copy_range::<u8>(entry_src, @mutable pool[..], 0u64, p0, entry_src.length));
+    cursor = cursor + entry_src.length;
+    let p1: u64 = cursor;
+    |test_helpers|::require_true(|slice|::copy_range::<u8>(f1, @mutable pool[..], 0u64, p1, f1.length));
+    cursor = cursor + f1.length;
+    let p2: u64 = cursor;
+    |test_helpers|::require_true(|slice|::copy_range::<u8>(f2, @mutable pool[..], 0u64, p2, f2.length));
+    cursor = cursor + f2.length;
+    let p3: u64 = cursor;
+    |test_helpers|::require_true(|slice|::copy_range::<u8>(f3, @mutable pool[..], 0u64, p3, f3.length));
+    cursor = cursor + f3.length;
+    let p4: u64 = cursor;
+    |test_helpers|::require_true(|slice|::copy_range::<u8>(f4, @mutable pool[..], 0u64, p4, f4.length));
+    cursor = cursor + f4.length;
+    let p5: u64 = cursor;
+    |test_helpers|::require_true(|slice|::copy_range::<u8>(f5, @mutable pool[..], 0u64, p5, f5.length));
+    cursor = cursor + f5.length;
+    let p6: u64 = cursor;
+    |test_helpers|::require_true(|slice|::copy_range::<u8>(f6, @mutable pool[..], 0u64, p6, f6.length));
+    cursor = cursor + f6.length;
+    let p7: u64 = cursor;
+    |test_helpers|::require_true(|slice|::copy_range::<u8>(f7, @mutable pool[..], 0u64, p7, f7.length));
+    cursor = cursor + f7.length;
+    let p8: u64 = cursor;
+    |test_helpers|::require_true(|slice|::copy_range::<u8>(f8, @mutable pool[..], 0u64, p8, f8.length));
+    cursor = cursor + f8.length;
+
+    let files: [|custody|::SourceFile; 9] = [
+        |test_helpers|::source_file_span(0u64, p0, entry_src.length),
+        |test_helpers|::source_file_span(1u64, p1, f1.length),
+        |test_helpers|::source_file_span(2u64, p2, f2.length),
+        |test_helpers|::source_file_span(3u64, p3, f3.length),
+        |test_helpers|::source_file_span(4u64, p4, f4.length),
+        |test_helpers|::source_file_span(5u64, p5, f5.length),
+        |test_helpers|::source_file_span(6u64, p6, f6.length),
+        |test_helpers|::source_file_span(7u64, p7, f7.length),
+        |test_helpers|::source_file_span(8u64, p8, f8.length)
+    ];
+    let bytes: @[u8] = @pool[..cursor];
+
+    mutable serial_simd: |packed|::Block = |test_helpers|::open_packed_block();
+    mutable serial_scalar: |packed|::Block = |test_helpers|::open_packed_block();
+    mutable simd_four: |packed|::Block = |test_helpers|::open_packed_block();
+    mutable scalar_four: |packed|::Block = |test_helpers|::open_packed_block();
+    mutable worker_block: |packed|::Block = |test_helpers|::open_packed_block();
+    mutable scratch: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    mutable parse_scratch: |syntax|::ParseScratch = open_parse_scratch();
+    mutable invalid_index: u64 = 0u64;
+    mutable simd_outcomes: [|batch|::FileParseOutcome; 8];
+    mutable scalar_outcomes: [|scalar_batch|::FileParseOutcome; 8];
+
+    match |batch|::parse_range(@files[..], bytes, 1u64, @mutable serial_simd) {
+        |batch|::BatchResult::Complete { count } -> |test_helpers|::require_true(count == 8u64),
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |scalar_batch|::parse_scalar_range_detailed(@files[..], bytes, 1u64, @mutable serial_scalar, @mutable scratch, @mutable invalid_index) {
+        |scalar_batch|::BatchResult::Complete { count } -> |test_helpers|::require_true(count == 8u64),
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    // 4-strip SIMD parse_range_strip: [1..3), [3..5), [5..7), [7..9)
+    mutable simd_acc: |batch|::StripParseOutcome = |batch|::empty_strip_parse_outcome(1u64);
+    let simd0: |batch|::StripParseOutcome = |batch|::parse_range_strip(
+        @files[..],
+        bytes,
+        1u64,
+        3u64,
+        @mutable scratch,
+        @mutable parse_scratch,
+        @mutable worker_block,
+        @mutable simd_outcomes[0..2]
+    );
+    simd_acc = |batch|::merge_parsed_strip_block(@mutable simd_four, @worker_block, simd_acc, simd0, true);
+    let simd1: |batch|::StripParseOutcome = |batch|::parse_range_strip(
+        @files[..],
+        bytes,
+        3u64,
+        5u64,
+        @mutable scratch,
+        @mutable parse_scratch,
+        @mutable worker_block,
+        @mutable simd_outcomes[2..4]
+    );
+    simd_acc = |batch|::merge_parsed_strip_block(@mutable simd_four, @worker_block, simd_acc, simd1, true);
+    let simd2: |batch|::StripParseOutcome = |batch|::parse_range_strip(
+        @files[..],
+        bytes,
+        5u64,
+        7u64,
+        @mutable scratch,
+        @mutable parse_scratch,
+        @mutable worker_block,
+        @mutable simd_outcomes[4..6]
+    );
+    simd_acc = |batch|::merge_parsed_strip_block(@mutable simd_four, @worker_block, simd_acc, simd2, true);
+    let simd3: |batch|::StripParseOutcome = |batch|::parse_range_strip(
+        @files[..],
+        bytes,
+        7u64,
+        9u64,
+        @mutable scratch,
+        @mutable parse_scratch,
+        @mutable worker_block,
+        @mutable simd_outcomes[6..8]
+    );
+    simd_acc = |batch|::merge_parsed_strip_block(@mutable simd_four, @worker_block, simd_acc, simd3, true);
+    match simd_acc.result {
+        |batch|::BatchResult::Complete { count } -> |test_helpers|::require_true(count == 8u64 && simd_acc.packed_count == 8u64),
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    // 4-strip scalar parse_scalar_range_strip: [1..3), [3..5), [5..7), [7..9)
+    mutable scalar_acc: |scalar_batch|::StripParseOutcome = |scalar_batch|::empty_strip_parse_outcome(1u64);
+    let sc0: |scalar_batch|::StripParseOutcome = |scalar_batch|::parse_scalar_range_strip(
+        @files[..],
+        bytes,
+        1u64,
+        3u64,
+        @mutable scratch,
+        @mutable parse_scratch,
+        @mutable worker_block,
+        @mutable scalar_outcomes[0..2]
+    );
+    scalar_acc = |scalar_batch|::merge_parsed_strip_block(@mutable scalar_four, @worker_block, scalar_acc, sc0, true);
+    let sc1: |scalar_batch|::StripParseOutcome = |scalar_batch|::parse_scalar_range_strip(
+        @files[..],
+        bytes,
+        3u64,
+        5u64,
+        @mutable scratch,
+        @mutable parse_scratch,
+        @mutable worker_block,
+        @mutable scalar_outcomes[2..4]
+    );
+    scalar_acc = |scalar_batch|::merge_parsed_strip_block(@mutable scalar_four, @worker_block, scalar_acc, sc1, true);
+    let sc2: |scalar_batch|::StripParseOutcome = |scalar_batch|::parse_scalar_range_strip(
+        @files[..],
+        bytes,
+        5u64,
+        7u64,
+        @mutable scratch,
+        @mutable parse_scratch,
+        @mutable worker_block,
+        @mutable scalar_outcomes[4..6]
+    );
+    scalar_acc = |scalar_batch|::merge_parsed_strip_block(@mutable scalar_four, @worker_block, scalar_acc, sc2, true);
+    let sc3: |scalar_batch|::StripParseOutcome = |scalar_batch|::parse_scalar_range_strip(
+        @files[..],
+        bytes,
+        7u64,
+        9u64,
+        @mutable scratch,
+        @mutable parse_scratch,
+        @mutable worker_block,
+        @mutable scalar_outcomes[6..8]
+    );
+    scalar_acc = |scalar_batch|::merge_parsed_strip_block(@mutable scalar_four, @worker_block, scalar_acc, sc3, true);
+    match scalar_acc.result {
+        |scalar_batch|::BatchResult::Complete { count } -> |test_helpers|::require_true(count == 8u64 && scalar_acc.packed_count == 8u64),
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    |test_helpers|::require_true(|packed|::blocks_have_identical_layout(@serial_simd, @simd_four));
+    |test_helpers|::require_true(|packed|::blocks_have_identical_layout(@serial_scalar, @scalar_four));
+    |test_helpers|::require_true(|packed|::blocks_have_identical_layout(@serial_simd, @serial_scalar));
+    |test_helpers|::require_true(simd_outcomes[0].packed_index == 0u64 && simd_outcomes[7].packed_index == 7u64);
+    |test_helpers|::require_true(scalar_outcomes[0].generation == 2u32 && scalar_outcomes[7].generation == 9u32);
+
+    |parser|::parse_scratch_release(move parse_scratch);
+    |syntax|::parsed_text_release(move scratch);
+    |packed|::block_release(move worker_block);
+    |packed|::block_release(move scalar_four);
+    |packed|::block_release(move simd_four);
+    |packed|::block_release(move serial_scalar);
+    |packed|::block_release(move serial_simd);
+}
+
+public machine test_parse_strip_error_precedence_parity_and_framing()
+    satisfies ParseSourceBatchTests::run
+    crashes? Trap
+{
+    // Pool layout:
+    //   [0..14):  "data Ok = u64;" (valid)
+    //   [14..24): "module old"     (parse error)
+    //   [24..26): "/*"             (lex error)
+    let bytes: @[u8] = "data Ok = u64;module old/*";
+    let no_flags: [bool8; 0] = [];
+    mutable scratch: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    mutable parse_scratch: |syntax|::ParseScratch = open_parse_scratch();
+    mutable worker_block: |packed|::Block = |test_helpers|::open_packed_block();
+    mutable merged_block: |packed|::Block = |test_helpers|::open_packed_block();
+    mutable serial_block: |packed|::Block = |test_helpers|::open_packed_block();
+    mutable no_outcomes: [|batch|::FileParseOutcome; 0] = [];
+
+    // Case 1: Parse error in strip 0 (file 1) + Lex error in strip 3 (file 6) => Lex at 6 wins.
+    mutable files: [|custody|::SourceFile; 8] = [
+        |test_helpers|::source_file_span(0u64, 0u64, 14u64),
+        |test_helpers|::source_file_span(1u64, 14u64, 10u64),
+        |test_helpers|::source_file_span(2u64, 0u64, 14u64),
+        |test_helpers|::source_file_span(3u64, 0u64, 14u64),
+        |test_helpers|::source_file_span(4u64, 0u64, 14u64),
+        |test_helpers|::source_file_span(5u64, 0u64, 14u64),
+        |test_helpers|::source_file_span(6u64, 24u64, 2u64),
+        |test_helpers|::source_file_span(7u64, 0u64, 14u64)
+    ];
+    let serial_lex: |batch|::BatchResult = |batch|::parse_selected_slices(
+        @files[..],
+        bytes,
+        |sources|::SEL_ALL,
+        @no_flags[..],
+        0u64,
+        1u32,
+        @mutable serial_block
+    );
+    let four_lex: |batch|::StripParseOutcome = run_four_selected_strips(
+        @files[..],
+        bytes,
+        @mutable scratch,
+        @mutable parse_scratch,
+        @mutable worker_block,
+        @mutable merged_block
+    );
+    match serial_lex {
+        |batch|::BatchResult::Refused { source_id, error } -> |test_helpers|::require_true(source_id == 6u64 && error in |syntax|::ParseResult::Lex),
+        _ -> {
+            crash Trap;
+        }
+    };
+    match four_lex.result {
+        |batch|::BatchResult::Refused { source_id, error } ->
+            |test_helpers|::require_true(source_id == 6u64 && error in |syntax|::ParseResult::Lex && four_lex.hard_stopped),
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    // Case 2: Parse error in strip 0 (file 1) + Parse error in strip 2 (file 5) => earliest Parse (1) wins.
+    files[6] = |test_helpers|::source_file_span(6u64, 0u64, 14u64);
+    files[5] = |test_helpers|::source_file_span(5u64, 14u64, 10u64);
+    let serial_parse: |batch|::BatchResult = |batch|::parse_selected_slices(
+        @files[..],
+        bytes,
+        |sources|::SEL_ALL,
+        @no_flags[..],
+        0u64,
+        1u32,
+        @mutable serial_block
+    );
+    let four_parse: |batch|::StripParseOutcome = run_four_selected_strips(
+        @files[..],
+        bytes,
+        @mutable scratch,
+        @mutable parse_scratch,
+        @mutable worker_block,
+        @mutable merged_block
+    );
+    match serial_parse {
+        |batch|::BatchResult::Refused { source_id, error } -> |test_helpers|::require_true(source_id == 1u64 && error in |syntax|::ParseResult::Parse),
+        _ -> {
+            crash Trap;
+        }
+    };
+    match four_parse.result {
+        |batch|::BatchResult::Refused { source_id, error } ->
+            |test_helpers|::require_true(source_id == 1u64 && error in |syntax|::ParseResult::Parse && !four_parse.hard_stopped),
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    // Case 3: Parse error in strip 0 (file 1) + InvalidSource in strip 3 (file 6) => InvalidSource at 6 wins.
+    files[6] = |test_helpers|::source_file_span(6u64, 25u64, 5u64);
+    let serial_inv: |batch|::BatchResult = |batch|::parse_selected_slices(
+        @files[..],
+        bytes,
+        |sources|::SEL_ALL,
+        @no_flags[..],
+        0u64,
+        1u32,
+        @mutable serial_block
+    );
+    let four_inv: |batch|::StripParseOutcome = run_four_selected_strips(
+        @files[..],
+        bytes,
+        @mutable scratch,
+        @mutable parse_scratch,
+        @mutable worker_block,
+        @mutable merged_block
+    );
+    |test_helpers|::require_true(serial_inv in |batch|::BatchResult::InvalidSource);
+    |test_helpers|::require_true(four_inv.result in |batch|::BatchResult::InvalidSource && four_inv.hard_stopped && four_inv.invalid_source_id == 6u64);
+
+    // Case 4: Lex error in strip 1 (file 2) + InvalidSource in strip 3 (file 6) => earlier hard stop (Lex at 2) wins.
+    files[2] = |test_helpers|::source_file_span(2u64, 24u64, 2u64);
+    let serial_early_lex: |batch|::BatchResult = |batch|::parse_selected_slices(
+        @files[..],
+        bytes,
+        |sources|::SEL_ALL,
+        @no_flags[..],
+        0u64,
+        1u32,
+        @mutable serial_block
+    );
+    let four_early_lex: |batch|::StripParseOutcome = run_four_selected_strips(
+        @files[..],
+        bytes,
+        @mutable scratch,
+        @mutable parse_scratch,
+        @mutable worker_block,
+        @mutable merged_block
+    );
+    match serial_early_lex {
+        |batch|::BatchResult::Refused { source_id, error } -> |test_helpers|::require_true(source_id == 2u64 && error in |syntax|::ParseResult::Lex),
+        _ -> {
+            crash Trap;
+        }
+    };
+    match four_early_lex.result {
+        |batch|::BatchResult::Refused { source_id, error } ->
+            |test_helpers|::require_true(source_id == 2u64 && error in |syntax|::ParseResult::Lex && four_early_lex.hard_stopped),
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    // Case 5: Framing guards fail closed.
+    mutable wrong_outcomes: [|batch|::FileParseOutcome; 1];
+    let bad_bounds: |batch|::StripParseOutcome = |batch|::parse_selected_slices_strip(
+        @files[..],
+        bytes,
+        |sources|::SEL_ALL,
+        @no_flags[..],
+        0u64,
+        1u32,
+        0u64,
+        5u64,
+        3u64,
+        @mutable scratch,
+        @mutable parse_scratch,
+        @mutable worker_block,
+        @mutable no_outcomes[..]
+    );
+    let bad_outcomes: |batch|::StripParseOutcome = |batch|::parse_selected_slices_strip(
+        @files[..],
+        bytes,
+        |sources|::SEL_ALL,
+        @no_flags[..],
+        0u64,
+        1u32,
+        0u64,
+        0u64,
+        2u64,
+        @mutable scratch,
+        @mutable parse_scratch,
+        @mutable worker_block,
+        @mutable wrong_outcomes[..]
+    );
+    let bad_range_zero: |batch|::StripParseOutcome = |batch|::parse_range_strip(
+        @files[..],
+        bytes,
+        0u64,
+        2u64,
+        @mutable scratch,
+        @mutable parse_scratch,
+        @mutable worker_block,
+        @mutable no_outcomes[..]
+    );
+    let bad_scalar_zero: |scalar_batch|::StripParseOutcome = |scalar_batch|::parse_scalar_range_strip(
+        @files[..],
+        bytes,
+        0u64,
+        2u64,
+        @mutable scratch,
+        @mutable parse_scratch,
+        @mutable worker_block,
+        @mutable no_outcomes[..]
+    );
+    |test_helpers|::require_true(bad_bounds.result in |batch|::BatchResult::InvalidSource && bad_bounds.hard_stopped);
+    |test_helpers|::require_true(bad_outcomes.result in |batch|::BatchResult::InvalidSource && bad_outcomes.hard_stopped);
+    |test_helpers|::require_true(bad_range_zero.result in |batch|::BatchResult::InvalidSource && bad_range_zero.hard_stopped);
+    |test_helpers|::require_true(bad_scalar_zero.result in |scalar_batch|::BatchResult::InvalidSource && bad_scalar_zero.hard_stopped);
+
+    |packed|::block_release(move serial_block);
+    |packed|::block_release(move merged_block);
+    |packed|::block_release(move worker_block);
+    |parser|::parse_scratch_release(move parse_scratch);
+    |syntax|::parsed_text_release(move scratch);
+
+    machine run_four_selected_strips(
+        files: @[|custody|::SourceFile],
+        bytes: @[u8],
+        scratch: @mutable |syntax|::ParsedText,
+        parse_scratch: @mutable |syntax|::ParseScratch,
+        worker_block: @mutable |packed|::Block,
+        merged_block: @mutable |packed|::Block
+    ) -> |batch|::StripParseOutcome
+        requires files.length == 8u64
+        crashes? Trap
+    {
+        let empty_flags: [bool8; 0] = [];
+        mutable empty_outcomes: [|batch|::FileParseOutcome; 0] = [];
+        |packed|::block_clear(merged_block);
+        mutable acc: |batch|::StripParseOutcome = |batch|::empty_strip_parse_outcome(0u64);
+        let s0: |batch|::StripParseOutcome = |batch|::parse_selected_slices_strip(
+            files,
+            bytes,
+            |sources|::SEL_ALL,
+            @empty_flags[..],
+            0u64,
+            1u32,
+            0u64,
+            0u64,
+            2u64,
+            scratch,
+            parse_scratch,
+            worker_block,
+            @mutable empty_outcomes[..]
+        );
+        acc = |batch|::merge_parsed_strip_block(merged_block, worker_block, acc, s0, false);
+        let s1: |batch|::StripParseOutcome = |batch|::parse_selected_slices_strip(
+            files,
+            bytes,
+            |sources|::SEL_ALL,
+            @empty_flags[..],
+            0u64,
+            1u32,
+            2u64,
+            2u64,
+            4u64,
+            scratch,
+            parse_scratch,
+            worker_block,
+            @mutable empty_outcomes[..]
+        );
+        acc = |batch|::merge_parsed_strip_block(merged_block, worker_block, acc, s1, false);
+        let s2: |batch|::StripParseOutcome = |batch|::parse_selected_slices_strip(
+            files,
+            bytes,
+            |sources|::SEL_ALL,
+            @empty_flags[..],
+            0u64,
+            1u32,
+            4u64,
+            4u64,
+            6u64,
+            scratch,
+            parse_scratch,
+            worker_block,
+            @mutable empty_outcomes[..]
+        );
+        acc = |batch|::merge_parsed_strip_block(merged_block, worker_block, acc, s2, false);
+        let s3: |batch|::StripParseOutcome = |batch|::parse_selected_slices_strip(
+            files,
+            bytes,
+            |sources|::SEL_ALL,
+            @empty_flags[..],
+            0u64,
+            1u32,
+            6u64,
+            6u64,
+            8u64,
+            scratch,
+            parse_scratch,
+            worker_block,
+            @mutable empty_outcomes[..]
+        );
+        |batch|::merge_parsed_strip_block(merged_block, worker_block, acc, s3, false)
+    }
 }

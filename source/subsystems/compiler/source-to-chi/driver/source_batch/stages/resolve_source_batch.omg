@@ -4726,6 +4726,190 @@ public data ImportBindResult [copy] {
     case Capacity;
 }
 
+// Deterministic outcome returned by a single per-strip Stage 02 import-binding
+// worker over `additional[first_page..end_page]`. Combine strips left-to-right
+// via `combine_strip_import_outcomes` for exact parity with serial execution.
+public data StripImportBindOutcome [copy] {
+    first_page: u64;
+    end_page: u64;
+    written: u64;
+    failed_page: u64;
+    result: ImportBindResult;
+}
+
+// Counts total `UseItem` bindings owned by pages `[first_page, end_page)` in
+// O(end_page - first_page) with zero allocations so the coordinator can slice
+// a single output buffer into disjoint per-strip slices before fanning out.
+public machine count_strip_imports(
+    additional: |packed|::View,
+    first_page: u64,
+    end_page: u64
+) -> u64 {
+    let outcome: u64 = match first_page <= end_page && end_page <= additional.len {
+        false -> 0u64,
+        true -> step(additional, first_page, end_page, 0u64)
+    };
+    outcome
+
+    machine step(
+        additional: |packed|::View,
+        page_index: u64,
+        end_page: u64,
+        total: u64
+    ) -> u64
+        requires page_index <= end_page && end_page <= additional.len
+        terminates by end_page - page_index
+    {
+        let next_count: u64 = match page_index == end_page {
+            true -> total,
+            false -> {
+                let page_import_count: u64 = |packed|::page_imports(additional, page_index).length;
+                step(additional, page_index + 1u64, end_page, total +| page_import_count)
+            }
+        };
+        next_count
+    }
+}
+
+// Associative left-to-right reduction matching serial `bind_all_parsed_imports`
+// first-failure precedence across strips.
+public machine combine_strip_import_outcomes(
+    left: StripImportBindOutcome,
+    right: StripImportBindOutcome
+) -> StripImportBindOutcome {
+    let outcome: StripImportBindOutcome = match {
+        !(left.result in ImportBindResult::Complete) ->
+            StripImportBindOutcome {
+                first_page: left.first_page,
+                end_page: right.end_page,
+                written: left.written,
+                failed_page: left.failed_page,
+                result: left.result
+            },
+        !(right.result in ImportBindResult::Complete) ->
+            StripImportBindOutcome {
+                first_page: left.first_page,
+                end_page: right.end_page,
+                written: left.written +| right.written,
+                failed_page: right.failed_page,
+                result: right.result
+            },
+        _ -> {
+            let total_written: u64 = left.written +| right.written;
+            StripImportBindOutcome {
+                first_page: left.first_page,
+                end_page: right.end_page,
+                written: total_written,
+                failed_page: 0u64,
+                result: ImportBindResult::Complete { count: total_written }
+            }
+        }
+    };
+    outcome
+}
+
+// Pure freestanding per-strip Stage 02 import binding over
+// `additional[first_page..end_page]`. Reads only immutable `bytes` and
+// `additional`, requires zero worker scratch or heap allocations, and writes
+// resolved `SourceImportBinding` rows sequentially into the caller's disjoint
+// `imports` output slice.
+public machine bind_parsed_imports_strip(
+    bytes: @[u8],
+    additional: |packed|::View,
+    first_page: u64,
+    end_page: u64,
+    imports: @mutable [|selected|::SourceImportBinding]
+) -> StripImportBindOutcome {
+    let outcome: StripImportBindOutcome = match first_page <= end_page && end_page <= additional.len {
+        false ->
+            StripImportBindOutcome {
+                first_page: first_page,
+                end_page: end_page,
+                written: 0u64,
+                failed_page: first_page,
+                result: ImportBindResult::Unmatched { import_ordinal: 0u64 }
+            },
+        true -> bind_strip_pages(bytes, additional, first_page, end_page, imports, first_page, 0u64)
+    };
+    outcome
+
+    machine bind_strip_pages(
+        bytes: @[u8],
+        additional: |packed|::View,
+        first_page: u64,
+        end_page: u64,
+        imports: @mutable [|selected|::SourceImportBinding],
+        page_index: u64,
+        written: u64
+    ) -> StripImportBindOutcome
+        requires first_page <= page_index && page_index <= end_page && end_page <= additional.len
+        requires written <= imports.length
+        terminates by end_page - page_index
+    {
+        let step_result: StripImportBindOutcome = match page_index == end_page {
+            true ->
+                StripImportBindOutcome {
+                    first_page: first_page,
+                    end_page: end_page,
+                    written: written,
+                    failed_page: 0u64,
+                    result: ImportBindResult::Complete { count: written }
+                },
+            false -> {
+                let page_file: |custody|::SourceFile = |packed|::source_file(additional, page_index);
+                let start: u64 = page_file.source.start;
+                let byte_length: u64 = page_file.source.len;
+                let end: u64 = start +| byte_length;
+                match start <= end && end <= bytes.length && byte_length == end - start && |packed|::source_generation(additional, page_index) != 0u32 {
+                    false ->
+                        StripImportBindOutcome {
+                            first_page: first_page,
+                            end_page: end_page,
+                            written: written,
+                            failed_page: page_index,
+                            result: ImportBindResult::Unmatched { import_ordinal: 0u64 }
+                        },
+                    true -> {
+                        let next: ImportBindResult = bind_page_import_slices(
+                            @bytes[start..end],
+                            page_file,
+                            |packed|::page_imports(additional, page_index),
+                            |packed|::page_members(additional, page_index),
+                            bytes,
+                            additional,
+                            imports,
+                            0u64,
+                            written
+                        );
+                        match next {
+                            ImportBindResult::Complete { count } ->
+                                match count <= imports.length {
+                                    true -> bind_strip_pages(bytes, additional, first_page, end_page, imports, page_index + 1u64, count),
+                                    false ->
+                                        StripImportBindOutcome {
+                                            first_page: first_page,
+                                            end_page: end_page,
+                                            written: written,
+                                            failed_page: page_index,
+                                            result: ImportBindResult::Capacity
+                                        }
+                                },
+                            _ -> StripImportBindOutcome {
+                                    first_page: first_page,
+                                    end_page: end_page,
+                                    written: written,
+                                    failed_page: page_index,
+                                    result: next
+                                }
+                        }
+                    }
+                }
+            }
+        };
+        step_result
+    }
+}
+
 // Automatically matches each `use` import in `roots` against `additional` parsed
 // sibling/bundled files using the parsed `UseItem` root and path components
 // (supporting relative `.omg` / `mod.omg`, explicit `as <alias>`, `{omega}/...`
@@ -4778,14 +4962,10 @@ public machine bind_all_parsed_imports_from_entry(
         ImportBindResult::Complete { count } -> {
             match count <= imports.length {
                 true -> {
-                    match |syntax|::parsed_text_create() {
-                        |syntax|::ParsedTextCreateOutcome::Failed -> ImportBindResult::Capacity,
-                        |syntax|::ParsedTextCreateOutcome::Ok { parsed as created_scratch } -> {
-                            mutable scratch: |syntax|::ParsedText = move created_scratch;
-                            let import_bind_result: ImportBindResult = bind_additional_pages(bytes, additional, imports, @mutable scratch, 0, count);
-                            |syntax|::parsed_text_release(move scratch);
-                            import_bind_result
-                        }
+                    let strip: StripImportBindOutcome = bind_parsed_imports_strip(bytes, additional, 0u64, additional.len, @mutable imports[count..]);
+                    match strip.result {
+                        ImportBindResult::Complete { count as strip_count } -> ImportBindResult::Complete { count: count +| strip_count },
+                        _ -> strip.result
                     }
                 },
                 false -> ImportBindResult::Capacity
@@ -4794,55 +4974,6 @@ public machine bind_all_parsed_imports_from_entry(
         _ -> first
     };
     outcome
-
-    machine bind_additional_pages(
-        bytes: @[u8],
-        additional: |packed|::View,
-        imports: @mutable [|selected|::SourceImportBinding],
-        scratch: @mutable |syntax|::ParsedText,
-        page_index: u64,
-        written: u64
-    ) -> ImportBindResult
-        requires page_index <= additional.len && written <= imports.length
-        reaches |virtual_memory|::OsPageMemory
-        terminates by additional.len - page_index
-    {
-        let outcome: ImportBindResult = match page_index == additional.len {
-            true -> ImportBindResult::Complete { count: written },
-            false -> {
-                let page_file: |custody|::SourceFile = |packed|::source_file(additional, page_index);
-                let start: u64 = page_file.source.start;
-                let byte_length: u64 = page_file.source.len;
-                let end: u64 = start +| byte_length;
-                match start <= end && end <= bytes.length && byte_length == end - start && |packed|::source_generation(additional, page_index) != 0u32 {
-                    false -> ImportBindResult::Unmatched { import_ordinal: 0 },
-                    true -> {
-                        let next: ImportBindResult = bind_page_import_slices(
-                            @bytes[start..end],
-                            page_file,
-                            |packed|::page_imports(additional, page_index),
-                            |packed|::page_members(additional, page_index),
-                            bytes,
-                            additional,
-                            imports,
-                            0,
-                            written
-                        );
-                        match next {
-                            ImportBindResult::Complete { count } -> {
-                                match count <= imports.length {
-                                    true -> bind_additional_pages(bytes, additional, imports, scratch, page_index + 1, count),
-                                    false -> ImportBindResult::Capacity
-                                }
-                            },
-                            _ -> next
-                        }
-                    }
-                }
-            }
-        };
-        outcome
-    }
 }
 
 data PathMatch [copy] {

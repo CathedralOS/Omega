@@ -12,6 +12,465 @@ use {system}/virtual_memory/virtual_memory.omg;
 
 public data ParsedSource = |scalar_batch|::ParsedSource;
 public data BatchResult = |scalar_batch|::BatchResult;
+public data FileParseOutcome = |scalar_batch|::FileParseOutcome;
+public data StripParseOutcome = |scalar_batch|::StripParseOutcome;
+
+public machine empty_strip_parse_outcome(
+    first_file: u64
+) -> StripParseOutcome {
+    |scalar_batch|::empty_strip_parse_outcome(first_file)
+}
+
+public machine combine_strip_parse_outcomes(
+    left: StripParseOutcome,
+    right: StripParseOutcome,
+    count_by_source_id: bool8
+) -> StripParseOutcome {
+    |scalar_batch|::combine_strip_parse_outcomes(left, right, count_by_source_id)
+}
+
+public machine merge_parsed_strip_block(
+    destination: @mutable ParsedSource,
+    strip_block: @ParsedSource,
+    prior: StripParseOutcome,
+    strip: StripParseOutcome,
+    count_by_source_id: bool8
+) -> StripParseOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    |scalar_batch|::merge_parsed_strip_block(destination, strip_block, prior, strip, count_by_source_id)
+}
+
+// Counts how many files in `0..limit` participate in the given selection so
+// the coordinator can assign each strip its exact starting page offset and
+// generation without sharing mutable state across workers.
+public machine count_selected_before(
+    kind: u8,
+    flags: @[bool8],
+    flag_len: u64,
+    limit: u64
+) -> u64 {
+    count_step(kind, flags, flag_len, limit, 0u64, 0u64)
+
+    machine count_step(
+        kind: u8,
+        flags: @[bool8],
+        flag_len: u64,
+        limit: u64,
+        file_index: u64,
+        selected_count: u64
+    ) -> u64
+        requires file_index <= limit
+        terminates by limit - file_index
+    {
+        let total: u64 = match {
+            file_index == limit -> selected_count,
+            file_index > 4294967295u64 -> selected_count,
+            |sources|::source_selection_includes_slice(kind, flags, flag_len, file_index as u32) ->
+                count_step(kind, flags, flag_len, limit, file_index + 1u64, selected_count +| 1u64),
+            _ -> count_step(kind, flags, flag_len, limit, file_index + 1u64, selected_count)
+        };
+        total
+    }
+}
+
+// Pure freestanding per-strip lex/parse over `files[first_file..end_file]`.
+// Caller retains read-only inputs and provides one reusable worker-local
+// `scratch` (`ParsedText`), `parse_scratch` (`ParseScratch`), and `strip_block`
+// (`ParsedSource`, cleared on entry). `used_offset` is `count_selected_before`
+// at `first_file` so every page keeps the exact serial `generation` and
+// `packed_index`. `outcomes` may be empty (summary-only) or have length
+// `end_file - first_file`.
+public machine parse_selected_slices_strip(
+    files: @[|custody|::SourceFile],
+    bytes: @[u8],
+    kind: u8,
+    flags: @[bool8],
+    flag_len: u64,
+    first_page: u32,
+    used_offset: u64,
+    first_file: u64,
+    end_file: u64,
+    scratch: @mutable |syntax|::ParsedText,
+    parse_scratch: @mutable |syntax|::ParseScratch,
+    strip_block: @mutable ParsedSource,
+    outcomes: @mutable [FileParseOutcome]
+) -> StripParseOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let explicit: bool8 = kind == |sources|::SEL_EXPLICIT && flag_len == files.length && files.length <= flags.length;
+    let framing_invalid: bool8 = (!explicit && kind != |sources|::SEL_ALL) || first_file > end_file || end_file > files.length || (outcomes.length != 0u64
+        && outcomes.length != end_file - first_file);
+    let outcome: StripParseOutcome = match {
+        framing_invalid ->
+            StripParseOutcome {
+                first_file: first_file,
+                end_file: end_file,
+                selected_count: 0u64,
+                packed_count: 0u64,
+                highest_complete_source_id: 0u64,
+                hard_stopped: true,
+                invalid_source_id: first_file,
+                result: BatchResult::InvalidSource
+            },
+        first_page == 0u32 ->
+            StripParseOutcome {
+                first_file: first_file,
+                end_file: end_file,
+                selected_count: 0u64,
+                packed_count: 0u64,
+                highest_complete_source_id: 0u64,
+                hard_stopped: true,
+                invalid_source_id: 0u64,
+                result: BatchResult::PageCapacity
+            },
+        !explicit && !|paging|::page_directory_fits(first_page as u64, files.length) ->
+            StripParseOutcome {
+                first_file: first_file,
+                end_file: end_file,
+                selected_count: 0u64,
+                packed_count: 0u64,
+                highest_complete_source_id: 0u64,
+                hard_stopped: true,
+                invalid_source_id: 0u64,
+                result: BatchResult::PageCapacity
+            },
+        _ -> {
+            |packed|::block_clear(strip_block);
+            scan_strip(
+                files,
+                bytes,
+                kind,
+                flags,
+                flag_len,
+                first_page,
+                used_offset,
+                first_file,
+                end_file,
+                first_file,
+                0u64,
+                0u64,
+                0u64,
+                scratch,
+                parse_scratch,
+                strip_block,
+                outcomes,
+                BatchResult::Complete { count: 0u64 }
+            )
+        }
+    };
+    outcome
+
+    machine scan_strip(
+        files: @[|custody|::SourceFile],
+        bytes: @[u8],
+        kind: u8,
+        flags: @[bool8],
+        flag_len: u64,
+        first_page: u32,
+        used_offset: u64,
+        first_file: u64,
+        end_file: u64,
+        file_index: u64,
+        local_selected: u64,
+        local_packed: u64,
+        highest_complete: u64,
+        scratch: @mutable |syntax|::ParsedText,
+        parse_scratch: @mutable |syntax|::ParseScratch,
+        strip_block: @mutable ParsedSource,
+        outcomes: @mutable [FileParseOutcome],
+        prior: BatchResult
+    ) -> StripParseOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        requires first_file <= file_index && file_index <= end_file && end_file <= files.length
+        requires local_packed <= local_selected && local_selected <= file_index - first_file
+        requires
+        outcomes.length == 0u64 ||
+        outcomes.length == end_file - first_file
+        terminates by end_file - file_index
+    {
+        let strip_result: StripParseOutcome = match {
+            file_index == end_file ->
+                StripParseOutcome {
+                    first_file: first_file,
+                    end_file: end_file,
+                    selected_count: local_selected,
+                    packed_count: local_packed,
+                    highest_complete_source_id: highest_complete,
+                    hard_stopped: false,
+                    invalid_source_id: 0u64,
+                    result: prior
+                },
+            file_index > 4294967295u64 || files[file_index].source_id.index != file_index -> {
+                match outcomes.length > 0u64 {
+                    true -> {
+                        outcomes[file_index - first_file] = FileParseOutcome {
+                            source_id: file_index,
+                            generation: 0u32,
+                            selected: false,
+                            packed_index: 0u64,
+                            result: |syntax|::ParseResult::Incomplete,
+                            invalid_source: true,
+                            capacity_error: false
+                        };
+                    },
+                    false -> {}
+                };
+                StripParseOutcome {
+                    first_file: first_file,
+                    end_file: end_file,
+                    selected_count: local_selected,
+                    packed_count: local_packed,
+                    highest_complete_source_id: highest_complete,
+                    hard_stopped: true,
+                    invalid_source_id: file_index,
+                    result: BatchResult::InvalidSource
+                }
+            },
+            !|sources|::source_selection_includes_slice(kind, flags, flag_len, file_index as u32) -> {
+                match outcomes.length > 0u64 {
+                    true -> {
+                        outcomes[file_index - first_file] = FileParseOutcome {
+                            source_id: file_index,
+                            generation: 0u32,
+                            selected: false,
+                            packed_index: 0u64,
+                            result: |syntax|::ParseResult::Complete,
+                            invalid_source: false,
+                            capacity_error: false
+                        };
+                    },
+                    false -> {}
+                };
+                scan_strip(
+                    files,
+                    bytes,
+                    kind,
+                    flags,
+                    flag_len,
+                    first_page,
+                    used_offset,
+                    first_file,
+                    end_file,
+                    file_index + 1u64,
+                    local_selected,
+                    local_packed,
+                    highest_complete,
+                    scratch,
+                    parse_scratch,
+                    strip_block,
+                    outcomes,
+                    prior
+                )
+            },
+            used_offset >= |paging|::PAGE_ID_U32_LIMIT || local_selected >= |paging|::PAGE_ID_U32_LIMIT - used_offset -> {
+                match outcomes.length > 0u64 {
+                    true -> {
+                        outcomes[file_index - first_file] = FileParseOutcome {
+                            source_id: file_index,
+                            generation: 0u32,
+                            selected: true,
+                            packed_index: 0u64,
+                            result: |syntax|::ParseResult::Incomplete,
+                            invalid_source: false,
+                            capacity_error: true
+                        };
+                    },
+                    false -> {}
+                };
+                StripParseOutcome {
+                    first_file: first_file,
+                    end_file: end_file,
+                    selected_count: local_selected,
+                    packed_count: local_packed,
+                    highest_complete_source_id: highest_complete,
+                    hard_stopped: true,
+                    invalid_source_id: 0u64,
+                    result: BatchResult::PageCapacity
+                }
+            },
+            _ -> {
+                let global_used: u64 = used_offset + local_selected;
+                let file: |custody|::SourceFile = files[file_index];
+                let start: u64 = file.source.start;
+                let byte_length: u64 = file.source.len;
+                let generation: u64 = (first_page as u64) + global_used;
+                match {
+                    generation > |paging|::PAGE_ID_U32_LIMIT -> {
+                        match outcomes.length > 0u64 {
+                            true -> {
+                                outcomes[file_index - first_file] = FileParseOutcome {
+                                    source_id: file_index,
+                                    generation: 0u32,
+                                    selected: true,
+                                    packed_index: 0u64,
+                                    result: |syntax|::ParseResult::Incomplete,
+                                    invalid_source: false,
+                                    capacity_error: true
+                                };
+                            },
+                            false -> {}
+                        };
+                        StripParseOutcome {
+                            first_file: first_file,
+                            end_file: end_file,
+                            selected_count: local_selected,
+                            packed_count: local_packed,
+                            highest_complete_source_id: highest_complete,
+                            hard_stopped: true,
+                            invalid_source_id: 0u64,
+                            result: BatchResult::PageCapacity
+                        }
+                    },
+                    start > bytes.length || byte_length > bytes.length - start -> {
+                        match outcomes.length > 0u64 {
+                            true -> {
+                                outcomes[file_index - first_file] = FileParseOutcome {
+                                    source_id: file_index,
+                                    generation: generation as u32,
+                                    selected: true,
+                                    packed_index: 0u64,
+                                    result: |syntax|::ParseResult::Incomplete,
+                                    invalid_source: true,
+                                    capacity_error: false
+                                };
+                            },
+                            false -> {}
+                        };
+                        StripParseOutcome {
+                            first_file: first_file,
+                            end_file: end_file,
+                            selected_count: local_selected,
+                            packed_count: local_packed,
+                            highest_complete_source_id: highest_complete,
+                            hard_stopped: true,
+                            invalid_source_id: file_index,
+                            result: BatchResult::InvalidSource
+                        }
+                    },
+                    _ -> {
+                        let parsed_result: |syntax|::ParseResult = |syntax|::parse_page_reusing(
+                            @bytes[start..start + byte_length],
+                            file_index as u32,
+                            generation as u32,
+                            scratch,
+                            parse_scratch
+                        );
+                        let failure: BatchResult = BatchResult::Refused { source_id: file_index, error: parsed_result };
+                        // A later lexical error wins over an earlier syntax
+                        // error. Equal-priority failures stay in capture order.
+                        match {
+                            parsed_result in |syntax|::ParseResult::Lex || parsed_result in |syntax|::ParseResult::TokenCapacity -> {
+                                match outcomes.length > 0u64 {
+                                    true -> {
+                                        outcomes[file_index - first_file] = FileParseOutcome {
+                                            source_id: file_index,
+                                            generation: generation as u32,
+                                            selected: true,
+                                            packed_index: 0u64,
+                                            result: parsed_result,
+                                            invalid_source: false,
+                                            capacity_error: false
+                                        };
+                                    },
+                                    false -> {}
+                                };
+                                StripParseOutcome {
+                                    first_file: first_file,
+                                    end_file: end_file,
+                                    selected_count: local_selected,
+                                    packed_count: local_packed,
+                                    highest_complete_source_id: highest_complete,
+                                    hard_stopped: true,
+                                    invalid_source_id: 0u64,
+                                    result: failure
+                                }
+                            },
+                            parsed_result in |syntax|::ParseResult::Complete && !|packed|::append(strip_block, local_packed, file, scratch) -> {
+                                match outcomes.length > 0u64 {
+                                    true -> {
+                                        outcomes[file_index - first_file] = FileParseOutcome {
+                                            source_id: file_index,
+                                            generation: generation as u32,
+                                            selected: true,
+                                            packed_index: 0u64,
+                                            result: parsed_result,
+                                            invalid_source: false,
+                                            capacity_error: true
+                                        };
+                                    },
+                                    false -> {}
+                                };
+                                StripParseOutcome {
+                                    first_file: first_file,
+                                    end_file: end_file,
+                                    selected_count: local_selected,
+                                    packed_count: local_packed,
+                                    highest_complete_source_id: highest_complete,
+                                    hard_stopped: true,
+                                    invalid_source_id: 0u64,
+                                    result: BatchResult::PageCapacity
+                                }
+                            },
+                            _ -> {
+                                let next_packed: u64 = match parsed_result in |syntax|::ParseResult::Complete {
+                                    true -> local_packed + 1u64,
+                                    false -> local_packed
+                                };
+                                let next_highest: u64 = match parsed_result in |syntax|::ParseResult::Complete {
+                                    true -> file_index,
+                                    false -> highest_complete
+                                };
+                                match outcomes.length > 0u64 {
+                                    true -> {
+                                        outcomes[file_index - first_file] = FileParseOutcome {
+                                            source_id: file_index,
+                                            generation: generation as u32,
+                                            selected: true,
+                                            packed_index: global_used,
+                                            result: parsed_result,
+                                            invalid_source: false,
+                                            capacity_error: false
+                                        };
+                                    },
+                                    false -> {}
+                                };
+                                let next_result: BatchResult = match {
+                                    prior in BatchResult::Refused -> prior,
+                                    parsed_result in |syntax|::ParseResult::Complete -> BatchResult::Complete { count: local_selected + 1u64 },
+                                    _ -> failure
+                                };
+                                scan_strip(
+                                    files,
+                                    bytes,
+                                    kind,
+                                    flags,
+                                    flag_len,
+                                    first_page,
+                                    used_offset,
+                                    first_file,
+                                    end_file,
+                                    file_index + 1u64,
+                                    local_selected + 1u64,
+                                    next_packed,
+                                    next_highest,
+                                    scratch,
+                                    parse_scratch,
+                                    strip_block,
+                                    outcomes,
+                                    next_result
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        strip_result
+    }
+}
 
 // The caller retains the byte pool and owns the packed output arena. Only
 // Complete publishes a prefix. All selected files participate, including files
@@ -34,7 +493,6 @@ public machine parse_selected_slices(
         first_page == 0u32 -> BatchResult::PageCapacity,
         !explicit && !|paging|::page_directory_fits(first_page as u64, files.length) -> BatchResult::PageCapacity,
         _ -> {
-            |packed|::block_clear(pages);
             match |syntax|::parsed_text_create() {
                 |syntax|::ParsedTextCreateOutcome::Failed -> BatchResult::PageCapacity,
                 |syntax|::ParsedTextCreateOutcome::Ok { parsed as created_scratch } -> {
@@ -46,23 +504,25 @@ public machine parse_selected_slices(
                         },
                         |parser|::ParseScratchCreateOutcome::Ok { scratch as created } -> {
                             mutable parse_scratch: |syntax|::ParseScratch = move created;
-                            let result: BatchResult = scan(
+                            mutable no_outcomes: [FileParseOutcome; 0] = [];
+                            let strip: StripParseOutcome = parse_selected_slices_strip(
                                 files,
                                 bytes,
                                 kind,
                                 flags,
                                 flag_len,
                                 first_page,
-                                pages,
+                                0u64,
+                                0u64,
+                                files.length,
                                 @mutable scratch,
                                 @mutable parse_scratch,
-                                0,
-                                0,
-                                BatchResult::Complete { count: 0 }
+                                pages,
+                                @mutable no_outcomes[..]
                             );
                             |parser|::parse_scratch_release(move parse_scratch);
                             |syntax|::parsed_text_release(move scratch);
-                            result
+                            strip.result
                         }
                     }
                 }
@@ -70,68 +530,320 @@ public machine parse_selected_slices(
         }
     };
     outcome
+}
 
-    machine scan(
+// Pure freestanding per-strip SIMD lex/parse over `files[first_file..end_file]`
+// (`first_file >= 1`). Caller provides reusable worker-local `scratch`,
+// `parse_scratch`, and `strip_block` (cleared on entry), plus an optional
+// disjoint `outcomes` slice of length `0` or `end_file - first_file`.
+public machine parse_range_strip(
+    files: @[|custody|::SourceFile],
+    bytes: @[u8],
+    first_file: u64,
+    end_file: u64,
+    scratch: @mutable |syntax|::ParsedText,
+    parse_scratch: @mutable |syntax|::ParseScratch,
+    strip_block: @mutable ParsedSource,
+    outcomes: @mutable [FileParseOutcome]
+) -> StripParseOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let framing_invalid: bool8 = first_file == 0u64 || first_file > end_file || end_file > files.length || (outcomes.length != 0u64 && outcomes.length != end_file - first_file);
+    let outcome: StripParseOutcome = match {
+        framing_invalid ->
+            StripParseOutcome {
+                first_file: first_file,
+                end_file: end_file,
+                selected_count: 0u64,
+                packed_count: 0u64,
+                highest_complete_source_id: 0u64,
+                hard_stopped: true,
+                invalid_source_id: first_file,
+                result: BatchResult::InvalidSource
+            },
+        end_file > |paging|::PAGE_ID_U32_LIMIT ->
+            StripParseOutcome {
+                first_file: first_file,
+                end_file: end_file,
+                selected_count: 0u64,
+                packed_count: 0u64,
+                highest_complete_source_id: 0u64,
+                hard_stopped: true,
+                invalid_source_id: 0u64,
+                result: BatchResult::PageCapacity
+            },
+        _ -> {
+            |packed|::block_clear(strip_block);
+            scan_range_strip(
+                files,
+                bytes,
+                first_file,
+                end_file,
+                first_file,
+                0u64,
+                0u64,
+                scratch,
+                parse_scratch,
+                strip_block,
+                outcomes,
+                BatchResult::Complete { count: 0u64 }
+            )
+        }
+    };
+    outcome
+
+    machine scan_range_strip(
         files: @[|custody|::SourceFile],
         bytes: @[u8],
-        kind: u8,
-        flags: @[bool8],
-        flag_len: u64,
-        first: u32,
-        pages: @mutable ParsedSource,
+        first_file: u64,
+        end_file: u64,
+        file_index: u64,
+        packed_count: u64,
+        highest_complete: u64,
         scratch: @mutable |syntax|::ParsedText,
         parse_scratch: @mutable |syntax|::ParseScratch,
-        index: u64,
-        used: u64,
+        strip_block: @mutable ParsedSource,
+        outcomes: @mutable [FileParseOutcome],
         prior: BatchResult
-    ) -> BatchResult
+    ) -> StripParseOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        requires index <= files.length
-        terminates by files.length - index
+        requires first_file > 0u64 && first_file <= file_index && file_index <= end_file && end_file <= files.length
+        requires packed_count <= file_index - first_file
+        requires
+        outcomes.length == 0u64 ||
+        outcomes.length == end_file - first_file
+        terminates by end_file - file_index
     {
-        let outcome: BatchResult = match {
-            index == files.length -> prior,
-            index > 4294967295u64 || files[index].source_id.index != index -> BatchResult::InvalidSource,
-            !|sources|::source_selection_includes_slice(kind, flags, flag_len, index as u32) ->
-                scan(files, bytes, kind, flags, flag_len, first, pages, scratch, parse_scratch, index + 1, used, prior),
-            used >= |paging|::PAGE_ID_U32_LIMIT -> BatchResult::PageCapacity,
+        let strip_result: StripParseOutcome = match {
+            file_index == end_file ->
+                StripParseOutcome {
+                    first_file: first_file,
+                    end_file: end_file,
+                    selected_count: packed_count,
+                    packed_count: packed_count,
+                    highest_complete_source_id: highest_complete,
+                    hard_stopped: false,
+                    invalid_source_id: 0u64,
+                    result: prior
+                },
+            file_index >= |paging|::PAGE_ID_U32_LIMIT -> {
+                match outcomes.length > 0u64 {
+                    true -> {
+                        outcomes[file_index - first_file] = FileParseOutcome {
+                            source_id: file_index,
+                            generation: 0u32,
+                            selected: true,
+                            packed_index: 0u64,
+                            result: |syntax|::ParseResult::Incomplete,
+                            invalid_source: false,
+                            capacity_error: true
+                        };
+                    },
+                    false -> {}
+                };
+                StripParseOutcome {
+                    first_file: first_file,
+                    end_file: end_file,
+                    selected_count: packed_count,
+                    packed_count: packed_count,
+                    highest_complete_source_id: highest_complete,
+                    hard_stopped: true,
+                    invalid_source_id: 0u64,
+                    result: BatchResult::PageCapacity
+                }
+            },
             _ -> {
-                let file: |custody|::SourceFile = files[index];
+                let file: |custody|::SourceFile = files[file_index];
                 let start: u64 = file.source.start;
                 let byte_length: u64 = file.source.len;
-                let generation: u64 = (first as u64) + used;
+                let generation: u32 = (file_index + 1u64) as u32;
                 match {
-                    generation > |paging|::PAGE_ID_U32_LIMIT -> BatchResult::PageCapacity,
-                    start > bytes.length || byte_length > bytes.length - start -> BatchResult::InvalidSource,
+                    file.source_id.index != file_index || start > bytes.length || byte_length > bytes.length - start -> {
+                        match outcomes.length > 0u64 {
+                            true -> {
+                                outcomes[file_index - first_file] = FileParseOutcome {
+                                    source_id: file_index,
+                                    generation: generation,
+                                    selected: true,
+                                    packed_index: 0u64,
+                                    result: |syntax|::ParseResult::Incomplete,
+                                    invalid_source: true,
+                                    capacity_error: false
+                                };
+                            },
+                            false -> {}
+                        };
+                        StripParseOutcome {
+                            first_file: first_file,
+                            end_file: end_file,
+                            selected_count: packed_count,
+                            packed_count: packed_count,
+                            highest_complete_source_id: highest_complete,
+                            hard_stopped: true,
+                            invalid_source_id: file_index,
+                            result: BatchResult::InvalidSource
+                        }
+                    },
                     _ -> {
-                        let result: |syntax|::ParseResult = |syntax|::parse_page_reusing(
+                        let parsed_result: |syntax|::ParseResult = |syntax|::parse_page_reusing(
                             @bytes[start..start + byte_length],
-                            index as u32,
-                            generation as u32,
+                            file_index as u32,
+                            generation,
                             scratch,
                             parse_scratch
                         );
-                        let failure: BatchResult = BatchResult::Refused { source_id: index, error: result };
-                        // A later lexical error wins over an earlier syntax
-                        // error. Equal-priority failures stay in capture order.
+                        let failed: BatchResult = BatchResult::Refused { source_id: file_index, error: parsed_result };
                         match {
-                            result in |syntax|::ParseResult::Lex || result in |syntax|::ParseResult::TokenCapacity -> failure,
-                            result in |syntax|::ParseResult::Complete && !|packed|::append(pages, used, file, scratch) -> BatchResult::PageCapacity,
-                            _ -> {
-                                let next: BatchResult = match {
-                                    prior in BatchResult::Refused -> prior,
-                                    result in |syntax|::ParseResult::Complete -> BatchResult::Complete { count: used + 1 },
-                                    _ -> failure
+                            parsed_result in |syntax|::ParseResult::Lex || parsed_result in |syntax|::ParseResult::TokenCapacity -> {
+                                match outcomes.length > 0u64 {
+                                    true -> {
+                                        outcomes[file_index - first_file] = FileParseOutcome {
+                                            source_id: file_index,
+                                            generation: generation,
+                                            selected: true,
+                                            packed_index: 0u64,
+                                            result: parsed_result,
+                                            invalid_source: false,
+                                            capacity_error: false
+                                        };
+                                    },
+                                    false -> {}
                                 };
-                                scan(files, bytes, kind, flags, flag_len, first, pages, scratch, parse_scratch, index + 1, used + 1, next)
+                                StripParseOutcome {
+                                    first_file: first_file,
+                                    end_file: end_file,
+                                    selected_count: packed_count,
+                                    packed_count: packed_count,
+                                    highest_complete_source_id: highest_complete,
+                                    hard_stopped: true,
+                                    invalid_source_id: 0u64,
+                                    result: failed
+                                }
+                            },
+                            prior in BatchResult::Refused -> {
+                                match outcomes.length > 0u64 {
+                                    true -> {
+                                        outcomes[file_index - first_file] = FileParseOutcome {
+                                            source_id: file_index,
+                                            generation: generation,
+                                            selected: true,
+                                            packed_index: 0u64,
+                                            result: parsed_result,
+                                            invalid_source: false,
+                                            capacity_error: false
+                                        };
+                                    },
+                                    false -> {}
+                                };
+                                scan_range_strip(
+                                    files,
+                                    bytes,
+                                    first_file,
+                                    end_file,
+                                    file_index + 1u64,
+                                    packed_count,
+                                    highest_complete,
+                                    scratch,
+                                    parse_scratch,
+                                    strip_block,
+                                    outcomes,
+                                    prior
+                                )
+                            },
+                            !(parsed_result in |syntax|::ParseResult::Complete) -> {
+                                match outcomes.length > 0u64 {
+                                    true -> {
+                                        outcomes[file_index - first_file] = FileParseOutcome {
+                                            source_id: file_index,
+                                            generation: generation,
+                                            selected: true,
+                                            packed_index: 0u64,
+                                            result: parsed_result,
+                                            invalid_source: false,
+                                            capacity_error: false
+                                        };
+                                    },
+                                    false -> {}
+                                };
+                                scan_range_strip(
+                                    files,
+                                    bytes,
+                                    first_file,
+                                    end_file,
+                                    file_index + 1u64,
+                                    packed_count,
+                                    highest_complete,
+                                    scratch,
+                                    parse_scratch,
+                                    strip_block,
+                                    outcomes,
+                                    failed
+                                )
+                            },
+                            !|packed|::append(strip_block, packed_count, file, scratch) -> {
+                                match outcomes.length > 0u64 {
+                                    true -> {
+                                        outcomes[file_index - first_file] = FileParseOutcome {
+                                            source_id: file_index,
+                                            generation: generation,
+                                            selected: true,
+                                            packed_index: 0u64,
+                                            result: parsed_result,
+                                            invalid_source: false,
+                                            capacity_error: true
+                                        };
+                                    },
+                                    false -> {}
+                                };
+                                StripParseOutcome {
+                                    first_file: first_file,
+                                    end_file: end_file,
+                                    selected_count: packed_count,
+                                    packed_count: packed_count,
+                                    highest_complete_source_id: highest_complete,
+                                    hard_stopped: true,
+                                    invalid_source_id: 0u64,
+                                    result: BatchResult::PageCapacity
+                                }
+                            },
+                            _ -> {
+                                match outcomes.length > 0u64 {
+                                    true -> {
+                                        outcomes[file_index - first_file] = FileParseOutcome {
+                                            source_id: file_index,
+                                            generation: generation,
+                                            selected: true,
+                                            packed_index: file_index - 1u64,
+                                            result: parsed_result,
+                                            invalid_source: false,
+                                            capacity_error: false
+                                        };
+                                    },
+                                    false -> {}
+                                };
+                                scan_range_strip(
+                                    files,
+                                    bytes,
+                                    first_file,
+                                    end_file,
+                                    file_index + 1u64,
+                                    packed_count + 1u64,
+                                    file_index,
+                                    scratch,
+                                    parse_scratch,
+                                    strip_block,
+                                    outcomes,
+                                    BatchResult::Complete { count: file_index }
+                                )
                             }
                         }
                     }
                 }
             }
         };
-        outcome
+        strip_result
     }
 }
 
