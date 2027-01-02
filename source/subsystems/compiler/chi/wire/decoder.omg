@@ -213,9 +213,17 @@ machine decode_string_pool(
 {
     let start_pos: u64 = cursor.offset;
     let count_r: ReadCountResult = read_checked_count(encoded, cursor, limits_cfg.max_strings, 4u64);
-    transition count_r.status != DECODE_OK {
-        true -> err_at(count_r.status, start_pos),
-        false -> read_each(encoded, cursor, limits_cfg, module, count_r.count, 0u32, 0u64)
+    let reserved_strings: bool8 = match count_r.status != DECODE_OK {
+        true -> false,
+        false -> {
+            let need_strings: u64 = |dynamic_buffer|::len::<|ir|::ChiStringSpan>(@module.strings) +| (count_r.count as u64);
+            |dynamic_buffer|::ensure_capacity_in_place::<|ir|::ChiStringSpan>(@mutable module.strings, need_strings)
+        }
+    };
+    transition {
+        count_r.status != DECODE_OK -> err_at(count_r.status, start_pos),
+        !reserved_strings -> err_at(DECODE_ERR_ALLOCATION, start_pos),
+        _ -> read_each(encoded, cursor, limits_cfg, module, count_r.count, 0u32, 0u64)
     }
 
     machine read_each(
@@ -294,9 +302,17 @@ machine decode_types(
 {
     let start_pos: u64 = cursor.offset;
     let count_r: ReadCountResult = read_checked_count(encoded, cursor, limits_cfg.max_types, 1u64);
-    transition count_r.status != DECODE_OK {
-        true -> err_at(count_r.status, start_pos),
-        false -> read_each(encoded, cursor, module, count_r.count, 0u32)
+    let reserved_types: bool8 = match count_r.status != DECODE_OK {
+        true -> false,
+        false -> {
+            let need_types: u64 = |dynamic_buffer|::len::<|ir|::ChiType>(@module.types) +| (count_r.count as u64);
+            |dynamic_buffer|::ensure_capacity_in_place::<|ir|::ChiType>(@mutable module.types, need_types)
+        }
+    };
+    transition {
+        count_r.status != DECODE_OK -> err_at(count_r.status, start_pos),
+        !reserved_types -> err_at(DECODE_ERR_ALLOCATION, start_pos),
+        _ -> read_each(encoded, cursor, module, count_r.count, 0u32)
     }
 
     machine read_each(
@@ -477,16 +493,23 @@ machine decode_u32_id_list(
                         error: err_at(DECODE_ERR_LIMIT_EXCEEDED, start_pos),
                         range: empty_r
                     },
-                false -> {
-                    let err: ChiDecodeError = read_items(encoded, cursor, target_buf, count_r.count, min_id, max_id, strict_postorder, 0u32);
-                    match err.status != DECODE_OK {
-                        true -> ReadRangeResult { error: err, range: empty_r },
+                false ->
+                    match |dynamic_buffer|::ensure_capacity_in_place::<u32>(target_buf, start_idx +| (count_r.count as u64)) {
                         false -> ReadRangeResult {
-                                error: ok_err(),
-                                range: |ir|::ChiRange { start: start_idx as u32, count: count_r.count }
+                                error: err_at(DECODE_ERR_ALLOCATION, start_pos),
+                                range: empty_r
+                            },
+                        true -> {
+                            let err: ChiDecodeError = read_items(encoded, cursor, target_buf, count_r.count, min_id, max_id, strict_postorder, 0u32);
+                            match err.status != DECODE_OK {
+                                true -> ReadRangeResult { error: err, range: empty_r },
+                                false -> ReadRangeResult {
+                                        error: ok_err(),
+                                        range: |ir|::ChiRange { start: start_idx as u32, count: count_r.count }
+                                    }
                             }
+                        }
                     }
-                }
             }
         }
     };
@@ -555,16 +578,23 @@ machine decode_params_list(
                         error: err_at(DECODE_ERR_LIMIT_EXCEEDED, start_pos),
                         range: empty_r
                     },
-                false -> {
-                    let err: ChiDecodeError = read_each(encoded, cursor, module, count_r.count, string_count, type_count, 0u32);
-                    match err.status != DECODE_OK {
-                        true -> ReadRangeResult { error: err, range: empty_r },
+                false ->
+                    match |dynamic_buffer|::ensure_capacity_in_place::<|ir|::ChiParam>(@mutable module.params, start_idx +| (count_r.count as u64)) {
                         false -> ReadRangeResult {
-                                error: ok_err(),
-                                range: |ir|::ChiRange { start: start_idx as u32, count: count_r.count }
+                                error: err_at(DECODE_ERR_ALLOCATION, start_pos),
+                                range: empty_r
+                            },
+                        true -> {
+                            let err: ChiDecodeError = read_each(encoded, cursor, module, count_r.count, string_count, type_count, 0u32);
+                            match err.status != DECODE_OK {
+                                true -> ReadRangeResult { error: err, range: empty_r },
+                                false -> ReadRangeResult {
+                                        error: ok_err(),
+                                        range: |ir|::ChiRange { start: start_idx as u32, count: count_r.count }
+                                    }
                             }
+                        }
                     }
-                }
             }
         }
     };
@@ -628,9 +658,17 @@ machine decode_local_nominals(
 {
     let start_pos: u64 = cursor.offset;
     let count_r: ReadCountResult = read_checked_count(encoded, cursor, limits_cfg.max_local_nominals, 11u64);
-    transition count_r.status != DECODE_OK {
-        true -> err_at(count_r.status, start_pos),
-        false -> read_each(encoded, cursor, limits_cfg, module, count_r.count, string_count, type_count, 0u32)
+    let reserved_local: bool8 = match count_r.status != DECODE_OK {
+        true -> false,
+        false -> {
+            let need_local: u64 = |dynamic_buffer|::len::<|ir|::ChiLocalNominal>(@module.local_nominals) +| (count_r.count as u64);
+            |dynamic_buffer|::ensure_capacity_in_place::<|ir|::ChiLocalNominal>(@mutable module.local_nominals, need_local)
+        }
+    };
+    transition {
+        count_r.status != DECODE_OK -> err_at(count_r.status, start_pos),
+        !reserved_local -> err_at(DECODE_ERR_ALLOCATION, start_pos),
+        _ -> read_each(encoded, cursor, limits_cfg, module, count_r.count, string_count, type_count, 0u32)
     }
 
     machine read_fields(
@@ -750,15 +788,13 @@ machine decode_local_nominals(
                                                     true -> err_at(fcount.status, cursor_mut.offset),
                                                     false -> {
                                                         let start_f: u64 = |dynamic_buffer|::len::<|ir|::ChiRecordField>(@module_mut.record_fields);
-                                                        let ferr: ChiDecodeError = read_fields(
-                                                            encoded,
-                                                            cursor_mut,
-                                                            module_mut,
-                                                            fcount.count,
-                                                            string_count,
-                                                            type_count,
-                                                            0u32
-                                                        );
+                                                        let ferr: ChiDecodeError = match |dynamic_buffer|::ensure_capacity_in_place::<|ir|::ChiRecordField>(
+                                                                @mutable module_mut.record_fields,
+                                                                start_f +| (fcount.count as u64)
+                                                            ) {
+                                                            false -> err_at(DECODE_ERR_ALLOCATION, pos),
+                                                            true -> read_fields(encoded, cursor_mut, module_mut, fcount.count, string_count, type_count, 0u32)
+                                                        };
                                                         match ferr.status != DECODE_OK {
                                                             true -> ferr,
                                                             false ->
@@ -798,15 +834,13 @@ machine decode_local_nominals(
                                                     true -> err_at(ccount.status, cursor_mut.offset),
                                                     false -> {
                                                         let start_c: u64 = |dynamic_buffer|::len::<|ir|::ChiSumCase>(@module_mut.sum_cases);
-                                                        let cerr: ChiDecodeError = read_cases(
-                                                            encoded,
-                                                            cursor_mut,
-                                                            module_mut,
-                                                            ccount.count,
-                                                            string_count,
-                                                            type_count,
-                                                            0u32
-                                                        );
+                                                        let cerr: ChiDecodeError = match |dynamic_buffer|::ensure_capacity_in_place::<|ir|::ChiSumCase>(
+                                                                @mutable module_mut.sum_cases,
+                                                                start_c +| (ccount.count as u64)
+                                                            ) {
+                                                            false -> err_at(DECODE_ERR_ALLOCATION, pos),
+                                                            true -> read_cases(encoded, cursor_mut, module_mut, ccount.count, string_count, type_count, 0u32)
+                                                        };
                                                         match cerr.status != DECODE_OK {
                                                             true -> cerr,
                                                             false ->
@@ -865,9 +899,17 @@ machine decode_imported_nominals(
 {
     let start_pos: u64 = cursor.offset;
     let count_r: ReadCountResult = read_checked_count(encoded, cursor, limits_cfg.max_imported_nominals, 17u64);
-    transition count_r.status != DECODE_OK {
-        true -> err_at(count_r.status, start_pos),
-        false -> read_each(encoded, cursor, limits_cfg, module, count_r.count, string_count, type_count, 0u32)
+    let reserved_imp_nom: bool8 = match count_r.status != DECODE_OK {
+        true -> false,
+        false -> {
+            let need_imp_nom: u64 = |dynamic_buffer|::len::<|ir|::ChiImportedNominal>(@module.imported_nominals) +| (count_r.count as u64);
+            |dynamic_buffer|::ensure_capacity_in_place::<|ir|::ChiImportedNominal>(@mutable module.imported_nominals, need_imp_nom)
+        }
+    };
+    transition {
+        count_r.status != DECODE_OK -> err_at(count_r.status, start_pos),
+        !reserved_imp_nom -> err_at(DECODE_ERR_ALLOCATION, start_pos),
+        _ -> read_each(encoded, cursor, limits_cfg, module, count_r.count, string_count, type_count, 0u32)
     }
 
     machine read_each(
@@ -952,9 +994,17 @@ machine decode_imported_machines(
 {
     let start_pos: u64 = cursor.offset;
     let count_r: ReadCountResult = read_checked_count(encoded, cursor, limits_cfg.max_imported_machines, 26u64);
-    transition count_r.status != DECODE_OK {
-        true -> err_at(count_r.status, start_pos),
-        false -> read_each(encoded, cursor, limits_cfg, module, count_r.count, string_count, type_count, 0u32)
+    let reserved_imp_mach: bool8 = match count_r.status != DECODE_OK {
+        true -> false,
+        false -> {
+            let need_imp_mach: u64 = |dynamic_buffer|::len::<|ir|::ChiImportedMachine>(@module.imported_machines) +| (count_r.count as u64);
+            |dynamic_buffer|::ensure_capacity_in_place::<|ir|::ChiImportedMachine>(@mutable module.imported_machines, need_imp_mach)
+        }
+    };
+    transition {
+        count_r.status != DECODE_OK -> err_at(count_r.status, start_pos),
+        !reserved_imp_mach -> err_at(DECODE_ERR_ALLOCATION, start_pos),
+        _ -> read_each(encoded, cursor, limits_cfg, module, count_r.count, string_count, type_count, 0u32)
     }
 
     machine read_each(
@@ -1080,9 +1130,17 @@ machine decode_terms(
 {
     let start_pos: u64 = cursor.offset;
     let count_r: ReadCountResult = read_checked_count(encoded, cursor, limits_cfg.max_terms, 2u64);
-    transition count_r.status != DECODE_OK {
-        true -> err_at(count_r.status, start_pos),
-        false -> read_each(encoded, cursor, module, count_r.count, string_count, 0u32)
+    let reserved_terms: bool8 = match count_r.status != DECODE_OK {
+        true -> false,
+        false -> {
+            let need_terms: u64 = |dynamic_buffer|::len::<|ir|::ChiTerm>(@module.terms) +| (count_r.count as u64);
+            |dynamic_buffer|::ensure_capacity_in_place::<|ir|::ChiTerm>(@mutable module.terms, need_terms)
+        }
+    };
+    transition {
+        count_r.status != DECODE_OK -> err_at(count_r.status, start_pos),
+        !reserved_terms -> err_at(DECODE_ERR_ALLOCATION, start_pos),
+        _ -> read_each(encoded, cursor, module, count_r.count, string_count, 0u32)
     }
 
     machine read_term_payload(
@@ -1250,9 +1308,17 @@ machine decode_props(
 {
     let start_pos: u64 = cursor.offset;
     let count_r: ReadCountResult = read_checked_count(encoded, cursor, limits_cfg.max_props, 3u64);
-    transition count_r.status != DECODE_OK {
-        true -> err_at(count_r.status, start_pos),
-        false -> read_each(encoded, cursor, module, count_r.count, string_count, term_count, 0u32)
+    let reserved_props: bool8 = match count_r.status != DECODE_OK {
+        true -> false,
+        false -> {
+            let need_props: u64 = |dynamic_buffer|::len::<|ir|::ChiProp>(@module.props) +| (count_r.count as u64);
+            |dynamic_buffer|::ensure_capacity_in_place::<|ir|::ChiProp>(@mutable module.props, need_props)
+        }
+    };
+    transition {
+        count_r.status != DECODE_OK -> err_at(count_r.status, start_pos),
+        !reserved_props -> err_at(DECODE_ERR_ALLOCATION, start_pos),
+        _ -> read_each(encoded, cursor, module, count_r.count, string_count, term_count, 0u32)
     }
 
     machine read_bin_prop(
@@ -1405,9 +1471,17 @@ machine decode_exprs(
 {
     let start_pos: u64 = cursor.offset;
     let count_r: ReadCountResult = read_checked_count(encoded, cursor, limits_cfg.max_exprs, 2u64);
-    transition count_r.status != DECODE_OK {
-        true -> err_at(count_r.status, start_pos),
-        false -> read_each(encoded, cursor, limits_cfg, module, count_r.count, string_count, type_count, imported_machine_count, 0u32)
+    let reserved_exprs: bool8 = match count_r.status != DECODE_OK {
+        true -> false,
+        false -> {
+            let need_exprs: u64 = |dynamic_buffer|::len::<|ir|::ChiExpr>(@module.exprs) +| (count_r.count as u64);
+            |dynamic_buffer|::ensure_capacity_in_place::<|ir|::ChiExpr>(@mutable module.exprs, need_exprs)
+        }
+    };
+    transition {
+        count_r.status != DECODE_OK -> err_at(count_r.status, start_pos),
+        !reserved_exprs -> err_at(DECODE_ERR_ALLOCATION, start_pos),
+        _ -> read_each(encoded, cursor, limits_cfg, module, count_r.count, string_count, type_count, imported_machine_count, 0u32)
     }
 
     machine read_field_inits(
@@ -1777,7 +1851,13 @@ machine decode_exprs(
                                     true -> ReadExprPayloadResult { error: err_at(fc.status, pos), expr: dummy },
                                     false -> {
                                         let start_i: u64 = |dynamic_buffer|::len::<|ir|::ChiFieldInit>(@module_mut.field_inits);
-                                        let ierr: ChiDecodeError = read_field_inits(encoded, cursor_mut, module_mut, fc.count, string_count, current_id, 0u32);
+                                        let ierr: ChiDecodeError = match |dynamic_buffer|::ensure_capacity_in_place::<|ir|::ChiFieldInit>(
+                                                @mutable module_mut.field_inits,
+                                                start_i +| (fc.count as u64)
+                                            ) {
+                                            false -> err_at(DECODE_ERR_ALLOCATION, pos),
+                                            true -> read_field_inits(encoded, cursor_mut, module_mut, fc.count, string_count, current_id, 0u32)
+                                        };
                                         match ierr.status != DECODE_OK {
                                             true -> ReadExprPayloadResult { error: ierr, expr: dummy },
                                             false ->
@@ -2017,9 +2097,17 @@ machine decode_stmts(
 {
     let start_pos: u64 = cursor.offset;
     let count_r: ReadCountResult = read_checked_count(encoded, cursor, limits_cfg.max_stmts, 2u64);
-    transition count_r.status != DECODE_OK {
-        true -> err_at(count_r.status, start_pos),
-        false -> read_each(encoded, cursor, limits_cfg, module, count_r.count, string_count, type_count, expr_count, 0u32)
+    let reserved_stmts: bool8 = match count_r.status != DECODE_OK {
+        true -> false,
+        false -> {
+            let need_stmts: u64 = |dynamic_buffer|::len::<|ir|::ChiStmt>(@module.stmts) +| (count_r.count as u64);
+            |dynamic_buffer|::ensure_capacity_in_place::<|ir|::ChiStmt>(@mutable module.stmts, need_stmts)
+        }
+    };
+    transition {
+        count_r.status != DECODE_OK -> err_at(count_r.status, start_pos),
+        !reserved_stmts -> err_at(DECODE_ERR_ALLOCATION, start_pos),
+        _ -> read_each(encoded, cursor, limits_cfg, module, count_r.count, string_count, type_count, expr_count, 0u32)
     }
 
     machine read_match_arms(
@@ -2291,17 +2379,24 @@ machine decode_stmts(
                                     true -> ReadStmtPayloadResult { error: err_at(acount.status, pos), stmt: dummy },
                                     false -> {
                                         let start_a: u64 = |dynamic_buffer|::len::<|ir|::ChiMatchArm>(@module_mut.match_arms);
-                                        let aerr: ChiDecodeError = read_match_arms(
-                                            encoded,
-                                            cursor_mut,
-                                            limits_ref,
-                                            module_mut,
-                                            acount.count,
-                                            string_count,
-                                            expr_count,
-                                            current_id,
-                                            0u32
-                                        );
+                                        let aerr: ChiDecodeError = match |dynamic_buffer|::ensure_capacity_in_place::<|ir|::ChiMatchArm>(
+                                                @mutable module_mut.match_arms,
+                                                start_a +| (acount.count as u64)
+                                            ) {
+                                            false -> err_at(DECODE_ERR_ALLOCATION, pos),
+                                            true ->
+                                                read_match_arms(
+                                                    encoded,
+                                                    cursor_mut,
+                                                    limits_ref,
+                                                    module_mut,
+                                                    acount.count,
+                                                    string_count,
+                                                    expr_count,
+                                                    current_id,
+                                                    0u32
+                                                )
+                                        };
                                         match aerr.status != DECODE_OK {
                                             true -> ReadStmtPayloadResult { error: aerr, stmt: dummy },
                                             false ->
@@ -2473,7 +2568,7 @@ machine decode_machines(
     reaches |virtual_memory|::OsPageMemory
 {
     let start_pos: u64 = cursor.offset;
-    let count_r: ReadCountResult = read_checked_count(encoded, cursor, limits_cfg.max_machines, 38u64);
+    let count_r: ReadCountResult = read_checked_count(encoded, cursor, limits_cfg.max_machines, 39u64);
     let outcome: ChiDecodeError = match count_r.status != DECODE_OK {
         true -> err_at(count_r.status, start_pos),
         false -> {
@@ -2484,8 +2579,26 @@ machine decode_machines(
                     match entry_r.value > count_r.count {
                         true -> err_at(DECODE_ERR_INVALID_ID, cursor.offset),
                         false -> {
-                            module.entry_machine = entry_r.value;
-                            read_each(encoded, cursor, limits_cfg, module, count_r.count, string_count, type_count, term_count, prop_count, stmt_count, 0u32)
+                            let need_machines: u64 = |dynamic_buffer|::len::<|ir|::ChiMachine>(@module.machines) +| (count_r.count as u64);
+                            match |dynamic_buffer|::ensure_capacity_in_place::<|ir|::ChiMachine>(@mutable module.machines, need_machines) {
+                                false -> err_at(DECODE_ERR_ALLOCATION, start_pos),
+                                true -> {
+                                    module.entry_machine = entry_r.value;
+                                    read_each(
+                                        encoded,
+                                        cursor,
+                                        limits_cfg,
+                                        module,
+                                        count_r.count,
+                                        string_count,
+                                        type_count,
+                                        term_count,
+                                        prop_count,
+                                        stmt_count,
+                                        0u32
+                                    )
+                                }
+                            }
                         }
                     }
             }
@@ -2508,7 +2621,10 @@ machine decode_machines(
             true -> ReadRangeResult { error: err_at(cr.status, pos), range: empty_r },
             false -> {
                 let start_c: u64 = |dynamic_buffer|::len::<u8>(@module_mut.crash_lists);
-                let err: ChiDecodeError = read_each_crash(encoded, cursor_mut, module_mut, cr.count, 0u32);
+                let err: ChiDecodeError = match |dynamic_buffer|::ensure_capacity_in_place::<u8>(@mutable module_mut.crash_lists, start_c +| (cr.count as u64)) {
+                    false -> err_at(DECODE_ERR_ALLOCATION, pos),
+                    true -> read_each_crash(encoded, cursor_mut, module_mut, cr.count, 0u32)
+                };
                 match err.status != DECODE_OK {
                     true -> ReadRangeResult { error: err, range: empty_r },
                     false -> ReadRangeResult {

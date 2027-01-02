@@ -931,3 +931,181 @@ public machine test_full_vocabulary_wire_roundtrip_and_admit()
     |dynamic_buffer|::release::<u8>(move wire_first);
     |dynamic_buffer|::release::<u8>(move wire_second);
 }
+
+machine intern_indexed_strings(
+    module: @mutable |ir|::ChiModule,
+    remaining: u32
+)
+    terminates by (remaining as u64)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let has_next: bool8 = remaining > 0u32;
+    match has_next {
+        false -> {},
+        true -> {
+            let low_byte: u8 = ((remaining & 15u32) as u8) + 97u8;
+            let high_byte: u8 = (((remaining >> 4u32) & 15u32) as u8) + 97u8;
+            let label: [u8; 6] = [115u8, 121u8, 109u8, 95u8, high_byte, low_byte];
+            expect(|builder|::module_intern_string(module, @label[..]).ok);
+        }
+    };
+    transition has_next {
+        true -> intern_indexed_strings(module, remaining - 1u32),
+        false -> {}
+    }
+}
+
+machine add_unit_machines(
+    module: @mutable |ir|::ChiModule,
+    name_id: u32,
+    unit_type_id: u32,
+    body_range: |ir|::ChiRange,
+    origin: |vocab|::ChiOrigin,
+    remaining: u32
+)
+    terminates by (remaining as u64)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let has_next: bool8 = remaining > 0u32;
+    match has_next {
+        false -> {},
+        true -> {
+            expect(|builder|::module_add_machine(
+                module,
+                |ir|::ChiMachine {
+                    name: name_id,
+                    is_public: false,
+                    parent_machine: 0u32,
+                    parameters: |ir|::ChiRange { start: 0u32, count: 0u32 },
+                    return_type: unit_type_id,
+                    requires_props: |ir|::ChiRange { start: 0u32, count: 0u32 },
+                    ensures_props: |ir|::ChiRange { start: 0u32, count: 0u32 },
+                    reaches_services: |ir|::ChiRange { start: 0u32, count: 0u32 },
+                    crashes_causes: |ir|::ChiRange { start: 0u32, count: 0u32 },
+                    ranking_tag: |vocab|::RANKING_NONE,
+                    ranking_term: 0u32,
+                    ranking_terms: |ir|::ChiRange { start: 0u32, count: 0u32 },
+                    body_stmts: body_range,
+                    origin: origin
+                }
+            ).ok);
+        }
+    };
+    transition has_next {
+        true -> add_unit_machines(module, name_id, unit_type_id, body_range, origin, remaining - 1u32),
+        false -> {}
+    }
+}
+
+// Positive + fail-closed negative twins for Stage 3 default decode limits,
+// single-shot encoder pre-sizing, and decoder upfront table reservation.
+public machine test_chi_stage3_limits_and_presized_codec()
+    satisfies ChiWireTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let defaults: |limits|::ChiDecodeLimits = |wire|::wire_default_limits();
+    expect(defaults.max_total_bytes == 67108864u64);
+    expect(defaults.max_strings == 1000000u32);
+    expect(defaults.max_string_bytes == 1048576u32);
+    expect(defaults.max_total_string_bytes == 33554432u64);
+    expect(defaults.max_types == 1000000u32);
+    expect(defaults.max_local_nominals == 250000u32);
+    expect(defaults.max_imported_nominals == 250000u32);
+    expect(defaults.max_imported_machines == 250000u32);
+    expect(defaults.max_terms == 2000000u32);
+    expect(defaults.max_props == 2000000u32);
+    expect(defaults.max_exprs == 4000000u32);
+    expect(defaults.max_stmts == 4000000u32);
+    expect(defaults.max_machines == 250000u32);
+    expect(defaults.max_params == 65536u32);
+    expect(defaults.max_reaches == 65536u32);
+    expect(defaults.max_fields_per_nominal == 65536u32);
+    expect(defaults.max_cases_per_nominal == 65536u32);
+    expect(defaults.max_arms_per_match == 65536u32);
+
+    mutable module: |ir|::ChiModule = alloc_module();
+    let origin: |vocab|::ChiOrigin = |vocab|::origin_none();
+    let machine_name: u32 = |builder|::module_intern_string(@mutable module, "stage3_worker").id;
+    intern_indexed_strings(@mutable module, 128u32);
+    let unit_type_id: u32 = |builder|::module_add_type(@mutable module, |builder|::make_type_unit()).id;
+    let ret_stmt: u32 = |builder|::module_add_stmt(@mutable module, |builder|::make_stmt_return(0u32, origin)).id;
+    let stmt_arr: [u32; 1] = [ret_stmt];
+    let body_range: |ir|::ChiRange = |builder|::module_add_stmt_list(@mutable module, @stmt_arr[..]).range;
+    add_unit_machines(@mutable module, machine_name, unit_type_id, body_range, origin, 32u32);
+
+    let estimated: u64 = |enc|::estimate_encoded_bytes(@module);
+    expect(estimated > 1024u64);
+    mutable encoded: |dynamic_buffer|::DynamicBuffer<u8> = match |dynamic_buffer|::allocate::<u8>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> move buffer,
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |ir|::release_chi_module(move module);
+            crash Trap;
+        }
+    };
+    let enc_res: |enc|::ChiEncodeResult = |wire|::wire_encode(@module, @mutable encoded);
+    expect(enc_res.status == |enc|::ENCODE_OK);
+    expect(|dynamic_buffer|::capacity::<u8>(@encoded) >= estimated);
+
+    // Positive twin: decodes under default limits and re-encodes identically.
+    mutable reencoded: |dynamic_buffer|::DynamicBuffer<u8> = match |dynamic_buffer|::allocate::<u8>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> move buffer,
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |dynamic_buffer|::release::<u8>(move encoded);
+            |ir|::release_chi_module(move module);
+            crash Trap;
+        }
+    };
+    match |wire|::wire_decode(|dynamic_buffer|::as_slice::<u8>(@encoded), @defaults) {
+        |dec|::ChiDecodeOutcome::Err { error as _ } -> {
+            |dynamic_buffer|::release::<u8>(move reencoded);
+            |dynamic_buffer|::release::<u8>(move encoded);
+            |ir|::release_chi_module(move module);
+            crash Trap;
+        },
+        |dec|::ChiDecodeOutcome::Ok { module as decoded } -> {
+            expect(|ir|::strings_view(@decoded).length == 129u64);
+            expect(|ir|::machines_view(@decoded).length == 32u64);
+            expect(|wire|::wire_encode(@decoded, @mutable reencoded).status == |enc|::ENCODE_OK);
+            expect(|ir|::bytes_equal(|dynamic_buffer|::as_slice::<u8>(@encoded), |dynamic_buffer|::as_slice::<u8>(@reencoded)));
+            |ir|::release_chi_module(move decoded);
+        }
+    };
+
+    // Fail-closed negative twins: tighter custom limits reject before table growth.
+    mutable tight_strings: |limits|::ChiDecodeLimits = defaults;
+    tight_strings.max_strings = 64u32;
+    match |wire|::wire_decode(|dynamic_buffer|::as_slice::<u8>(@encoded), @tight_strings) {
+        |dec|::ChiDecodeOutcome::Ok { module as bad_mod } -> {
+            |ir|::release_chi_module(move bad_mod);
+            |dynamic_buffer|::release::<u8>(move reencoded);
+            |dynamic_buffer|::release::<u8>(move encoded);
+            |ir|::release_chi_module(move module);
+            crash Trap;
+        },
+        |dec|::ChiDecodeOutcome::Err { error } -> {
+            expect(error.status == |dec|::DECODE_ERR_LIMIT_EXCEEDED);
+        }
+    };
+
+    mutable tight_machines: |limits|::ChiDecodeLimits = defaults;
+    tight_machines.max_machines = 16u32;
+    match |wire|::wire_decode(|dynamic_buffer|::as_slice::<u8>(@encoded), @tight_machines) {
+        |dec|::ChiDecodeOutcome::Ok { module as bad_mod } -> {
+            |ir|::release_chi_module(move bad_mod);
+            |dynamic_buffer|::release::<u8>(move reencoded);
+            |dynamic_buffer|::release::<u8>(move encoded);
+            |ir|::release_chi_module(move module);
+            crash Trap;
+        },
+        |dec|::ChiDecodeOutcome::Err { error } -> {
+            expect(error.status == |dec|::DECODE_ERR_LIMIT_EXCEEDED);
+        }
+    };
+
+    |dynamic_buffer|::release::<u8>(move reencoded);
+    |dynamic_buffer|::release::<u8>(move encoded);
+    |ir|::release_chi_module(move module);
+}

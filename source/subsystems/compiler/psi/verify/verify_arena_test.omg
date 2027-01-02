@@ -1,0 +1,69 @@
+// Tests for `WireCfgAndAdmissionArena` >64 KiB edge-buffer trimming and
+// `PageRunPool` recycling in `psi_verify`.
+
+use verify_arena.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use {system}/virtual_memory/page_run_pool.omg as page_pool;
+
+public trait VerifyArenaTests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
+machine expect(
+    condition: bool8
+)
+    crashes? Trap
+    reaches none
+    ensures condition
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_wire_cfg_edge_trim_and_pool()
+    satisfies VerifyArenaTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable pool: |page_pool|::PageRunPool = |page_pool|::create_default();
+    match |verify_arena|::create_wire_cfg_and_admission_arena(16u64, 256u64, 4u64, 4u64, 16u64, 32u64) {
+        |verify_arena|::WireCfgAndAdmissionAlloc::Failed -> {
+            |page_pool|::release(move pool);
+            crash Trap;
+        },
+        |verify_arena|::WireCfgAndAdmissionAlloc::Ok { arena as initial } -> {
+            mutable arena: |verify_arena|::WireCfgAndAdmissionArena = move initial;
+            // Under 64 KiB threshold: trim leaves baseline edge cap intact.
+            expect(|verify_arena|::wire_cfg_edge_capacity_bytes(@arena) <= |verify_arena|::WIRE_CFG_EDGE_TRIM_THRESHOLD_BYTES);
+            let kept_small: u64 = |verify_arena|::trim_wire_cfg_edges_if_oversized_pooled(@mutable pool, @mutable arena, 256u64);
+            expect(kept_small == 256u64);
+            expect(|page_pool|::stats(@pool).recycled == 0u64);
+
+            // Outlier machine grows CFG edges to 16,384 (128 KiB > 64 KiB).
+            expect(|verify_arena|::grow_wire_cfg_edges(@mutable arena, 16384u64));
+            expect(|verify_arena|::wire_cfg_edge_capacity_bytes(@arena) > |verify_arena|::WIRE_CFG_EDGE_TRIM_THRESHOLD_BYTES);
+
+            // Pooled trim shrinks back to 256 edges and recycles both oversized runs.
+            let trimmed_pooled: u64 = |verify_arena|::trim_wire_cfg_edges_if_oversized_pooled(@mutable pool, @mutable arena, 256u64);
+            expect(trimmed_pooled == 256u64);
+            expect(|verify_arena|::wire_cfg_edge_capacity_bytes(@arena) <= |verify_arena|::WIRE_CFG_EDGE_TRIM_THRESHOLD_BYTES);
+            expect(|page_pool|::stats(@pool).recycled >= 2u64);
+
+            // Unpooled trim also shrinks an outlier cleanly back to baseline.
+            expect(|verify_arena|::grow_wire_cfg_edges(@mutable arena, 16384u64));
+            expect(|verify_arena|::wire_cfg_edge_capacity_bytes(@arena) > |verify_arena|::WIRE_CFG_EDGE_TRIM_THRESHOLD_BYTES);
+            let trimmed_direct: u64 = |verify_arena|::trim_wire_cfg_edges_if_oversized(@mutable arena, 256u64);
+            expect(trimmed_direct == 256u64);
+            expect(|verify_arena|::wire_cfg_edge_capacity_bytes(@arena) <= |verify_arena|::WIRE_CFG_EDGE_TRIM_THRESHOLD_BYTES);
+
+            |verify_arena|::release_wire_cfg_and_admission_arena(move arena);
+        }
+    };
+    |page_pool|::release(move pool);
+}
