@@ -67,6 +67,7 @@ use {stage06_storage_reads}/observations.omg as sr_obs;
 use {stage06_verdict}/symbolic_scratch.omg as sym_scratch;
 use {stage06_verdict_checks}/verdict_bridge.omg as bridge;
 use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/page_run_pool.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use assembly_checks.omg as asm_checks;
 use assembly_obligations.omg as asm_obl;
@@ -4135,19 +4136,20 @@ machine inject_decl_app_unfolding_facts(
 // (`CHECK_REFUSAL_UNPROVED_ARITHMETIC`)
 // ============================================================================
 
-machine collect_prop_conjuncts_flat(
+machine collect_prop_conjuncts_flat_pooled(
     arena: @|sa|::SymbolicPropArena,
     prop_id: u32,
-    out_conjuncts: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+    out_conjuncts: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+    page_pool: @mutable |page_run_pool|::PageRunPool
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: bool8 = match |dynamic_buffer|::allocate::<u32>(8u64) {
+    let outcome: bool8 = match |page_run_pool|::acquire_dynamic_buffer::<u32>(page_pool, 8u64) {
         |dynamic_buffer|::CreateOutcome::Failed -> false,
         |dynamic_buffer|::CreateOutcome::Ok { buffer as st_init } -> {
             mutable st_buf: |dynamic_buffer|::DynamicBuffer<u32> = move st_init;
             let ok: bool8 = |dynamic_buffer|::push_in_place::<u32>(@mutable st_buf, prop_id) && walk(arena, @mutable st_buf, out_conjuncts, 512u64);
-            |dynamic_buffer|::release::<u32>(move st_buf);
+            |page_run_pool|::recycle_dynamic_buffer::<u32>(page_pool, move st_buf);
             ok
         }
     };
@@ -4214,19 +4216,33 @@ machine collect_prop_conjuncts_flat(
     }
 }
 
-machine collect_exact_arith_goals_for_prop(
-    arena: @mutable |sa|::SymbolicPropArena,
+machine collect_prop_conjuncts_flat(
+    arena: @|sa|::SymbolicPropArena,
     prop_id: u32,
-    out_goals: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+    out_conjuncts: @mutable |dynamic_buffer|::DynamicBuffer<u32>
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: bool8 = match |dynamic_buffer|::allocate::<u32>(8u64) {
+    mutable local_pool: |page_run_pool|::PageRunPool = |page_run_pool|::create(0u64);
+    let ok: bool8 = collect_prop_conjuncts_flat_pooled(arena, prop_id, out_conjuncts, @mutable local_pool);
+    |page_run_pool|::release(move local_pool);
+    ok
+}
+
+machine collect_exact_arith_goals_for_prop(
+    arena: @mutable |sa|::SymbolicPropArena,
+    prop_id: u32,
+    out_goals: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+    page_pool: @mutable |page_run_pool|::PageRunPool
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match |page_run_pool|::acquire_dynamic_buffer::<u32>(page_pool, 8u64) {
         |dynamic_buffer|::CreateOutcome::Failed -> false,
         |dynamic_buffer|::CreateOutcome::Ok { buffer as ps_init } ->
-            match |dynamic_buffer|::allocate::<u32>(8u64) {
+            match |page_run_pool|::acquire_dynamic_buffer::<u32>(page_pool, 8u64) {
                 |dynamic_buffer|::CreateOutcome::Failed -> {
-                    |dynamic_buffer|::release::<u32>(move ps_init);
+                    |page_run_pool|::recycle_dynamic_buffer::<u32>(page_pool, move ps_init);
                     false
                 },
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as ss_init } -> {
@@ -4239,8 +4255,8 @@ machine collect_exact_arith_goals_for_prop(
                         512u64
                     );
                     let ok2: bool8 = ok1 && walk_scalars(arena, @mutable s_stack, out_goals, 512u64);
-                    |dynamic_buffer|::release::<u32>(move s_stack);
-                    |dynamic_buffer|::release::<u32>(move p_stack);
+                    |page_run_pool|::recycle_dynamic_buffer::<u32>(page_pool, move s_stack);
+                    |page_run_pool|::recycle_dynamic_buffer::<u32>(page_pool, move p_stack);
                     ok2
                 }
             }
@@ -4460,7 +4476,7 @@ machine check_rank_entry_well_formedness(
     let outcome: bool8 = match !has_rank_wf {
         true -> true,
         false ->
-            match |dynamic_buffer|::allocate::<u32>(8u64) {
+            match |page_run_pool|::acquire_dynamic_buffer::<u32>(@mutable discharge_scratch.page_pool, 8u64) {
                 |dynamic_buffer|::CreateOutcome::Failed -> false,
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as p_init } -> {
                     mutable prems: |dynamic_buffer|::DynamicBuffer<u32> = move p_init;
@@ -4469,11 +4485,11 @@ machine check_rank_entry_well_formedness(
                     let k_len: u64 = wave_span.knowledge_len as u64;
                     let gathered: bool8 = match k_len == 0u64 || k_start > k_rows.length || k_len > k_rows.length - k_start {
                         true -> true,
-                        false -> gather_entry_reqs(@$work_arena, k_rows, k_start, k_len, 0u64, @mutable prems)
+                        false -> gather_entry_reqs(@$work_arena, k_rows, k_start, k_len, 0u64, @mutable prems, @mutable discharge_scratch.page_pool)
                     };
                     let prems_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@prems);
                     let proved: bool8 = gathered && prove_rank_wf_goals(work_arena, discharge_scratch, obl_rows, o_start, o_len, 0u64, prems_ro);
-                    |dynamic_buffer|::release::<u32>(move prems);
+                    |page_run_pool|::recycle_dynamic_buffer::<u32>(@mutable discharge_scratch.page_pool, move prems);
                     proved
                 }
             }
@@ -4503,7 +4519,8 @@ machine check_rank_entry_well_formedness(
         k_start: u64,
         k_len: u64,
         pos: u64,
-        out_prems: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+        out_prems: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        page_pool: @mutable |page_run_pool|::PageRunPool
     ) -> bool8
         requires k_start <= rows.length && k_len <= rows.length - k_start && pos <= k_len
         reaches |virtual_memory|::OsPageMemory
@@ -4514,12 +4531,12 @@ machine check_rank_entry_well_formedness(
             false -> {
                 let row: |lp_val|::KnowledgeRow = rows[k_start + pos];
                 let ok: bool8 = match row.justification.kind == |lp_val|::JUST_ENTRY_REQUIREMENT && row.proposition != |sa|::SYMBOLIC_NONE {
-                    true -> collect_prop_conjuncts_flat(arena, row.proposition, out_prems),
+                    true -> collect_prop_conjuncts_flat_pooled(arena, row.proposition, out_prems, page_pool),
                     false -> true
                 };
                 match ok {
                     false -> false,
-                    true -> gather_entry_reqs(arena, rows, k_start, k_len, pos + 1u64, out_prems)
+                    true -> gather_entry_reqs(arena, rows, k_start, k_len, pos + 1u64, out_prems, page_pool)
                 }
             }
         };
@@ -4589,28 +4606,28 @@ machine check_requires_well_formedness(
     let outcome: bool8 = match k_len == 0u64 || k_start > k_rows.length || k_len > k_rows.length - k_start {
         true -> true,
         false ->
-            match |dynamic_buffer|::allocate::<u32>(8u64) {
+            match |page_run_pool|::acquire_dynamic_buffer::<u32>(@mutable discharge_scratch.page_pool, 8u64) {
                 |dynamic_buffer|::CreateOutcome::Failed -> false,
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as cj_init } -> {
                     mutable conjuncts: |dynamic_buffer|::DynamicBuffer<u32> = move cj_init;
-                    let collected: bool8 = gather_reqs(@$work_arena, k_rows, k_start, k_len, 0u64, @mutable conjuncts);
+                    let collected: bool8 = gather_reqs(@$work_arena, k_rows, k_start, k_len, 0u64, @mutable conjuncts, @mutable discharge_scratch.page_pool);
                     let n_conj: u64 = conjuncts.length;
                     let res: bool8 = match !collected || n_conj == 0u64 {
                         true -> collected,
                         false ->
-                            match |dynamic_buffer|::allocate_zeroed::<u8>(n_conj) {
+                            match |page_run_pool|::acquire_dynamic_buffer_zeroed::<u8>(@mutable discharge_scratch.page_pool, n_conj) {
                                 |dynamic_buffer|::CreateOutcome::Failed -> false,
                                 |dynamic_buffer|::CreateOutcome::Ok { buffer as adm_init } ->
-                                    match |dynamic_buffer|::allocate::<u32>(n_conj) {
+                                    match |page_run_pool|::acquire_dynamic_buffer::<u32>(@mutable discharge_scratch.page_pool, n_conj) {
                                         |dynamic_buffer|::CreateOutcome::Failed -> {
-                                            |dynamic_buffer|::release::<u8>(move adm_init);
+                                            |page_run_pool|::recycle_dynamic_buffer::<u8>(@mutable discharge_scratch.page_pool, move adm_init);
                                             false
                                         },
                                         |dynamic_buffer|::CreateOutcome::Ok { buffer as prem_init } ->
-                                            match |dynamic_buffer|::allocate::<u32>(8u64) {
+                                            match |page_run_pool|::acquire_dynamic_buffer::<u32>(@mutable discharge_scratch.page_pool, 8u64) {
                                                 |dynamic_buffer|::CreateOutcome::Failed -> {
-                                                    |dynamic_buffer|::release::<u32>(move prem_init);
-                                                    |dynamic_buffer|::release::<u8>(move adm_init);
+                                                    |page_run_pool|::recycle_dynamic_buffer::<u32>(@mutable discharge_scratch.page_pool, move prem_init);
+                                                    |page_run_pool|::recycle_dynamic_buffer::<u8>(@mutable discharge_scratch.page_pool, move adm_init);
                                                     false
                                                 },
                                                 |dynamic_buffer|::CreateOutcome::Ok { buffer as goals_init } -> {
@@ -4628,16 +4645,16 @@ machine check_requires_well_formedness(
                                                         @mutable goal_buf,
                                                         n_conj
                                                     );
-                                                    |dynamic_buffer|::release::<u32>(move goal_buf);
-                                                    |dynamic_buffer|::release::<u32>(move prem_buf);
-                                                    |dynamic_buffer|::release::<u8>(move admitted);
+                                                    |page_run_pool|::recycle_dynamic_buffer::<u32>(@mutable discharge_scratch.page_pool, move goal_buf);
+                                                    |page_run_pool|::recycle_dynamic_buffer::<u32>(@mutable discharge_scratch.page_pool, move prem_buf);
+                                                    |page_run_pool|::recycle_dynamic_buffer::<u8>(@mutable discharge_scratch.page_pool, move admitted);
                                                     wf_ok
                                                 }
                                             }
                                     }
                             }
                     };
-                    |dynamic_buffer|::release::<u32>(move conjuncts);
+                    |page_run_pool|::recycle_dynamic_buffer::<u32>(@mutable discharge_scratch.page_pool, move conjuncts);
                     res
                 }
             }
@@ -4650,7 +4667,8 @@ machine check_requires_well_formedness(
         k_start: u64,
         k_len: u64,
         pos: u64,
-        out_conj: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+        out_conj: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        page_pool: @mutable |page_run_pool|::PageRunPool
     ) -> bool8
         requires k_start <= rows.length && k_len <= rows.length - k_start && pos <= k_len
         reaches |virtual_memory|::OsPageMemory
@@ -4661,12 +4679,12 @@ machine check_requires_well_formedness(
             false -> {
                 let row: |lp_val|::KnowledgeRow = rows[k_start + pos];
                 let ok: bool8 = match row.justification.kind == |lp_val|::JUST_ENTRY_REQUIREMENT && row.proposition != |sa|::SYMBOLIC_NONE {
-                    true -> collect_prop_conjuncts_flat(arena, row.proposition, out_conj),
+                    true -> collect_prop_conjuncts_flat_pooled(arena, row.proposition, out_conj, page_pool),
                     false -> true
                 };
                 match ok {
                     false -> false,
-                    true -> gather_reqs(arena, rows, k_start, k_len, pos + 1u64, out_conj)
+                    true -> gather_reqs(arena, rows, k_start, k_len, pos + 1u64, out_conj, page_pool)
                 }
             }
         };
@@ -4778,7 +4796,7 @@ machine check_requires_well_formedness(
                     true -> gained,
                     false -> {
                         |dynamic_buffer|::clear::<u32>(goal_buf);
-                        let g_ok: bool8 = collect_exact_arith_goals_for_prop(work_arena, c_ro[pos], goal_buf);
+                        let g_ok: bool8 = collect_exact_arith_goals_for_prop(work_arena, c_ro[pos], goal_buf, @mutable discharge_scratch.page_pool);
                         match !g_ok {
                             true -> gained,
                             false ->

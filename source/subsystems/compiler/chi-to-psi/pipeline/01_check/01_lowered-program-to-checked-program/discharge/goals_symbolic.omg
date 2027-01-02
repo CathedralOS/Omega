@@ -43,6 +43,7 @@ use {stage06_storage_structure}/collection.omg as str_coll;
 use {stage06_storage_structure}/safety.omg as str_safe;
 use {stage06_storage_structure}/shapes.omg as str_shapes;
 use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/page_run_pool.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use assembly_obligations.omg as asm_obl;
 use knowledge_index_direct.omg as kid;
@@ -53,7 +54,6 @@ use verification_symbolic.omg as verify;
 
 const GOAL_HANDLE_LIMIT: u64 = 2147483646u64;
 const GOAL_WALK_BUDGET: u64 = 65536u64;
-const GOAL_ESCALATION_SLOTS: u64 = 64u64;
 
 // Unified discharge modes (`discharge_goal_symbolic`).
 public const DISCHARGE_MODE_OBLIGATION: u8 = 0u8;
@@ -2462,23 +2462,23 @@ public machine equality_escalation_scratch_create(
 ) -> EqualityEscalationCreateOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: EqualityEscalationCreateOutcome = match |dynamic_buffer|::allocate_zeroed::<|eq_adapt|::IdentityOperandFrame>(GOAL_ESCALATION_SLOTS) {
+    let outcome: EqualityEscalationCreateOutcome = match |dynamic_buffer|::allocate::<|eq_adapt|::IdentityOperandFrame>(0u64) {
         |dynamic_buffer|::CreateOutcome::Failed -> EqualityEscalationCreateOutcome::Failed,
         |dynamic_buffer|::CreateOutcome::Ok { buffer as frames } ->
-            match |dynamic_buffer|::allocate_zeroed::<|eq_abs|::TermNode>(GOAL_ESCALATION_SLOTS * 2u64) {
+            match |dynamic_buffer|::allocate::<|eq_abs|::TermNode>(0u64) {
                 |dynamic_buffer|::CreateOutcome::Failed -> {
                     |dynamic_buffer|::release::<|eq_adapt|::IdentityOperandFrame>(move frames);
                     EqualityEscalationCreateOutcome::Failed
                 },
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as nodes } ->
-                    match |dynamic_buffer|::allocate_zeroed::<|eq_decl|::IdentityTableLawSpec>(GOAL_ESCALATION_SLOTS) {
+                    match |dynamic_buffer|::allocate::<|eq_decl|::IdentityTableLawSpec>(0u64) {
                         |dynamic_buffer|::CreateOutcome::Failed -> {
                             |dynamic_buffer|::release::<|eq_abs|::TermNode>(move nodes);
                             |dynamic_buffer|::release::<|eq_adapt|::IdentityOperandFrame>(move frames);
                             EqualityEscalationCreateOutcome::Failed
                         },
                         |dynamic_buffer|::CreateOutcome::Ok { buffer as laws } ->
-                            match |dynamic_buffer|::allocate_zeroed::<|eq_decl|::OperationLicense>(GOAL_ESCALATION_SLOTS) {
+                            match |dynamic_buffer|::allocate::<|eq_decl|::OperationLicense>(0u64) {
                                 |dynamic_buffer|::CreateOutcome::Failed -> {
                                     |dynamic_buffer|::release::<|eq_decl|::IdentityTableLawSpec>(move laws);
                                     |dynamic_buffer|::release::<|eq_abs|::TermNode>(move nodes);
@@ -2486,7 +2486,7 @@ public machine equality_escalation_scratch_create(
                                     EqualityEscalationCreateOutcome::Failed
                                 },
                                 |dynamic_buffer|::CreateOutcome::Ok { buffer as licenses } ->
-                                    match |dynamic_buffer|::allocate_zeroed::<|eq_rear|::DistributionLaw>(GOAL_ESCALATION_SLOTS) {
+                                    match |dynamic_buffer|::allocate::<|eq_rear|::DistributionLaw>(0u64) {
                                         |dynamic_buffer|::CreateOutcome::Failed -> {
                                             |dynamic_buffer|::release::<|eq_decl|::OperationLicense>(move licenses);
                                             |dynamic_buffer|::release::<|eq_decl|::IdentityTableLawSpec>(move laws);
@@ -2495,7 +2495,7 @@ public machine equality_escalation_scratch_create(
                                             EqualityEscalationCreateOutcome::Failed
                                         },
                                         |dynamic_buffer|::CreateOutcome::Ok { buffer as distributions } ->
-                                            match |dynamic_buffer|::allocate_zeroed::<u64>(GOAL_ESCALATION_SLOTS) {
+                                            match |dynamic_buffer|::allocate::<u64>(0u64) {
                                                 |dynamic_buffer|::CreateOutcome::Failed -> {
                                                     |dynamic_buffer|::release::<|eq_rear|::DistributionLaw>(move distributions);
                                                     |dynamic_buffer|::release::<|eq_decl|::OperationLicense>(move licenses);
@@ -2505,7 +2505,7 @@ public machine equality_escalation_scratch_create(
                                                     EqualityEscalationCreateOutcome::Failed
                                                 },
                                                 |dynamic_buffer|::CreateOutcome::Ok { buffer as unit_laws } ->
-                                                    match create_term_scratch_local(GOAL_ESCALATION_SLOTS * 2u64) {
+                                                    match create_term_scratch_local(0u64) {
                                                         TermScratchCreateOutcome::Failed -> {
                                                             |dynamic_buffer|::release::<u64>(move unit_laws);
                                                             |dynamic_buffer|::release::<|eq_rear|::DistributionLaw>(move distributions);
@@ -4975,7 +4975,10 @@ public machine try_guided_counterexample_refutation(
     outcome
 }
 
+public const DISCHARGE_PAGE_POOL_CAP_BYTES: u64 = 4194304u64;
+
 public data DischargeScratch [linear] {
+    page_pool: |page_run_pool|::PageRunPool;
     verified_goals: VerifiedGoalTable;
     flat_oracle: FlatOracleTable;
     storage_oracle: StorageIndexOracle;
@@ -5155,6 +5158,7 @@ public machine discharge_scratch_create(
                                                                                                     } = move work_q;
                                                                                                     DischargeScratchCreateOutcome::Ok {
                                                                                                         scratch: DischargeScratch {
+                                                                                                            page_pool: |page_run_pool|::create(DISCHARGE_PAGE_POOL_CAP_BYTES),
                                                                                                             verified_goals: move verified_goals,
                                                                                                             flat_oracle: move flat_oracle,
                                                                                                             storage_oracle: move storage_oracle,
@@ -5199,6 +5203,7 @@ public machine discharge_scratch_release(
     reaches |virtual_memory|::OsPageMemory
 {
     let {
+        page_pool,
         verified_goals,
         flat_oracle,
         storage_oracle,
@@ -5235,6 +5240,7 @@ public machine discharge_scratch_release(
     storage_index_oracle_release(move storage_oracle);
     flat_oracle_release(move flat_oracle);
     verified_goal_table_release(move verified_goals);
+    |page_run_pool|::release(move page_pool);
 }
 
 public const GOAL_SCRATCH_RETAINED_BYTES: u64 = 65536u64;
@@ -5294,6 +5300,13 @@ machine reset_and_shrink_escalation_scratches(
     goal_reset_and_shrink_buffer::<|eq_decl|::OperationLicense>(@mutable scratch.eq_scratch.licenses);
     goal_reset_and_shrink_buffer::<|eq_rear|::DistributionLaw>(@mutable scratch.eq_scratch.distributions);
     goal_reset_and_shrink_buffer::<u64>(@mutable scratch.eq_scratch.unit_laws);
+    goal_reset_and_shrink_buffer::<|eq_abs|::EqPair>(@mutable scratch.eq_scratch.terms.pairs);
+    goal_reset_and_shrink_buffer::<|eq_abs|::DepthNode>(@mutable scratch.eq_scratch.terms.depths);
+    goal_reset_and_shrink_buffer::<bool8>(@mutable scratch.eq_scratch.terms.visited);
+    goal_reset_and_shrink_buffer::<|eq_abs|::WalkFrame>(@mutable scratch.eq_scratch.terms.shifts);
+    goal_reset_and_shrink_buffer::<u64>(@mutable scratch.eq_scratch.terms.results);
+    goal_reset_and_shrink_buffer::<|eq_rear|::FlattenFrame>(@mutable scratch.eq_scratch.terms.flatten);
+    goal_reset_and_shrink_buffer::<|eq_decl|::OrderPair>(@mutable scratch.eq_scratch.terms.order);
 
     goal_reset_and_shrink_buffer::<u32>(@mutable scratch.ord_scratch.all_premises);
     goal_reset_and_shrink_buffer::<u32>(@mutable scratch.ord_scratch.value_ids);
@@ -5363,6 +5376,18 @@ public machine discharge_scratch_clear(
     scratch.guided_ce_refutations = 0u64;
     |splitting|::trim_search_scratch(@mutable scratch.search_scratch);
     |prover|::prover_pool_reset_and_trim(@mutable scratch.escalation_pool);
+}
+
+// Drains pooled OS page runs at wave boundaries so idle RSS drops to zero
+// while keeping `page_pool` hot across machines inside the same wave.
+public machine discharge_scratch_drain_pages(
+    scratch: @mutable DischargeScratch
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |prover|::prover_pool_drain_pages(@mutable scratch.escalation_pool);
+    |page_run_pool|::drain(@mutable scratch.search_scratch.page_pool);
+    |page_run_pool|::drain(@mutable scratch.page_pool);
 }
 
 machine load_hyps_into_prover(
@@ -6194,21 +6219,24 @@ public machine discharge_goal_symbolic(
                                             detail_id: 0u32
                                         },
                                     false ->
-                                        match !d_scratch.floor_only && (|arith_adapt|::symbolic_prove_polynomial_equality(
+                                        match !d_scratch.floor_only && (|arith_adapt|::symbolic_prove_polynomial_equality_pooled(
                                                 @$prop_arena,
                                                 goal_target.goal_prop_id,
                                                 assumptions_slice,
-                                                axioms_slice
-                                            ) || |arith_adapt|::symbolic_prove_linear_goal(
+                                                axioms_slice,
+                                                @mutable d_scratch.page_pool
+                                            ) || |arith_adapt|::symbolic_prove_linear_goal_pooled(
                                                 @$prop_arena,
                                                 goal_target.goal_prop_id,
                                                 assumptions_slice,
-                                                axioms_slice
-                                            ) || |arith_adapt|::symbolic_prove_ranges_goal(
+                                                axioms_slice,
+                                                @mutable d_scratch.page_pool
+                                            ) || |arith_adapt|::symbolic_prove_ranges_goal_pooled(
                                                 @$prop_arena,
                                                 goal_target.goal_prop_id,
                                                 assumptions_slice,
-                                                axioms_slice
+                                                axioms_slice,
+                                                @mutable d_scratch.page_pool
                                             ) || decide_wide_math_bound_symbolic(@$prop_arena, goal_target.goal_prop_id, assumptions_slice, axioms_slice)) {
                                             true -> DischargeOutcome {
                                                     status: DISCHARGE_STATUS_PROVED_ORDER_KERNEL,
@@ -6317,21 +6345,24 @@ public machine discharge_goal_symbolic(
                                                                                 assumptions_slice,
                                                                                 axioms_slice,
                                                                                 @mutable d_scratch.ord_scratch
-                                                                            ) || |arith_adapt|::symbolic_prove_polynomial_equality(
+                                                                            ) || |arith_adapt|::symbolic_prove_polynomial_equality_pooled(
                                                                                 @$prop_arena,
                                                                                 goal_target.goal_prop_id,
                                                                                 assumptions_slice,
-                                                                                axioms_slice
-                                                                            ) || |arith_adapt|::symbolic_prove_linear_goal(
+                                                                                axioms_slice,
+                                                                                @mutable d_scratch.page_pool
+                                                                            ) || |arith_adapt|::symbolic_prove_linear_goal_pooled(
                                                                                 @$prop_arena,
                                                                                 goal_target.goal_prop_id,
                                                                                 assumptions_slice,
-                                                                                axioms_slice
-                                                                            ) || |arith_adapt|::symbolic_prove_ranges_goal(
+                                                                                axioms_slice,
+                                                                                @mutable d_scratch.page_pool
+                                                                            ) || |arith_adapt|::symbolic_prove_ranges_goal_pooled(
                                                                                 @$prop_arena,
                                                                                 goal_target.goal_prop_id,
                                                                                 assumptions_slice,
-                                                                                axioms_slice
+                                                                                axioms_slice,
+                                                                                @mutable d_scratch.page_pool
                                                                             ) {
                                                                             true -> true,
                                                                             false ->

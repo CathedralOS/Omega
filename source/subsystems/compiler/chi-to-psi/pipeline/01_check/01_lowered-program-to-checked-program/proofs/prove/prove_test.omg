@@ -2362,3 +2362,67 @@ machine run_refutation_chain(
         }
     }
 }
+
+// Positive + fail-closed negative twins for `ProverScratchPool` `PageRunPool`
+// recycling and `>64 KiB` high-water trimming across `DominatorTrailState` and `TrailBatch`.
+public machine test_prover_pool_page_run_pool_and_trail_trim_twins()
+    satisfies ProveTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |prov|::prover_pool_create() {
+        |prov|::ProverScratchPoolCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |prov|::ProverScratchPoolCreateOutcome::Ok { pool as pool_init } -> {
+            mutable pool: |prov|::ProverScratchPool = move pool_init;
+            require_true(pool.page_pool.pooled_bytes == 0u64);
+            require_true(pool.page_pool.max_pooled_bytes == |prov|::PROVER_PAGE_POOL_CAP_BYTES);
+
+            // Fail-closed negative twin: prop_id 0 is refused by dirty_exact_table_insert_pooled.
+            require_true(!|prov|::dirty_exact_table_insert_pooled(@mutable pool.exact_table, 0u32, 1u32, @mutable pool.page_pool));
+
+            // Grow DirtyExactTable across multiple power-of-two rehashes (0 -> 64 -> 128 -> 256)
+            // so replaced backings recycle directly into `pool.page_pool`.
+            insert_exact_range(@mutable pool, 1u32, 140u32);
+            require_true(pool.page_pool.recycled > 0u64);
+            require_true(|prov|::dirty_exact_table_lookup(@pool.exact_table, 1u32) == 101u32);
+            require_true(|prov|::dirty_exact_table_lookup(@pool.exact_table, 139u32) == 239u32);
+            require_true(|prov|::dirty_exact_table_lookup(@pool.exact_table, 999u32) == 0u32);
+
+            // Spike DominatorTrailState and TrailBatch past 64 KiB and verify high-water trim + page drain.
+            require_true(|dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable pool.trail_state.bounds.u64_lo, 16384u64));
+            require_true(|dynamic_buffer|::ensure_len_zeroed_in_place::<|tb|::TrailStepToken>(@mutable pool.batch.tokens, 4096u64));
+            require_true(|trail|::trail_backing_bytes(@pool.trail_state) > |trail|::TRAIL_RETAINED_BYTES);
+            require_true(|tb|::trail_batch_backing_bytes(@pool.batch) > |tb|::TRAIL_BATCH_RETAINED_BYTES);
+
+            |prov|::prover_pool_reset_and_trim(@mutable pool);
+            |prov|::prover_pool_drain_pages(@mutable pool);
+            require_true(|trail|::trail_backing_bytes(@pool.trail_state) == 0u64);
+            require_true(|tb|::trail_batch_backing_bytes(@pool.batch) == 0u64);
+            require_true(pool.page_pool.pooled_bytes == 0u64 && pool.page_pool.pooled_runs == 0u64);
+            require_true(pool.trim_count > 0u64);
+
+            |prov|::prover_pool_release(move pool);
+        }
+    };
+
+    machine insert_exact_range(
+        pool: @mutable |prov|::ProverScratchPool,
+        current: u32,
+        limit: u32
+    )
+        requires current <= limit
+        terminates by limit - current
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        match current < limit {
+            false -> {},
+            true -> {
+                require_true(|prov|::dirty_exact_table_insert_pooled(@mutable pool.exact_table, current, current +| 100u32, @mutable pool.page_pool));
+                insert_exact_range(pool, current + 1u32, limit)
+            }
+        };
+    }
+}

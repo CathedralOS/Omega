@@ -7,6 +7,7 @@
 
 use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
 use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/page_run_pool.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
 use {lowered_program_names}/values/values.omg as lp_val;
@@ -1404,11 +1405,12 @@ machine poly_collect_prop_slice(
     outcome
 }
 
-public machine symbolic_prove_polynomial_equality(
+public machine symbolic_prove_polynomial_equality_pooled(
     arena: @|sa|::SymbolicPropArena,
     goal_prop_id: u32,
     assumptions: @[u32],
-    axioms: @[u32]
+    axioms: @[u32],
+    page_pool: @mutable |page_run_pool|::PageRunPool
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
@@ -1416,31 +1418,26 @@ public machine symbolic_prove_polynomial_equality(
     let outcome: bool8 = match !goal_l.found || goal_l.node.kind != |sa|::PROP_NODE_MATH_EQUAL {
         true -> false,
         false ->
-            match |dynamic_buffer|::allocate_zeroed::<|rng|::MrzMathTerm>(64u64) {
+            match |page_run_pool|::acquire_dynamic_buffer::<|rng|::MrzMathTerm>(page_pool, 64u64) {
                 |dynamic_buffer|::CreateOutcome::Failed -> false,
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_math } -> {
                     mutable math_buf: |dynamic_buffer|::DynamicBuffer<|rng|::MrzMathTerm> = move raw_math;
-                    |dynamic_buffer|::clear::<|rng|::MrzMathTerm>(@mutable math_buf);
-                    let res_m: bool8 = match |dynamic_buffer|::allocate_zeroed::<|rng|::MrzScalarTerm>(64u64) {
+                    let res_m: bool8 = match |page_run_pool|::acquire_dynamic_buffer::<|rng|::MrzScalarTerm>(page_pool, 64u64) {
                         |dynamic_buffer|::CreateOutcome::Failed -> false,
                         |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_scalar } -> {
                             mutable scalar_buf: |dynamic_buffer|::DynamicBuffer<|rng|::MrzScalarTerm> = move raw_scalar;
-                            |dynamic_buffer|::clear::<|rng|::MrzScalarTerm>(@mutable scalar_buf);
-                            let res_s: bool8 = match |dynamic_buffer|::allocate_zeroed::<|rng|::MrzProposition>(64u64) {
+                            let res_s: bool8 = match |page_run_pool|::acquire_dynamic_buffer::<|rng|::MrzProposition>(page_pool, 64u64) {
                                 |dynamic_buffer|::CreateOutcome::Failed -> false,
                                 |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_facts } -> {
                                     mutable facts_buf: |dynamic_buffer|::DynamicBuffer<|rng|::MrzProposition> = move raw_facts;
-                                    |dynamic_buffer|::clear::<|rng|::MrzProposition>(@mutable facts_buf);
-                                    let res_f: bool8 = match |dynamic_buffer|::allocate_zeroed::<PolyWorkItem>(64u64) {
+                                    let res_f: bool8 = match |page_run_pool|::acquire_dynamic_buffer::<PolyWorkItem>(page_pool, 64u64) {
                                         |dynamic_buffer|::CreateOutcome::Failed -> false,
                                         |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_work } -> {
                                             mutable work_buf: |dynamic_buffer|::DynamicBuffer<PolyWorkItem> = move raw_work;
-                                            |dynamic_buffer|::clear::<PolyWorkItem>(@mutable work_buf);
-                                            let res_w: bool8 = match |dynamic_buffer|::allocate_zeroed::<u32>(64u64) {
+                                            let res_w: bool8 = match |page_run_pool|::acquire_dynamic_buffer::<u32>(page_pool, 64u64) {
                                                 |dynamic_buffer|::CreateOutcome::Failed -> false,
                                                 |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_idx } -> {
                                                     mutable idx_buf: |dynamic_buffer|::DynamicBuffer<u32> = move raw_idx;
-                                                    |dynamic_buffer|::clear::<u32>(@mutable idx_buf);
                                                     let g_lhs: PolyLowerIdx = poly_lower_term(
                                                         arena,
                                                         true,
@@ -1491,36 +1488,51 @@ public machine symbolic_prove_polynomial_equality(
                                                                 left_index: g_lhs.index,
                                                                 right_index: g_rhs.index
                                                             };
-                                                            |rng|::prove_math_polynomial_equality(
+                                                            |rng|::prove_math_polynomial_equality_pooled(
                                                                 |dynamic_buffer|::as_slice::<|rng|::MrzMathTerm>(@math_buf),
                                                                 |dynamic_buffer|::as_slice::<|rng|::MrzScalarTerm>(@scalar_buf),
                                                                 |dynamic_buffer|::as_slice::<|rng|::MrzProposition>(@facts_buf),
-                                                                goal_mrz
+                                                                goal_mrz,
+                                                                page_pool
                                                             )
                                                         }
                                                     };
-                                                    |dynamic_buffer|::release::<u32>(move idx_buf);
+                                                    |page_run_pool|::recycle_dynamic_buffer::<u32>(page_pool, move idx_buf);
                                                     proved
                                                 }
                                             };
-                                            |dynamic_buffer|::release::<PolyWorkItem>(move work_buf);
+                                            |page_run_pool|::recycle_dynamic_buffer::<PolyWorkItem>(page_pool, move work_buf);
                                             res_w
                                         }
                                     };
-                                    |dynamic_buffer|::release::<|rng|::MrzProposition>(move facts_buf);
+                                    |page_run_pool|::recycle_dynamic_buffer::<|rng|::MrzProposition>(page_pool, move facts_buf);
                                     res_f
                                 }
                             };
-                            |dynamic_buffer|::release::<|rng|::MrzScalarTerm>(move scalar_buf);
+                            |page_run_pool|::recycle_dynamic_buffer::<|rng|::MrzScalarTerm>(page_pool, move scalar_buf);
                             res_s
                         }
                     };
-                    |dynamic_buffer|::release::<|rng|::MrzMathTerm>(move math_buf);
+                    |page_run_pool|::recycle_dynamic_buffer::<|rng|::MrzMathTerm>(page_pool, move math_buf);
                     res_m
                 }
             }
     };
     outcome
+}
+
+public machine symbolic_prove_polynomial_equality(
+    arena: @|sa|::SymbolicPropArena,
+    goal_prop_id: u32,
+    assumptions: @[u32],
+    axioms: @[u32]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable local_pool: |page_run_pool|::PageRunPool = |page_run_pool|::create(0u64);
+    let ok: bool8 = symbolic_prove_polynomial_equality_pooled(arena, goal_prop_id, assumptions, axioms, @mutable local_pool);
+    |page_run_pool|::release(move local_pool);
+    ok
 }
 
 // ============================================================================
@@ -2301,7 +2313,8 @@ machine solve_linear_system_with_buffers(
     expr_frames: @mutable [|lin|::ExprWorkFrame],
     atoms: @mutable [|lin|::AtomDescriptor],
     eq_forms: @mutable [|lin|::LinearForm],
-    ord_premises: @mutable [|lin|::OrderPremise]
+    ord_premises: @mutable [|lin|::OrderPremise],
+    page_pool: @mutable |page_run_pool|::PageRunPool
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
@@ -2361,23 +2374,23 @@ machine solve_linear_system_with_buffers(
                 false -> 1u64
             };
             let uses_slots: u64 = basis_slots *| basis_slots;
-            match |dynamic_buffer|::allocate_zeroed::<|lin|::LinearBasisRow>(basis_slots) {
+            match |page_run_pool|::acquire_dynamic_buffer_zeroed::<|lin|::LinearBasisRow>(page_pool, basis_slots) {
                 |dynamic_buffer|::CreateOutcome::Failed -> false,
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as basis_init } -> {
                     mutable basis_buf: |dynamic_buffer|::DynamicBuffer<|lin|::LinearBasisRow> = move basis_init;
-                    let res_b: bool8 = match |dynamic_buffer|::allocate_zeroed::<i64>(uses_slots) {
+                    let res_b: bool8 = match |page_run_pool|::acquire_dynamic_buffer_zeroed::<i64>(page_pool, uses_slots) {
                         |dynamic_buffer|::CreateOutcome::Failed -> false,
                         |dynamic_buffer|::CreateOutcome::Ok { buffer as bus_init } -> {
                             mutable bus_buf: |dynamic_buffer|::DynamicBuffer<i64> = move bus_init;
-                            let res_u: bool8 = match |dynamic_buffer|::allocate_zeroed::<i64>(basis_slots) {
+                            let res_u: bool8 = match |page_run_pool|::acquire_dynamic_buffer_zeroed::<i64>(page_pool, basis_slots) {
                                 |dynamic_buffer|::CreateOutcome::Failed -> false,
                                 |dynamic_buffer|::CreateOutcome::Ok { buffer as work_init } -> {
                                     mutable work_buf: |dynamic_buffer|::DynamicBuffer<i64> = move work_init;
-                                    let res_w: bool8 = match |dynamic_buffer|::allocate_zeroed::<i64>(basis_slots) {
+                                    let res_w: bool8 = match |page_run_pool|::acquire_dynamic_buffer_zeroed::<i64>(page_pool, basis_slots) {
                                         |dynamic_buffer|::CreateOutcome::Failed -> false,
                                         |dynamic_buffer|::CreateOutcome::Ok { buffer as coeff_init } -> {
                                             mutable coeff_buf: |dynamic_buffer|::DynamicBuffer<i64> = move coeff_init;
-                                            let res_c: bool8 = match |dynamic_buffer|::allocate_zeroed::<i64>(basis_slots) {
+                                            let res_c: bool8 = match |page_run_pool|::acquire_dynamic_buffer_zeroed::<i64>(page_pool, basis_slots) {
                                                 |dynamic_buffer|::CreateOutcome::Failed -> false,
                                                 |dynamic_buffer|::CreateOutcome::Ok { buffer as contra_init } -> {
                                                     mutable contra_buf: |dynamic_buffer|::DynamicBuffer<i64> = move contra_init;
@@ -2502,23 +2515,23 @@ machine solve_linear_system_with_buffers(
                                                             }
                                                         }
                                                     };
-                                                    |dynamic_buffer|::release::<i64>(move contra_buf);
+                                                    |page_run_pool|::recycle_dynamic_buffer::<i64>(page_pool, move contra_buf);
                                                     solved
                                                 }
                                             };
-                                            |dynamic_buffer|::release::<i64>(move coeff_buf);
+                                            |page_run_pool|::recycle_dynamic_buffer::<i64>(page_pool, move coeff_buf);
                                             res_c
                                         }
                                     };
-                                    |dynamic_buffer|::release::<i64>(move work_buf);
+                                    |page_run_pool|::recycle_dynamic_buffer::<i64>(page_pool, move work_buf);
                                     res_w
                                 }
                             };
-                            |dynamic_buffer|::release::<i64>(move bus_buf);
+                            |page_run_pool|::recycle_dynamic_buffer::<i64>(page_pool, move bus_buf);
                             res_u
                         }
                     };
-                    |dynamic_buffer|::release::<|lin|::LinearBasisRow>(move basis_buf);
+                    |page_run_pool|::recycle_dynamic_buffer::<|lin|::LinearBasisRow>(page_pool, move basis_buf);
                     res_b
                 }
             }
@@ -2527,11 +2540,12 @@ machine solve_linear_system_with_buffers(
     outcome
 }
 
-public machine symbolic_prove_linear_goal(
+public machine symbolic_prove_linear_goal_pooled(
     arena: @|sa|::SymbolicPropArena,
     goal_prop_id: u32,
     assumptions: @[u32],
-    axioms: @[u32]
+    axioms: @[u32],
+    page_pool: @mutable |page_run_pool|::PageRunPool
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
@@ -2550,31 +2564,46 @@ public machine symbolic_prove_linear_goal(
             match prod_ok {
                 true -> true,
                 false ->
-                    match |dynamic_buffer|::allocate::<|lin|::LinearTerm>(64u64) {
+                    match |page_run_pool|::acquire_dynamic_buffer::<|lin|::LinearTerm>(page_pool, 64u64) {
                         |dynamic_buffer|::CreateOutcome::Failed -> false,
                         |dynamic_buffer|::CreateOutcome::Ok { buffer as ts_init } -> {
                             mutable term_store: |dynamic_buffer|::DynamicBuffer<|lin|::LinearTerm> = move ts_init;
-                            let r1: bool8 = match |dynamic_buffer|::allocate_zeroed::<LinearLowerFrame>(LINEAR_ADAPT_WORK_CAP) {
+                            let r1: bool8 = match |page_run_pool|::acquire_dynamic_buffer_zeroed::<LinearLowerFrame>(page_pool, LINEAR_ADAPT_WORK_CAP) {
                                 |dynamic_buffer|::CreateOutcome::Failed -> false,
                                 |dynamic_buffer|::CreateOutcome::Ok { buffer as wl_init } -> {
                                     mutable worklist: |dynamic_buffer|::DynamicBuffer<LinearLowerFrame> = move wl_init;
-                                    let r2: bool8 = match |dynamic_buffer|::allocate_zeroed::<|lin|::LinearExprNode>(LINEAR_ADAPT_NODE_CAP) {
+                                    let r2: bool8 = match |page_run_pool|::acquire_dynamic_buffer_zeroed::<|lin|::LinearExprNode>(
+                                            page_pool,
+                                            LINEAR_ADAPT_NODE_CAP
+                                        ) {
                                         |dynamic_buffer|::CreateOutcome::Failed -> false,
                                         |dynamic_buffer|::CreateOutcome::Ok { buffer as en_init } -> {
                                             mutable expr_nodes: |dynamic_buffer|::DynamicBuffer<|lin|::LinearExprNode> = move en_init;
-                                            let r3: bool8 = match |dynamic_buffer|::allocate_zeroed::<|lin|::ExprWorkFrame>(LINEAR_ADAPT_WORK_CAP) {
+                                            let r3: bool8 = match |page_run_pool|::acquire_dynamic_buffer_zeroed::<|lin|::ExprWorkFrame>(
+                                                    page_pool,
+                                                    LINEAR_ADAPT_WORK_CAP
+                                                ) {
                                                 |dynamic_buffer|::CreateOutcome::Failed -> false,
                                                 |dynamic_buffer|::CreateOutcome::Ok { buffer as ef_init } -> {
                                                     mutable expr_frames: |dynamic_buffer|::DynamicBuffer<|lin|::ExprWorkFrame> = move ef_init;
-                                                    let r4: bool8 = match |dynamic_buffer|::allocate_zeroed::<|lin|::AtomDescriptor>(LINEAR_ADAPT_ATOM_CAP) {
+                                                    let r4: bool8 = match |page_run_pool|::acquire_dynamic_buffer_zeroed::<|lin|::AtomDescriptor>(
+                                                            page_pool,
+                                                            LINEAR_ADAPT_ATOM_CAP
+                                                        ) {
                                                         |dynamic_buffer|::CreateOutcome::Failed -> false,
                                                         |dynamic_buffer|::CreateOutcome::Ok { buffer as at_init } -> {
                                                             mutable atoms: |dynamic_buffer|::DynamicBuffer<|lin|::AtomDescriptor> = move at_init;
-                                                            let r5: bool8 = match |dynamic_buffer|::allocate_zeroed::<|lin|::LinearForm>(LINEAR_ADAPT_EQ_CAP) {
+                                                            let r5: bool8 = match |page_run_pool|::acquire_dynamic_buffer_zeroed::<|lin|::LinearForm>(
+                                                                    page_pool,
+                                                                    LINEAR_ADAPT_EQ_CAP
+                                                                ) {
                                                                 |dynamic_buffer|::CreateOutcome::Failed -> false,
                                                                 |dynamic_buffer|::CreateOutcome::Ok { buffer as eq_init } -> {
                                                                     mutable eq_forms: |dynamic_buffer|::DynamicBuffer<|lin|::LinearForm> = move eq_init;
-                                                                    let r6: bool8 = match |dynamic_buffer|::allocate_zeroed::<|lin|::OrderPremise>(LINEAR_ADAPT_ORD_CAP) {
+                                                                    let r6: bool8 = match |page_run_pool|::acquire_dynamic_buffer_zeroed::<|lin|::OrderPremise>(
+                                                                            page_pool,
+                                                                            LINEAR_ADAPT_ORD_CAP
+                                                                        ) {
                                                                         |dynamic_buffer|::CreateOutcome::Failed -> false,
                                                                         |dynamic_buffer|::CreateOutcome::Ok { buffer as op_init } -> {
                                                                             mutable ord_premises: |dynamic_buffer|::DynamicBuffer<|lin|::OrderPremise> = move op_init;
@@ -2589,33 +2618,37 @@ public machine symbolic_prove_linear_goal(
                                                                                 |dynamic_buffer|::as_mut_slice::<|lin|::ExprWorkFrame>(@mutable expr_frames),
                                                                                 |dynamic_buffer|::as_mut_slice::<|lin|::AtomDescriptor>(@mutable atoms),
                                                                                 |dynamic_buffer|::as_mut_slice::<|lin|::LinearForm>(@mutable eq_forms),
-                                                                                |dynamic_buffer|::as_mut_slice::<|lin|::OrderPremise>(@mutable ord_premises)
+                                                                                |dynamic_buffer|::as_mut_slice::<|lin|::OrderPremise>(@mutable ord_premises),
+                                                                                page_pool
                                                                             );
-                                                                            |dynamic_buffer|::release::<|lin|::OrderPremise>(move ord_premises);
+                                                                            |page_run_pool|::recycle_dynamic_buffer::<|lin|::OrderPremise>(
+                                                                                page_pool,
+                                                                                move ord_premises
+                                                                            );
                                                                             solved
                                                                         }
                                                                     };
-                                                                    |dynamic_buffer|::release::<|lin|::LinearForm>(move eq_forms);
+                                                                    |page_run_pool|::recycle_dynamic_buffer::<|lin|::LinearForm>(page_pool, move eq_forms);
                                                                     r6
                                                                 }
                                                             };
-                                                            |dynamic_buffer|::release::<|lin|::AtomDescriptor>(move atoms);
+                                                            |page_run_pool|::recycle_dynamic_buffer::<|lin|::AtomDescriptor>(page_pool, move atoms);
                                                             r5
                                                         }
                                                     };
-                                                    |dynamic_buffer|::release::<|lin|::ExprWorkFrame>(move expr_frames);
+                                                    |page_run_pool|::recycle_dynamic_buffer::<|lin|::ExprWorkFrame>(page_pool, move expr_frames);
                                                     r4
                                                 }
                                             };
-                                            |dynamic_buffer|::release::<|lin|::LinearExprNode>(move expr_nodes);
+                                            |page_run_pool|::recycle_dynamic_buffer::<|lin|::LinearExprNode>(page_pool, move expr_nodes);
                                             r3
                                         }
                                     };
-                                    |dynamic_buffer|::release::<LinearLowerFrame>(move worklist);
+                                    |page_run_pool|::recycle_dynamic_buffer::<LinearLowerFrame>(page_pool, move worklist);
                                     r2
                                 }
                             };
-                            |dynamic_buffer|::release::<|lin|::LinearTerm>(move term_store);
+                            |page_run_pool|::recycle_dynamic_buffer::<|lin|::LinearTerm>(page_pool, move term_store);
                             r1
                         }
                     }
@@ -2623,6 +2656,20 @@ public machine symbolic_prove_linear_goal(
         }
     };
     outcome
+}
+
+public machine symbolic_prove_linear_goal(
+    arena: @|sa|::SymbolicPropArena,
+    goal_prop_id: u32,
+    assumptions: @[u32],
+    axioms: @[u32]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable local_pool: |page_run_pool|::PageRunPool = |page_run_pool|::create(0u64);
+    let ok: bool8 = symbolic_prove_linear_goal_pooled(arena, goal_prop_id, assumptions, axioms, @mutable local_pool);
+    |page_run_pool|::release(move local_pool);
+    ok
 }
 
 // ============================================================================
@@ -2984,7 +3031,8 @@ machine try_symbolic_math_remainder_zero(
     arena: @|sa|::SymbolicPropArena,
     goal_node: |sa|::PropositionNode,
     assumptions: @[u32],
-    axioms: @[u32]
+    axioms: @[u32],
+    page_pool: @mutable |page_run_pool|::PageRunPool
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
@@ -2995,27 +3043,27 @@ machine try_symbolic_math_remainder_zero(
     let outcome: bool8 = match !has_rem {
         true -> false,
         false ->
-            match |dynamic_buffer|::allocate::<|rng|::MrzMathTerm>(64u64) {
+            match |page_run_pool|::acquire_dynamic_buffer::<|rng|::MrzMathTerm>(page_pool, 64u64) {
                 |dynamic_buffer|::CreateOutcome::Failed -> false,
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as m_init } -> {
                     mutable math_buf: |dynamic_buffer|::DynamicBuffer<|rng|::MrzMathTerm> = move m_init;
-                    let res_m: bool8 = match |dynamic_buffer|::allocate::<|rng|::MrzScalarTerm>(64u64) {
+                    let res_m: bool8 = match |page_run_pool|::acquire_dynamic_buffer::<|rng|::MrzScalarTerm>(page_pool, 64u64) {
                         |dynamic_buffer|::CreateOutcome::Failed -> false,
                         |dynamic_buffer|::CreateOutcome::Ok { buffer as s_init } -> {
                             mutable scalar_buf: |dynamic_buffer|::DynamicBuffer<|rng|::MrzScalarTerm> = move s_init;
-                            let res_s: bool8 = match |dynamic_buffer|::allocate::<|rng|::MrzProposition>(64u64) {
+                            let res_s: bool8 = match |page_run_pool|::acquire_dynamic_buffer::<|rng|::MrzProposition>(page_pool, 64u64) {
                                 |dynamic_buffer|::CreateOutcome::Failed -> false,
                                 |dynamic_buffer|::CreateOutcome::Ok { buffer as f_init } -> {
                                     mutable facts_buf: |dynamic_buffer|::DynamicBuffer<|rng|::MrzProposition> = move f_init;
-                                    let res_f: bool8 = match |dynamic_buffer|::allocate::<PolyWorkItem>(64u64) {
+                                    let res_f: bool8 = match |page_run_pool|::acquire_dynamic_buffer::<PolyWorkItem>(page_pool, 64u64) {
                                         |dynamic_buffer|::CreateOutcome::Failed -> false,
                                         |dynamic_buffer|::CreateOutcome::Ok { buffer as w_init } -> {
                                             mutable work_buf: |dynamic_buffer|::DynamicBuffer<PolyWorkItem> = move w_init;
-                                            let res_w: bool8 = match |dynamic_buffer|::allocate::<u32>(64u64) {
+                                            let res_w: bool8 = match |page_run_pool|::acquire_dynamic_buffer::<u32>(page_pool, 64u64) {
                                                 |dynamic_buffer|::CreateOutcome::Failed -> false,
                                                 |dynamic_buffer|::CreateOutcome::Ok { buffer as i_init } -> {
                                                     mutable idx_buf: |dynamic_buffer|::DynamicBuffer<u32> = move i_init;
-                                                    let res_p: bool8 = match |dynamic_buffer|::allocate::<u64>(16u64) {
+                                                    let res_p: bool8 = match |page_run_pool|::acquire_dynamic_buffer::<u64>(page_pool, 16u64) {
                                                         |dynamic_buffer|::CreateOutcome::Failed -> false,
                                                         |dynamic_buffer|::CreateOutcome::Ok { buffer as out_init } -> {
                                                             mutable prem_out: |dynamic_buffer|::DynamicBuffer<u64> = move out_init;
@@ -3069,36 +3117,37 @@ machine try_symbolic_math_remainder_zero(
                                                                         left_index: g_lhs.index,
                                                                         right_index: g_rhs.index
                                                                     };
-                                                                    |rng|::prove_math_remainder_zero(
+                                                                    |rng|::prove_math_remainder_zero_pooled(
                                                                         |dynamic_buffer|::as_slice::<|rng|::MrzMathTerm>(@math_buf),
                                                                         |dynamic_buffer|::as_slice::<|rng|::MrzScalarTerm>(@scalar_buf),
                                                                         |dynamic_buffer|::as_slice::<|rng|::MrzProposition>(@facts_buf),
                                                                         goal_mrz,
-                                                                        @mutable prem_out
+                                                                        @mutable prem_out,
+                                                                        page_pool
                                                                     ).proved
                                                                 }
                                                             };
-                                                            |dynamic_buffer|::release::<u64>(move prem_out);
+                                                            |page_run_pool|::recycle_dynamic_buffer::<u64>(page_pool, move prem_out);
                                                             proved
                                                         }
                                                     };
-                                                    |dynamic_buffer|::release::<u32>(move idx_buf);
+                                                    |page_run_pool|::recycle_dynamic_buffer::<u32>(page_pool, move idx_buf);
                                                     res_p
                                                 }
                                             };
-                                            |dynamic_buffer|::release::<PolyWorkItem>(move work_buf);
+                                            |page_run_pool|::recycle_dynamic_buffer::<PolyWorkItem>(page_pool, move work_buf);
                                             res_w
                                         }
                                     };
-                                    |dynamic_buffer|::release::<|rng|::MrzProposition>(move facts_buf);
+                                    |page_run_pool|::recycle_dynamic_buffer::<|rng|::MrzProposition>(page_pool, move facts_buf);
                                     res_f
                                 }
                             };
-                            |dynamic_buffer|::release::<|rng|::MrzScalarTerm>(move scalar_buf);
+                            |page_run_pool|::recycle_dynamic_buffer::<|rng|::MrzScalarTerm>(page_pool, move scalar_buf);
                             res_s
                         }
                     };
-                    |dynamic_buffer|::release::<|rng|::MrzMathTerm>(move math_buf);
+                    |page_run_pool|::recycle_dynamic_buffer::<|rng|::MrzMathTerm>(page_pool, move math_buf);
                     res_m
                 }
             }
@@ -3589,11 +3638,12 @@ machine try_symbolic_shift_or_cast_order(
     outcome
 }
 
-public machine symbolic_prove_ranges_goal(
+public machine symbolic_prove_ranges_goal_pooled(
     arena: @|sa|::SymbolicPropArena,
     goal_prop_id: u32,
     assumptions: @[u32],
-    axioms: @[u32]
+    axioms: @[u32],
+    page_pool: @mutable |page_run_pool|::PageRunPool
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
@@ -3602,7 +3652,7 @@ public machine symbolic_prove_ranges_goal(
         true -> false,
         false ->
             match {
-                try_symbolic_math_remainder_zero(arena, gl.node, assumptions, axioms) -> true,
+                try_symbolic_math_remainder_zero(arena, gl.node, assumptions, axioms, page_pool) -> true,
                 try_symbolic_saturating_cancellation(arena, goal_prop_id, gl.node, assumptions, axioms) -> true,
                 try_symbolic_remaining_capacity(arena, gl.node, assumptions, axioms) -> true,
                 try_symbolic_wrapping_chain(arena, gl.node, assumptions, axioms) -> true,
@@ -3611,4 +3661,18 @@ public machine symbolic_prove_ranges_goal(
             }
     };
     outcome
+}
+
+public machine symbolic_prove_ranges_goal(
+    arena: @|sa|::SymbolicPropArena,
+    goal_prop_id: u32,
+    assumptions: @[u32],
+    axioms: @[u32]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable local_pool: |page_run_pool|::PageRunPool = |page_run_pool|::create(0u64);
+    let ok: bool8 = symbolic_prove_ranges_goal_pooled(arena, goal_prop_id, assumptions, axioms, @mutable local_pool);
+    |page_run_pool|::release(move local_pool);
+    ok
 }

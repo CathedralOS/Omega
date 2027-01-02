@@ -991,6 +991,134 @@ public machine trail_release(
     slot_meta_release(move slots);
 }
 
+public const TRAIL_RETAINED_BYTES: u64 = 65536u64;
+
+machine trim_trail_buf<Item [copy]>(
+    slot: @mutable |dynamic_buffer|::DynamicBuffer<Item>
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::clear::<Item>(slot);
+    let cap: u64 = |dynamic_buffer|::capacity::<Item>(@$slot);
+    let trimmed: bool8 = match cap *| size_of::<Item>() > TRAIL_RETAINED_BYTES {
+        false -> false,
+        true ->
+            match |dynamic_buffer|::allocate::<Item>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> false,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as empty } -> {
+                    let outlier: |dynamic_buffer|::DynamicBuffer<Item> = move $slot;
+                    $slot = move empty;
+                    |dynamic_buffer|::release::<Item>(move outlier);
+                    true
+                }
+            }
+    };
+    trimmed
+}
+
+machine rel_edges_backing_bytes(
+    edges: @RelEdgesSoA
+) -> u64
+    reaches none
+{
+    (|dynamic_buffer|::capacity::<u32>(@edges.left) *| size_of::<u32>()) +| (|dynamic_buffer|::capacity::<u32>(@edges.right) *| size_of::<u32>()) +| (|dynamic_buffer|::capacity::<u32>(@edges.source) *| size_of::<u32>()) +| (|dynamic_buffer|::capacity::<bool8>(@edges.strict) *| size_of::<bool8>())
+}
+
+machine trim_rel_edges(
+    edges: @mutable RelEdgesSoA
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let t0: bool8 = trim_trail_buf::<u32>(@mutable edges.left);
+    let t1: bool8 = trim_trail_buf::<u32>(@mutable edges.right);
+    let t2: bool8 = trim_trail_buf::<u32>(@mutable edges.source);
+    let t3: bool8 = trim_trail_buf::<bool8>(@mutable edges.strict);
+    t0 || t1 || t2 || t3
+}
+
+public machine trail_backing_bytes(
+    state: @DominatorTrailState
+) -> u64
+    reaches none
+{
+    let slots_bytes: u64 = (|dynamic_buffer|::capacity::<u32>(@state.slots.offsets) *| size_of::<u32>()) +| (|dynamic_buffer|::capacity::<u32>(@state.slots.synthetic_offsets) *| size_of::<u32>()) +| (|dynamic_buffer|::capacity::<u32>(@state.slots.slot_value_ids) *| size_of::<u32>()) +| (|dynamic_buffer|::capacity::<|sa|::IntTypeRow>(@state.slots.slot_int_types) *| size_of::<|sa|::IntTypeRow>()) +| (|dynamic_buffer|::capacity::<u8>(@state.slots.slot_kind) *| size_of::<u8>());
+    let bounds_bytes: u64 = (|dynamic_buffer|::capacity::<u64>(@state.bounds.u64_lo) *| size_of::<u64>()) +| (|dynamic_buffer|::capacity::<u64>(@state.bounds.u64_hi) *| size_of::<u64>()) +| (|dynamic_buffer|::capacity::<i64>(@state.bounds.i64_lo) *| size_of::<i64>()) +| (|dynamic_buffer|::capacity::<i64>(@state.bounds.i64_hi) *| size_of::<i64>()) +| (|dynamic_buffer|::capacity::<u32>(@state.bounds.best_lo) *| size_of::<u32>()) +| (|dynamic_buffer|::capacity::<u32>(@state.bounds.best_hi) *| size_of::<u32>()) +| (|dynamic_buffer|::capacity::<BoundStep>(@state.bounds.steps) *| size_of::<BoundStep>()) +| (|dynamic_buffer|::capacity::<BoundUndo>(@state.bounds.bound_undo) *| size_of::<BoundUndo>());
+    let uf_bytes: u64 = (|dynamic_buffer|::capacity::<u32>(@state.uf.uf_parent) *| size_of::<u32>()) +| (|dynamic_buffer|::capacity::<TrailClassMember>(@state.uf.members) *| size_of::<TrailClassMember>()) +| (|dynamic_buffer|::capacity::<u32>(@state.uf.uf_edge_premise) *| size_of::<u32>()) +| (|dynamic_buffer|::capacity::<UfUndo>(@state.uf.uf_undo) *| size_of::<UfUndo>());
+    let arith_bytes: u64 = rel_edges_backing_bytes(@state.arith.rel_u64) +| rel_edges_backing_bytes(@state.arith.rel_i64) +| (|dynamic_buffer|::capacity::<ArithDefinition>(@state.arith.arith_defs_u64) *| size_of::<ArithDefinition>()) +| (|dynamic_buffer|::capacity::<ArithDefinition>(@state.arith.arith_defs_i64) *| size_of::<ArithDefinition>()) +| (|dynamic_buffer|::capacity::<u32>(@state.arith.inc_defs) *| size_of::<u32>()) +| (|dynamic_buffer|::capacity::<u32>(@state.arith.nonval_eqs) *| size_of::<u32>());
+    let logic_bytes: u64 = (|dynamic_buffer|::capacity::<u8>(@state.logic.bool_val) *| size_of::<u8>()) +| (|dynamic_buffer|::capacity::<u32>(@state.logic.bool_source) *| size_of::<u32>()) +| (|dynamic_buffer|::capacity::<BoolValUndo>(@state.logic.bool_undo) *| size_of::<BoolValUndo>()) +| (|dynamic_buffer|::capacity::<u32>(@state.logic.bool_heads) *| size_of::<u32>()) +| (|dynamic_buffer|::capacity::<BoolDef>(@state.logic.bool_defs) *| size_of::<BoolDef>()) +| (|dynamic_buffer|::capacity::<GuardEdge>(@state.logic.guard_edges) *| size_of::<GuardEdge>()) +| (|dynamic_buffer|::capacity::<u32>(@state.logic.unequal_heads) *| size_of::<u32>()) +| (|dynamic_buffer|::capacity::<CastDef>(@state.logic.cast_defs) *| size_of::<CastDef>()) +| (|dynamic_buffer|::capacity::<CaseEntry>(@state.logic.cases) *| size_of::<CaseEntry>()) +| (|dynamic_buffer|::capacity::<u64>(@state.logic.case_positions) *| size_of::<u64>()) +| (|dynamic_buffer|::capacity::<ContradictionMark>(@state.logic.contradictions) *| size_of::<ContradictionMark>());
+    let watch_bytes: u64 = (|dynamic_buffer|::capacity::<u32>(@state.watch.watch_heads) *| size_of::<u32>()) +| (|dynamic_buffer|::capacity::<TrailWatch>(@state.watch.watches) *| size_of::<TrailWatch>()) +| (|dynamic_buffer|::capacity::<u32>(@state.watch.dirty) *| size_of::<u32>()) +| (|dynamic_buffer|::capacity::<u64>(@state.watch.prop_seen_bits) *| size_of::<u64>()) +| (|dynamic_buffer|::capacity::<u32>(@state.watch.prop_seen_origin) *| size_of::<u32>()) +| (|dynamic_buffer|::capacity::<u32>(@state.watch.prop_seen_trail) *| size_of::<u32>()) +| (|dynamic_buffer|::capacity::<TrailOrigin>(@state.watch.origins) *| size_of::<TrailOrigin>()) +| (|dynamic_buffer|::capacity::<FlattenWorkItem>(@state.watch.flatten_stack) *| size_of::<FlattenWorkItem>()) +| (|dynamic_buffer|::capacity::<TrailBfsNode>(@state.watch.bfs_queue) *| size_of::<TrailBfsNode>()) +| (|dynamic_buffer|::capacity::<u8>(@state.watch.bfs_visited) *| size_of::<u8>()) +| (|dynamic_buffer|::capacity::<PendingBoolObs>(@state.watch.bool_pending) *| size_of::<PendingBoolObs>()) +| (|dynamic_buffer|::capacity::<QueryGoalFrame>(@state.watch.query_stack) *| size_of::<QueryGoalFrame>());
+    slots_bytes +| bounds_bytes +| uf_bytes +| arith_bytes +| logic_bytes +| watch_bytes
+}
+
+public machine trail_trim_high_water(
+    state: @mutable DominatorTrailState
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let ts0: bool8 = trim_trail_buf::<u32>(@mutable state.slots.offsets);
+    let ts1: bool8 = trim_trail_buf::<u32>(@mutable state.slots.synthetic_offsets);
+    let ts2: bool8 = trim_trail_buf::<u32>(@mutable state.slots.slot_value_ids);
+    let ts3: bool8 = trim_trail_buf::<|sa|::IntTypeRow>(@mutable state.slots.slot_int_types);
+    let ts4: bool8 = trim_trail_buf::<u8>(@mutable state.slots.slot_kind);
+    let t_slots: bool8 = ts0 || ts1 || ts2 || ts3 || ts4;
+
+    let tb0: bool8 = trim_trail_buf::<u64>(@mutable state.bounds.u64_lo);
+    let tb1: bool8 = trim_trail_buf::<u64>(@mutable state.bounds.u64_hi);
+    let tb2: bool8 = trim_trail_buf::<i64>(@mutable state.bounds.i64_lo);
+    let tb3: bool8 = trim_trail_buf::<i64>(@mutable state.bounds.i64_hi);
+    let tb4: bool8 = trim_trail_buf::<u32>(@mutable state.bounds.best_lo);
+    let tb5: bool8 = trim_trail_buf::<u32>(@mutable state.bounds.best_hi);
+    let tb6: bool8 = trim_trail_buf::<BoundStep>(@mutable state.bounds.steps);
+    let tb7: bool8 = trim_trail_buf::<BoundUndo>(@mutable state.bounds.bound_undo);
+    let t_bounds: bool8 = tb0 || tb1 || tb2 || tb3 || tb4 || tb5 || tb6 || tb7;
+
+    let tu0: bool8 = trim_trail_buf::<u32>(@mutable state.uf.uf_parent);
+    let tu1: bool8 = trim_trail_buf::<TrailClassMember>(@mutable state.uf.members);
+    let tu2: bool8 = trim_trail_buf::<u32>(@mutable state.uf.uf_edge_premise);
+    let tu3: bool8 = trim_trail_buf::<UfUndo>(@mutable state.uf.uf_undo);
+    let t_uf: bool8 = tu0 || tu1 || tu2 || tu3;
+
+    let ta0: bool8 = trim_rel_edges(@mutable state.arith.rel_u64);
+    let ta1: bool8 = trim_rel_edges(@mutable state.arith.rel_i64);
+    let ta2: bool8 = trim_trail_buf::<ArithDefinition>(@mutable state.arith.arith_defs_u64);
+    let ta3: bool8 = trim_trail_buf::<ArithDefinition>(@mutable state.arith.arith_defs_i64);
+    let ta4: bool8 = trim_trail_buf::<u32>(@mutable state.arith.inc_defs);
+    let ta5: bool8 = trim_trail_buf::<u32>(@mutable state.arith.nonval_eqs);
+    let t_arith: bool8 = ta0 || ta1 || ta2 || ta3 || ta4 || ta5;
+
+    let tl0: bool8 = trim_trail_buf::<u8>(@mutable state.logic.bool_val);
+    let tl1: bool8 = trim_trail_buf::<u32>(@mutable state.logic.bool_source);
+    let tl2: bool8 = trim_trail_buf::<BoolValUndo>(@mutable state.logic.bool_undo);
+    let tl3: bool8 = trim_trail_buf::<u32>(@mutable state.logic.bool_heads);
+    let tl4: bool8 = trim_trail_buf::<BoolDef>(@mutable state.logic.bool_defs);
+    let tl5: bool8 = trim_trail_buf::<GuardEdge>(@mutable state.logic.guard_edges);
+    let tl6: bool8 = trim_trail_buf::<u32>(@mutable state.logic.unequal_heads);
+    let tl7: bool8 = trim_trail_buf::<CastDef>(@mutable state.logic.cast_defs);
+    let tl8: bool8 = trim_trail_buf::<CaseEntry>(@mutable state.logic.cases);
+    let tl9: bool8 = trim_trail_buf::<u64>(@mutable state.logic.case_positions);
+    let tl10: bool8 = trim_trail_buf::<ContradictionMark>(@mutable state.logic.contradictions);
+    let t_logic: bool8 = tl0 || tl1 || tl2 || tl3 || tl4 || tl5 || tl6 || tl7 || tl8 || tl9 || tl10;
+
+    let tw0: bool8 = trim_trail_buf::<u32>(@mutable state.watch.watch_heads);
+    let tw1: bool8 = trim_trail_buf::<TrailWatch>(@mutable state.watch.watches);
+    let tw2: bool8 = trim_trail_buf::<u32>(@mutable state.watch.dirty);
+    let tw3: bool8 = trim_trail_buf::<u64>(@mutable state.watch.prop_seen_bits);
+    let tw4: bool8 = trim_trail_buf::<u32>(@mutable state.watch.prop_seen_origin);
+    let tw5: bool8 = trim_trail_buf::<u32>(@mutable state.watch.prop_seen_trail);
+    let tw6: bool8 = trim_trail_buf::<TrailOrigin>(@mutable state.watch.origins);
+    let tw7: bool8 = trim_trail_buf::<FlattenWorkItem>(@mutable state.watch.flatten_stack);
+    let tw8: bool8 = trim_trail_buf::<TrailBfsNode>(@mutable state.watch.bfs_queue);
+    let tw9: bool8 = trim_trail_buf::<u8>(@mutable state.watch.bfs_visited);
+    let tw10: bool8 = trim_trail_buf::<PendingBoolObs>(@mutable state.watch.bool_pending);
+    let tw11: bool8 = trim_trail_buf::<QueryGoalFrame>(@mutable state.watch.query_stack);
+    let t_watch: bool8 = tw0 || tw1 || tw2 || tw3 || tw4 || tw5 || tw6 || tw7 || tw8 || tw9 || tw10 || tw11;
+
+    state.relaxed_watches = 0u32;
+    state.relaxed_bounds = 0u32;
+    state.overflowed = false;
+    t_slots || t_bounds || t_uf || t_arith || t_logic || t_watch
+}
+
 // ---------------------------------------------------------------------------
 // Watermark lifecycle: `trail_begin`, `trail_push_watermark`, `trail_pop_watermark`.
 // ---------------------------------------------------------------------------

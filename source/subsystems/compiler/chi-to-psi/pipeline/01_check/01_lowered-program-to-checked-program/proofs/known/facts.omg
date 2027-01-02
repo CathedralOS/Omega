@@ -191,6 +191,8 @@ public machine empty<Item [copy]>(
     result_buffer
 }
 
+public const KNOWN_COLUMN_RETAINED_BYTES: u64 = 65536u64;
+
 public machine trim_column<Item [copy]>(
     column: @mutable |db|::DynamicBuffer<Item>,
     retained: u64
@@ -198,7 +200,8 @@ public machine trim_column<Item [copy]>(
     reaches |vm|::OsPageMemory
 {
     |db|::clear::<Item>(column);
-    match |db|::capacity::<Item>(@$column) > retained {
+    let cap: u64 = |db|::capacity::<Item>(@$column);
+    match cap > retained || cap *| size_of::<Item>() > KNOWN_COLUMN_RETAINED_BYTES {
         false -> {},
         true -> {
             match |db|::allocate::<Item>(0u64) {

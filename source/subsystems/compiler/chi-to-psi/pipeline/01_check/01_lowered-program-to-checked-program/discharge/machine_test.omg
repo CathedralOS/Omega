@@ -11516,3 +11516,87 @@ public machine test_content_conservation_and_forwarding_twins()
         };
     }
 }
+
+// Positive + fail-closed negative twins for `DischargeScratch.page_pool` recycling
+// across pooled arithmetic escalations, lazy `eq_scratch` creation, `TermScratch`
+// >64 KiB trimming, and wave-boundary `discharge_scratch_drain_pages`.
+public machine test_discharge_page_pool_arithmetic_reuse_and_drain_twins()
+    satisfies ProofScopeTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sa|::symbolic_arena_create() {
+        |sa|::SymbolicPropArenaCreateOutcome::Failed -> {
+            assert_coord(false);
+        },
+        |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as a_init } ->
+            match |goals|::discharge_scratch_create() {
+                |goals|::DischargeScratchCreateOutcome::Failed -> {
+                    |sa|::symbolic_arena_release(move a_init);
+                    assert_coord(false);
+                },
+                |goals|::DischargeScratchCreateOutcome::Ok { scratch as ds_init } -> {
+                    mutable a: |sa|::SymbolicPropArena = move a_init;
+                    mutable d_scratch: |goals|::DischargeScratch = move ds_init;
+
+                    // 1. Fresh DischargeScratch allocates 0 eager pages in eq_scratch and 0 pooled bytes.
+                    assert_coord(d_scratch.page_pool.pooled_bytes == 0u64);
+                    assert_coord(d_scratch.page_pool.max_pooled_bytes == |goals|::DISCHARGE_PAGE_POOL_CAP_BYTES);
+                    assert_coord(|dynamic_buffer|::capacity::<u64>(@d_scratch.eq_scratch.unit_laws) == 0u64);
+                    assert_coord(|dynamic_buffer|::capacity::<u64>(@d_scratch.eq_scratch.terms.results) == 0u64);
+
+                    // 2. Repeated pooled polynomial & linear arithmetic proofs recycle OS pages
+                    //    with warm pool hits while failing closed on invalid goals.
+                    let u64_ty: u32 = |sa|::symbolic_arena_intern_scalar_type(
+                        @mutable a,
+                        |sa|::ScalarTypeRow {
+                            kind: |lp_val|::SCALAR_TYPE_INTEGER,
+                            int_carrier: |lp_val|::INT_CARRIER_FIXED,
+                            int_sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                            int_bits: 64u16,
+                            ..
+                        }
+                    );
+                    let s_rem: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable a, 1u32, u64_ty);
+                    let s_next: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable a, 2u32, u64_ty);
+                    let s_step: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable a, 3u32, u64_ty);
+                    let m_rem: u32 = |sa|::symbolic_arena_intern_math_embed(@mutable a, s_rem);
+                    let m_next: u32 = |sa|::symbolic_arena_intern_math_embed(@mutable a, s_next);
+                    let m_step: u32 = |sa|::symbolic_arena_intern_math_embed(@mutable a, s_step);
+                    let m_one: u32 = |sa|::symbolic_arena_intern_math_literal_inline(@mutable a, 1u64, false);
+                    let m_next_p1: u32 = |sa|::symbolic_arena_intern_math_binary(@mutable a, |st|::MATH_KIND_ADD, m_next, m_one);
+                    let p_pred: u32 = |sa|::symbolic_arena_intern_math_relation(@mutable a, |sa|::PROP_NODE_MATH_EQUAL, m_next_p1, m_rem);
+                    let m_rem_step: u32 = |sa|::symbolic_arena_intern_math_binary(@mutable a, |st|::MATH_KIND_MULTIPLY, m_rem, m_step);
+                    let m_next_step: u32 = |sa|::symbolic_arena_intern_math_binary(@mutable a, |st|::MATH_KIND_MULTIPLY, m_next, m_step);
+                    let m_pred_rhs: u32 = |sa|::symbolic_arena_intern_math_binary(@mutable a, |st|::MATH_KIND_ADD, m_next_step, m_step);
+                    let g_ok: u32 = |sa|::symbolic_arena_intern_math_relation(@mutable a, |sa|::PROP_NODE_MATH_EQUAL, m_rem_step, m_pred_rhs);
+                    let m_bad_rhs: u32 = |sa|::symbolic_arena_intern_math_binary(@mutable a, |st|::MATH_KIND_ADD, m_pred_rhs, m_step);
+                    let g_bad: u32 = |sa|::symbolic_arena_intern_math_relation(@mutable a, |sa|::PROP_NODE_MATH_EQUAL, m_rem_step, m_bad_rhs);
+                    let assumps: [u32; 1] = [p_pred];
+                    let empty_ax: [u32; 0] = [];
+
+                    assert_coord(|arith_adapt|::symbolic_prove_polynomial_equality_pooled(@a, g_ok, @assumps[..], @empty_ax[..], @mutable d_scratch.page_pool));
+                    assert_coord(!|arith_adapt|::symbolic_prove_polynomial_equality_pooled(@a, g_bad, @assumps[..], @empty_ax[..], @mutable d_scratch.page_pool));
+                    assert_coord(|arith_adapt|::symbolic_prove_linear_goal_pooled(@a, p_pred, @assumps[..], @empty_ax[..], @mutable d_scratch.page_pool));
+                    assert_coord(!|arith_adapt|::symbolic_prove_linear_goal_pooled(@a, g_bad, @assumps[..], @empty_ax[..], @mutable d_scratch.page_pool));
+
+                    assert_coord(d_scratch.page_pool.recycled > 0u64 && d_scratch.page_pool.hits > 0u64);
+                    assert_coord(d_scratch.page_pool.pooled_bytes > 0u64 && d_scratch.page_pool.pooled_bytes <= |goals|::DISCHARGE_PAGE_POOL_CAP_BYTES);
+
+                    // 3. Per-machine discharge_scratch_clear trims >64 KiB TermScratch spikes while keeping page_pool warm.
+                    assert_coord(|dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable d_scratch.eq_scratch.terms.results, 16384u64));
+                    assert_coord(|dynamic_buffer|::capacity::<u64>(@d_scratch.eq_scratch.terms.results) >= 16384u64);
+                    |goals|::discharge_scratch_clear(@mutable d_scratch);
+                    assert_coord(|dynamic_buffer|::capacity::<u64>(@d_scratch.eq_scratch.terms.results) == 0u64);
+                    assert_coord(d_scratch.page_pool.pooled_bytes > 0u64);
+
+                    // 4. Wave-boundary discharge_scratch_drain_pages returns all pooled runs to OS (0 pooled bytes).
+                    |goals|::discharge_scratch_drain_pages(@mutable d_scratch);
+                    assert_coord(d_scratch.page_pool.pooled_bytes == 0u64 && d_scratch.page_pool.pooled_runs == 0u64);
+
+                    |goals|::discharge_scratch_release(move d_scratch);
+                    |sa|::symbolic_arena_release(move a);
+                }
+            }
+    };
+}
