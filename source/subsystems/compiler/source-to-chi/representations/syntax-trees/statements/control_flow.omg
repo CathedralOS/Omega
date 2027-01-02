@@ -281,6 +281,98 @@ public machine ensure_dispatch_slot(
     outcome
 }
 
+public machine ensure_dispatch_subject_len(
+    page: @mutable DispatchPage,
+    needed: u64
+) -> bool8
+    ensures page.used.subjects == old(page.used.subjects)
+    ensures !result || needed <= page.subjects.length
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match {
+        needed <= page.subjects.length -> true,
+        needed > 4294967294u64 -> false,
+        _ -> |page_growth|::ensure_len::<|relocation|::PageHandle>(@mutable page.subjects, needed)
+    };
+    outcome
+}
+
+public machine ensure_dispatch_pattern_len(
+    page: @mutable DispatchPage,
+    needed: u64
+) -> bool8
+    ensures page.used.patterns == old(page.used.patterns), page.arms.length == old(page.arms.length)
+    ensures !result || needed <= page.patterns.length
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match {
+        needed <= page.patterns.length -> true,
+        needed > 4294967294u64 -> false,
+        _ -> |page_growth|::ensure_len::<DispatchPattern>(@mutable page.patterns, needed)
+    };
+    outcome
+}
+
+public machine ensure_dispatch_selector_len(
+    page: @mutable DispatchPage,
+    needed: u64
+) -> bool8
+    ensures page.used.outcome_proof_selectors == old(page.used.outcome_proof_selectors)
+    ensures !result || needed <= page.outcome_proof_selectors.length
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match {
+        needed <= page.outcome_proof_selectors.length -> true,
+        needed > 4294967294u64 -> false,
+        _ -> |page_growth|::ensure_len::<TableOutcomeProofSelector>(@mutable page.outcome_proof_selectors, needed)
+    };
+    outcome
+}
+
+public machine dispatch_page_backing_bytes(
+    page: @DispatchPage
+) -> u64
+    reaches none
+{
+    |page_growth|::buffer_backing_bytes::<TableDispatch>(@page.items) +| |page_growth|::buffer_backing_bytes::<|relocation|::PageHandle>(@page.subjects) +| |page_growth|::buffer_backing_bytes::<DispatchArm>(@page.arms) +| |page_growth|::buffer_backing_bytes::<DispatchPattern>(@page.patterns) +| |page_growth|::buffer_backing_bytes::<TableOutcomeProofSelector>(@page.outcome_proof_selectors)
+}
+
+public machine dispatch_page_shrink_outliers(
+    page: @mutable DispatchPage
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |page_growth|::shrink_outlier_to::<TableDispatch>(@mutable page.items, 64u64);
+    |page_growth|::shrink_outlier_to::<|relocation|::PageHandle>(@mutable page.subjects, 64u64);
+    |page_growth|::shrink_outlier_to::<DispatchPattern>(@mutable page.patterns, 64u64);
+    |page_growth|::shrink_outlier_to::<TableOutcomeProofSelector>(@mutable page.outcome_proof_selectors, 0u64);
+}
+
+public machine statement_table_backing_bytes(
+    table: @StatementTable
+) -> u64
+    reaches none
+{
+    |page_growth|::buffer_backing_bytes::<|relocation|::PageHandle>(@table.handles) +| |page_growth|::buffer_backing_bytes::<|relocation|::PageHandle>(@table.block_statements) +| dispatch_page_backing_bytes(@table.dispatches) +| |page_growth|::buffer_backing_bytes::<StatementNode>(@table.statements) +| |page_growth|::buffer_backing_bytes::<TableLocalData>(@table.local_data) +| |page_growth|::buffer_backing_bytes::<TableTransition>(@table.transitions) +| |page_growth|::buffer_backing_bytes::<TableProofOutputBindingStatement>(@table.proof_output_bindings) +| |page_growth|::buffer_backing_bytes::<TableAssignment>(@table.assignments) +| |page_growth|::buffer_backing_bytes::<TransitionTargetNode>(@table.targets) +| |page_growth|::buffer_backing_bytes::<TableProofOutputSelector>(@table.selectors)
+}
+
+public machine statement_table_shrink_outliers(
+    table: @mutable StatementTable
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |page_growth|::shrink_outlier_to::<|relocation|::PageHandle>(@mutable table.handles, 64u64);
+    |page_growth|::shrink_outlier_to::<|relocation|::PageHandle>(@mutable table.block_statements, 64u64);
+    dispatch_page_shrink_outliers(@mutable table.dispatches);
+    |page_growth|::shrink_outlier_to::<StatementNode>(@mutable table.statements, 64u64);
+    |page_growth|::shrink_outlier_to::<TableLocalData>(@mutable table.local_data, 64u64);
+    |page_growth|::shrink_outlier_to::<TableTransition>(@mutable table.transitions, 64u64);
+    |page_growth|::shrink_outlier_to::<TableProofOutputBindingStatement>(@mutable table.proof_output_bindings, 64u64);
+    |page_growth|::shrink_outlier_to::<TableAssignment>(@mutable table.assignments, 64u64);
+    |page_growth|::shrink_outlier_to::<TransitionTargetNode>(@mutable table.targets, 64u64);
+    |page_growth|::shrink_outlier_to::<TableProofOutputSelector>(@mutable table.selectors, 0u64);
+}
+
 public machine store_local_data(
     table: @mutable StatementTable,
     value: TableLocalData
@@ -460,12 +552,12 @@ public machine dispatch_page_create(
 ) -> DispatchPageCreateOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: DispatchPageCreateOutcome = match |dynamic_buffer|::allocate_zeroed::<TableDispatch>(DISPATCH_CAPACITY) {
+    let outcome: DispatchPageCreateOutcome = match |dynamic_buffer|::allocate_zeroed::<TableDispatch>(64u64) {
         |dynamic_buffer|::CreateOutcome::Failed -> {
             DispatchPageCreateOutcome::Failed
         },
         |dynamic_buffer|::CreateOutcome::Ok { buffer as items } -> {
-            match |dynamic_buffer|::allocate_zeroed::<|relocation|::PageHandle>(|values|::SUBJECT_CAPTURE_CAPACITY) {
+            match |dynamic_buffer|::allocate_zeroed::<|relocation|::PageHandle>(64u64) {
                 |dynamic_buffer|::CreateOutcome::Failed -> {
                     |dynamic_buffer|::release::<TableDispatch>(move items);
                     DispatchPageCreateOutcome::Failed
@@ -478,7 +570,7 @@ public machine dispatch_page_create(
                             DispatchPageCreateOutcome::Failed
                         },
                         |dynamic_buffer|::CreateOutcome::Ok { buffer as arms } -> {
-                            match |dynamic_buffer|::allocate_zeroed::<DispatchPattern>(TRANSITION_TARGET_CAPACITY) {
+                            match |dynamic_buffer|::allocate_zeroed::<DispatchPattern>(64u64) {
                                 |dynamic_buffer|::CreateOutcome::Failed -> {
                                     |dynamic_buffer|::release::<DispatchArm>(move arms);
                                     |dynamic_buffer|::release::<|relocation|::PageHandle>(move subjects);
@@ -486,7 +578,7 @@ public machine dispatch_page_create(
                                     DispatchPageCreateOutcome::Failed
                                 },
                                 |dynamic_buffer|::CreateOutcome::Ok { buffer as patterns } -> {
-                                    match |dynamic_buffer|::allocate_zeroed::<TableOutcomeProofSelector>(DISPATCH_CAPACITY) {
+                                    match |dynamic_buffer|::allocate_zeroed::<TableOutcomeProofSelector>(0u64) {
                                         |dynamic_buffer|::CreateOutcome::Failed -> {
                                             |dynamic_buffer|::release::<DispatchPattern>(move patterns);
                                             |dynamic_buffer|::release::<DispatchArm>(move arms);
@@ -790,25 +882,25 @@ machine statementtablegrp0_create(
 ) -> StatementTableGrp0Outcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: StatementTableGrp0Outcome = match |dynamic_buffer|::allocate_zeroed::<|relocation|::PageHandle>(STATEMENT_CAPACITY) {
+    let outcome: StatementTableGrp0Outcome = match |dynamic_buffer|::allocate_zeroed::<|relocation|::PageHandle>(64u64) {
         |dynamic_buffer|::CreateOutcome::Failed -> {
             StatementTableGrp0Outcome::Failed
         },
         |dynamic_buffer|::CreateOutcome::Ok { buffer as handles } -> {
-            match |dynamic_buffer|::allocate_zeroed::<|relocation|::PageHandle>(STATEMENT_CAPACITY) {
+            match |dynamic_buffer|::allocate_zeroed::<|relocation|::PageHandle>(64u64) {
                 |dynamic_buffer|::CreateOutcome::Failed -> {
                     |dynamic_buffer|::release::<|relocation|::PageHandle>(move handles);
                     StatementTableGrp0Outcome::Failed
                 },
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as block_statements } -> {
-                    match |dynamic_buffer|::allocate_zeroed::<StatementNode>(STATEMENT_CAPACITY) {
+                    match |dynamic_buffer|::allocate_zeroed::<StatementNode>(64u64) {
                         |dynamic_buffer|::CreateOutcome::Failed -> {
                             |dynamic_buffer|::release::<|relocation|::PageHandle>(move block_statements);
                             |dynamic_buffer|::release::<|relocation|::PageHandle>(move handles);
                             StatementTableGrp0Outcome::Failed
                         },
                         |dynamic_buffer|::CreateOutcome::Ok { buffer as statements } -> {
-                            match |dynamic_buffer|::allocate_zeroed::<TableLocalData>(LOCAL_DATA_CAPACITY) {
+                            match |dynamic_buffer|::allocate_zeroed::<TableLocalData>(64u64) {
                                 |dynamic_buffer|::CreateOutcome::Failed -> {
                                     |dynamic_buffer|::release::<StatementNode>(move statements);
                                     |dynamic_buffer|::release::<|relocation|::PageHandle>(move block_statements);
@@ -816,7 +908,7 @@ machine statementtablegrp0_create(
                                     StatementTableGrp0Outcome::Failed
                                 },
                                 |dynamic_buffer|::CreateOutcome::Ok { buffer as local_data } -> {
-                                    match |dynamic_buffer|::allocate_zeroed::<TableTransition>(TRANSITION_CAPACITY) {
+                                    match |dynamic_buffer|::allocate_zeroed::<TableTransition>(64u64) {
                                         |dynamic_buffer|::CreateOutcome::Failed -> {
                                             |dynamic_buffer|::release::<TableLocalData>(move local_data);
                                             |dynamic_buffer|::release::<StatementNode>(move statements);
@@ -825,7 +917,7 @@ machine statementtablegrp0_create(
                                             StatementTableGrp0Outcome::Failed
                                         },
                                         |dynamic_buffer|::CreateOutcome::Ok { buffer as transitions } -> {
-                                            match |dynamic_buffer|::allocate_zeroed::<TableProofOutputBindingStatement>(PROOF_OUTPUT_BINDING_CAPACITY) {
+                                            match |dynamic_buffer|::allocate_zeroed::<TableProofOutputBindingStatement>(64u64) {
                                                 |dynamic_buffer|::CreateOutcome::Failed -> {
                                                     |dynamic_buffer|::release::<TableTransition>(move transitions);
                                                     |dynamic_buffer|::release::<TableLocalData>(move local_data);
@@ -897,18 +989,18 @@ machine statementtablegrp1_create(
 ) -> StatementTableGrp1Outcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: StatementTableGrp1Outcome = match |dynamic_buffer|::allocate_zeroed::<TableAssignment>(ASSIGNMENT_CAPACITY) {
+    let outcome: StatementTableGrp1Outcome = match |dynamic_buffer|::allocate_zeroed::<TableAssignment>(64u64) {
         |dynamic_buffer|::CreateOutcome::Failed -> {
             StatementTableGrp1Outcome::Failed
         },
         |dynamic_buffer|::CreateOutcome::Ok { buffer as assignments } -> {
-            match |dynamic_buffer|::allocate_zeroed::<TransitionTargetNode>(TRANSITION_TARGET_CAPACITY) {
+            match |dynamic_buffer|::allocate_zeroed::<TransitionTargetNode>(64u64) {
                 |dynamic_buffer|::CreateOutcome::Failed -> {
                     |dynamic_buffer|::release::<TableAssignment>(move assignments);
                     StatementTableGrp1Outcome::Failed
                 },
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as targets } -> {
-                    match |dynamic_buffer|::allocate_zeroed::<TableProofOutputSelector>(128u64) {
+                    match |dynamic_buffer|::allocate_zeroed::<TableProofOutputSelector>(0u64) {
                         |dynamic_buffer|::CreateOutcome::Failed -> {
                             |dynamic_buffer|::release::<TransitionTargetNode>(move targets);
                             |dynamic_buffer|::release::<TableAssignment>(move assignments);

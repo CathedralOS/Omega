@@ -467,6 +467,7 @@ machine subjects_step(
             match {
                 count == 0 -> next_arm(source, stream, |input|::cursor_advance(stream, brace), generation, tables, pending, parser, dispatch),
                 count > 4294967295u64 - (used as u64) || count > 4294967295u64 - (offset as u64) -> Result::Incomplete,
+                !|flow|::ensure_dispatch_subject_len(@mutable tables.statements.dispatches, (offset as u64) + count) -> Result::Incomplete,
                 !|construction|::copy_subjects(|values|::expr_subjects_slice(@tables.expressions), used as u64, |flow|::disp_subjects_mut_slice(@mutable tables.statements.dispatches), offset as u64, count) ->
                     Result::Incomplete,
                 _ -> {
@@ -838,8 +839,11 @@ machine try_fast_bool_transition_arm(
         let outcome: u64 = match expression_slot < |values|::EXPRESSION_SLOT_LIMIT && |values|::ensure_expression_slot(
                 @mutable tables.expressions,
                 expression_slot
-            ) && expression_slot < 4294967295u64 && (pat_used as u64) < tables.statements.dispatches.patterns.length && pat_used < 4294967295u32
-                && (arm_index as u64) < arm_cap && (tables.statements.dispatches.used.arms as u64) < arm_cap - (arm_index as u64) && arm_index < 4294967295u32 {
+            ) && expression_slot < 4294967295u64 && pat_used < 4294967294u32 && |flow|::ensure_dispatch_pattern_len(
+                @mutable tables.statements.dispatches,
+                (pat_used as u64) + 1u64
+            ) && (pat_used as u64) < tables.statements.dispatches.patterns.length && (arm_index as u64) < arm_cap && (tables.statements.dispatches.used.arms as u64) < arm_cap - (arm_index as u64)
+                && arm_index < 4294967295u32 {
             false -> 0u64,
             true -> {
                 let pattern_span: |spans|::SyntaxSourceSpan = |spans|::SyntaxSourceSpan {
@@ -1674,12 +1678,8 @@ machine finish_arm(
                 },
                 |construction|::TransitionArmResult::Ready { arm } -> {
                     let pattern_count: u32 = arm.patterns.count;
-                    match pattern_count <= 4294967295u32 - used && |construction|::copy_patterns(
-                            @fields_view[..count],
-                            |flow|::disp_patterns_mut_slice(page),
-                            used as u64,
-                            pattern_count as u64
-                        ) {
+                    match pattern_count <= 4294967295u32 - used && |flow|::ensure_dispatch_pattern_len(page, (used as u64) + (pattern_count as u64))
+                            && |construction|::copy_patterns(@fields_view[..count], |flow|::disp_patterns_mut_slice(page), used as u64, pattern_count as u64) {
                         false -> Result::Incomplete,
                         true -> {
                             page.used.patterns = used + pattern_count;

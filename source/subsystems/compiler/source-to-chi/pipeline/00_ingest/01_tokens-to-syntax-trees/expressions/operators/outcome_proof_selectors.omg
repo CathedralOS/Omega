@@ -46,7 +46,8 @@ machine read(
                 rest: |input|::cursor_advance(stream, cursor)
             }
         },
-        index >= page.outcome_proof_selectors.length || index == 4294967295 -> |expr_state|::ExpressionResult::Incomplete,
+        index >= 4294967294u64 || !|flow|::ensure_dispatch_selector_len(page, index + 1u64) || index >= page.outcome_proof_selectors.length ->
+            |expr_state|::ExpressionResult::Incomplete,
         _ -> {
             match |input|::take_identifier(stream, cursor, generation) {
                 |input|::IdentifierResult::Refused { .. } -> |expr_state|::ExpressionResult::Expected { code: |tokens|::KIND_IDENTIFIER, site: cursor },

@@ -4,6 +4,7 @@ use {system}/virtual_memory/dynamic_buffer.omg;
 // The path covers the full name. All but its last member name the attached
 // data. A missing explicit entry name denotes the generated "entry" state.
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use storage/page_growth.omg;
 use storage/relocation.omg as spans;
 use names/identifiers.omg;
 use declarations.omg;
@@ -658,7 +659,7 @@ public machine machine_page_create(
 ) -> MachinePageCreateOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: MachinePageCreateOutcome = match |dynamic_buffer|::allocate_zeroed::<Machine>(MACHINE_PAGE_CAPACITY) {
+    let outcome: MachinePageCreateOutcome = match |dynamic_buffer|::allocate_zeroed::<Machine>(32u64) {
         |dynamic_buffer|::CreateOutcome::Failed -> {
             MachinePageCreateOutcome::Failed
         },
@@ -667,6 +668,22 @@ public machine machine_page_create(
         }
     };
     outcome
+}
+
+public machine machine_page_backing_bytes(
+    page: @MachinePage
+) -> u64
+    reaches none
+{
+    |page_growth|::buffer_backing_bytes::<Machine>(@page.items)
+}
+
+public machine machine_page_shrink_outliers(
+    page: @mutable MachinePage
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |page_growth|::shrink_unbounded_outlier_to::<Machine>(@mutable page.items, 32u64);
 }
 
 public machine machine_page_release(

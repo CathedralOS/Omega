@@ -189,6 +189,49 @@ public machine string_pool_set_bucket_meta(
     outcome
 }
 
+public const STRING_POOL_RETAINED_BYTES: u64 = 65536u64;
+
+public machine string_pool_backing_bytes(
+    pool: @StringPool
+) -> u64
+    reaches none
+{
+    |dynamic_buffer|::capacity::<BucketSlot>(@pool.bucket_slots) *| size_of::<BucketSlot>() +| |dynamic_buffer|::capacity::<Occurrence>(@pool.entries) *| size_of::<Occurrence>() +| |dynamic_buffer|::capacity::<u8>(@pool.bytes)
+}
+
+// Reclaims >64 KiB `entries`/`bytes` outliers after parsing a giant file while
+// keeping hot small pools reusable in place without OS page churn.
+public machine string_pool_shrink_outliers(
+    pool: @mutable StringPool
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    match |dynamic_buffer|::capacity::<Occurrence>(@pool.entries) *| size_of::<Occurrence>() > STRING_POOL_RETAINED_BYTES {
+        false -> {},
+        true ->
+            match |dynamic_buffer|::allocate::<Occurrence>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {},
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as empty } -> {
+                    let outlier: |dynamic_buffer|::DynamicBuffer<Occurrence> = move pool.entries;
+                    pool.entries = move empty;
+                    |dynamic_buffer|::release::<Occurrence>(move outlier);
+                }
+            }
+    };
+    match |dynamic_buffer|::capacity::<u8>(@pool.bytes) > STRING_POOL_RETAINED_BYTES {
+        false -> {},
+        true ->
+            match |dynamic_buffer|::allocate::<u8>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {},
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as empty } -> {
+                    let outlier: |dynamic_buffer|::DynamicBuffer<u8> = move pool.bytes;
+                    pool.bytes = move empty;
+                    |dynamic_buffer|::release::<u8>(move outlier);
+                }
+            }
+    };
+}
+
 public machine string_pool_reserve_bytes(
     pool: @mutable StringPool,
     needed: u64

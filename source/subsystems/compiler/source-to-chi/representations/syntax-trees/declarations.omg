@@ -171,9 +171,9 @@ public machine generic_parameter_page_create(
 ) -> GenericParameterPageCreateOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    // Start with the bulk-copy page size. Generic declarations append
-    // through append_lifetime and can grow past this initial allocation.
-    let outcome: GenericParameterPageCreateOutcome = match |dynamic_buffer|::allocate_zeroed::<|identifiers|::Identifier>(576u64) {
+    // Start with a compact 64-slot page. Generic declarations append
+    // through append_lifetime and grow dynamically on demand.
+    let outcome: GenericParameterPageCreateOutcome = match |dynamic_buffer|::allocate_zeroed::<|identifiers|::Identifier>(64u64) {
         |dynamic_buffer|::CreateOutcome::Failed -> {
             GenericParameterPageCreateOutcome::Failed
         },
@@ -192,6 +192,22 @@ public machine generic_parameter_page_create(
         }
     };
     outcome
+}
+
+public machine generic_parameter_page_backing_bytes(
+    page: @GenericParameterPage
+) -> u64
+    reaches none
+{
+    |page_growth|::buffer_backing_bytes::<|identifiers|::Identifier>(@page.lifetimes) +| |page_growth|::buffer_backing_bytes::<TypeParameter>(@page.types)
+}
+
+public machine generic_parameter_page_shrink_outliers(
+    page: @mutable GenericParameterPage
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |page_growth|::shrink_outlier_to::<|identifiers|::Identifier>(@mutable page.lifetimes, 64u64);
 }
 
 public machine generic_parameter_page_release(

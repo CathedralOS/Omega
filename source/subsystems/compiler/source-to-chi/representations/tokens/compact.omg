@@ -700,6 +700,88 @@ public machine compact_reencode(
 // decoded literals, then call stream_finish to publish all spans together.
 // Literal payloads are available as soon as their entries are committed.
 
+public const TOKEN_STREAM_RETAINED_BYTES: u64 = 65536u64;
+
+public machine stream_backing_bytes(
+    stream: @CompactTokenStream
+) -> u64
+    reaches none
+{
+    |dynamic_buffer|::capacity::<u8>(@stream.kinds) +| (|dynamic_buffer|::capacity::<u32>(@stream.starts) *| 4u64) +| (|dynamic_buffer|::capacity::<|structural|::StructuralWord>(@stream.structure) *| size_of::<|structural|::StructuralWord>()) +| (|dynamic_buffer|::capacity::<DecodedLiteralEntry>(@stream.decoded_entries) *| size_of::<DecodedLiteralEntry>()) +| |dynamic_buffer|::capacity::<u8>(@stream.decoded_bytes)
+}
+
+public machine stream_reset_and_shrink(
+    stream: @mutable CompactTokenStream,
+    source_len: u32
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    stream_init(stream, source_len);
+    let next_len: u64 = source_len as u64;
+    match |dynamic_buffer|::capacity::<u8>(@stream.kinds) > TOKEN_STREAM_RETAINED_BYTES && next_len <= TOKEN_STREAM_RETAINED_BYTES {
+        false -> {},
+        true ->
+            match |dynamic_buffer|::allocate::<u8>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {},
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as empty } -> {
+                    let outlier: |dynamic_buffer|::DynamicBuffer<u8> = move stream.kinds;
+                    stream.kinds = move empty;
+                    |dynamic_buffer|::release::<u8>(move outlier);
+                }
+            }
+    };
+    match |dynamic_buffer|::capacity::<u32>(@stream.starts) *| 4u64 > TOKEN_STREAM_RETAINED_BYTES && (next_len +| 1u64) *| 4u64 <= TOKEN_STREAM_RETAINED_BYTES {
+        false -> {},
+        true ->
+            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {},
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as empty } -> {
+                    let outlier: |dynamic_buffer|::DynamicBuffer<u32> = move stream.starts;
+                    stream.starts = move empty;
+                    |dynamic_buffer|::release::<u32>(move outlier);
+                }
+            }
+    };
+    let next_words: u64 = (next_len +| 63u64) / 64u64;
+    match |dynamic_buffer|::capacity::<|structural|::StructuralWord>(@stream.structure) *| size_of::<|structural|::StructuralWord>() > TOKEN_STREAM_RETAINED_BYTES
+            && next_words *| size_of::<|structural|::StructuralWord>() <= TOKEN_STREAM_RETAINED_BYTES {
+        false -> {},
+        true ->
+            match |dynamic_buffer|::allocate::<|structural|::StructuralWord>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {},
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as empty } -> {
+                    let outlier: |dynamic_buffer|::DynamicBuffer<|structural|::StructuralWord> = move stream.structure;
+                    stream.structure = move empty;
+                    |dynamic_buffer|::release::<|structural|::StructuralWord>(move outlier);
+                }
+            }
+    };
+    match |dynamic_buffer|::capacity::<DecodedLiteralEntry>(@stream.decoded_entries) *| size_of::<DecodedLiteralEntry>() > TOKEN_STREAM_RETAINED_BYTES {
+        false -> {},
+        true ->
+            match |dynamic_buffer|::allocate::<DecodedLiteralEntry>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {},
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as empty } -> {
+                    let outlier: |dynamic_buffer|::DynamicBuffer<DecodedLiteralEntry> = move stream.decoded_entries;
+                    stream.decoded_entries = move empty;
+                    |dynamic_buffer|::release::<DecodedLiteralEntry>(move outlier);
+                }
+            }
+    };
+    match |dynamic_buffer|::capacity::<u8>(@stream.decoded_bytes) > TOKEN_STREAM_RETAINED_BYTES {
+        false -> {},
+        true ->
+            match |dynamic_buffer|::allocate::<u8>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {},
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as empty } -> {
+                    let outlier: |dynamic_buffer|::DynamicBuffer<u8> = move stream.decoded_bytes;
+                    stream.decoded_bytes = move empty;
+                    |dynamic_buffer|::release::<u8>(move outlier);
+                }
+            }
+    };
+}
+
 public machine stream_init(
     stream: @mutable CompactTokenStream,
     source_len: u32

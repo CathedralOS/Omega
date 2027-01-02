@@ -180,7 +180,7 @@ public machine retired_identities_create(
 ) -> RetiredIdentitiesCreateOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: RetiredIdentitiesCreateOutcome = match |dynamic_buffer|::allocate_zeroed::<u64>(DATA_MEMBER_CAPACITY) {
+    let outcome: RetiredIdentitiesCreateOutcome = match |dynamic_buffer|::allocate_zeroed::<u64>(0u64) {
         |dynamic_buffer|::CreateOutcome::Failed -> {
             RetiredIdentitiesCreateOutcome::Failed
         },
@@ -427,6 +427,33 @@ machine syntax_tree_tables_create_stages(
     outcome
 }
 
+public machine syntax_tree_tables_backing_bytes(
+    tables: @SyntaxTreeTables
+) -> u64
+    reaches none
+{
+    |page_growth|::buffer_backing_bytes::<u64>(@tables.retired_members.values) +| |page_growth|::buffer_backing_bytes::<u64>(@tables.retired_payload_fields.values) +| |string_pool|::string_pool_backing_bytes(@tables.spellings) +| |declarations|::generic_parameter_page_backing_bytes(@tables.generics) +| |page_growth|::buffer_backing_bytes::<|declarations|::DataMember>(@tables.data_members) +| |page_growth|::buffer_backing_bytes::<|declarations|::DataDefinition>(@tables.inline_data_defs) +| |page_growth|::buffer_backing_bytes::<|declarations|::DataMember>(@tables.inline_data_members) +| |page_growth|::buffer_backing_bytes::<|declarations|::DataField>(@tables.payload_fields) +| |machines|::machine_page_backing_bytes(@tables.nested_machines) +| |values|::expression_table_backing_bytes(@tables.expressions) +| |flow|::statement_table_backing_bytes(@tables.statements) +| |types|::type_reference_table_backing_bytes(@tables.type_references)
+}
+
+public machine syntax_tree_tables_shrink_outliers(
+    tables: @mutable SyntaxTreeTables
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |page_growth|::shrink_outlier_to::<u64>(@mutable tables.retired_members.values, 0u64);
+    |page_growth|::shrink_outlier_to::<u64>(@mutable tables.retired_payload_fields.values, 0u64);
+    |string_pool|::string_pool_shrink_outliers(@mutable tables.spellings);
+    |declarations|::generic_parameter_page_shrink_outliers(@mutable tables.generics);
+    |page_growth|::shrink_outlier_to::<|declarations|::DataMember>(@mutable tables.data_members, 64u64);
+    |page_growth|::shrink_outlier_to::<|declarations|::DataDefinition>(@mutable tables.inline_data_defs, 16u64);
+    |page_growth|::shrink_outlier_to::<|declarations|::DataMember>(@mutable tables.inline_data_members, 64u64);
+    |page_growth|::shrink_outlier_to::<|declarations|::DataField>(@mutable tables.payload_fields, 64u64);
+    |machines|::machine_page_shrink_outliers(@mutable tables.nested_machines);
+    |values|::expression_table_shrink_outliers(@mutable tables.expressions);
+    |flow|::statement_table_shrink_outliers(@mutable tables.statements);
+    |types|::type_reference_table_shrink_outliers(@mutable tables.type_references);
+}
+
 machine syntax_tree_tables_create_tail(
     text: |owner|::SyntaxTextOwner,
     retired_members: RetiredIdentities,
@@ -441,7 +468,7 @@ machine syntax_tree_tables_create_tail(
 ) -> SyntaxTreeTablesCreateOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: SyntaxTreeTablesCreateOutcome = match |dynamic_buffer|::allocate_zeroed::<|declarations|::DataMember>(DATA_MEMBER_CAPACITY) {
+    let outcome: SyntaxTreeTablesCreateOutcome = match |dynamic_buffer|::allocate_zeroed::<|declarations|::DataMember>(64u64) {
         |dynamic_buffer|::CreateOutcome::Failed -> {
             release_syntax_prefix(
                 move text,
@@ -536,7 +563,7 @@ machine syntax_tree_tables_create_finish(
     requires data_members.length <= 4294967294u64 && inline_data_defs.length <= 4294967294u64 && inline_data_members.length <= 4294967294u64
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: SyntaxTreeTablesCreateOutcome = match |dynamic_buffer|::allocate_zeroed::<|declarations|::DataField>(128u64) {
+    let outcome: SyntaxTreeTablesCreateOutcome = match |dynamic_buffer|::allocate_zeroed::<|declarations|::DataField>(64u64) {
         |dynamic_buffer|::CreateOutcome::Failed -> {
             |dynamic_buffer|::release::<|declarations|::DataMember>(move inline_data_members);
             |dynamic_buffer|::release::<|declarations|::DataDefinition>(move inline_data_defs);

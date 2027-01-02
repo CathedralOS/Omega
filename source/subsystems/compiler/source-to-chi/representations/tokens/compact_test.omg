@@ -474,3 +474,31 @@ public machine test_structural_vocabulary_and_capacity(
     require_true(|structural|::index_structure(@kinds[..], @mutable words[..]));
     require_true(words[0].any == 16383u64 && words[0].opens == 7u64);
 }
+
+public machine test_stream_reset_and_shrink_reclaims_large_outliers(
+    bufs: @mutable CompactTestBufs
+)
+    satisfies CompactTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let stream: @mutable |compact|::CompactTokenStream = @mutable bufs.stream;
+    // Grow stream well past the 64 KiB retention threshold (simulating a huge file).
+    |compact|::stream_reset_and_shrink(stream, 131072u32);
+    require_true(|compact|::stream_reserve_tokens(stream, 131072u64));
+    require_true(|compact|::stream_reserve_literal_bytes(stream, 131072u64));
+    let inflated: u64 = |compact|::stream_backing_bytes(@$stream);
+    require_true(inflated > 524288u64);
+
+    // Negative twin: resetting for another large file (>64 KiB) retains `kinds`/`starts` without churn.
+    |compact|::stream_reset_and_shrink(stream, 131072u32);
+    require_true(|compact|::stream_backing_bytes(@$stream) >= 524288u64);
+
+    // Positive twin: resetting for a normal small file reclaims all >64 KiB outliers and still lexes cleanly.
+    |compact|::stream_reset_and_shrink(stream, 256u32);
+    let shrunk: u64 = |compact|::stream_backing_bytes(@$stream);
+    require_true(shrunk == 0u64);
+    require_true(|compact|::stream_push_raw(stream, |compact|::KIND_IDENTIFIER, 0u32));
+    |compact|::stream_finish(stream);
+    require_true(stream.finished && stream.token_len == 1u64);
+}

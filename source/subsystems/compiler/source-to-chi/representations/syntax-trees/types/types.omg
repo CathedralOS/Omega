@@ -198,29 +198,117 @@ public data TypeReferenceTableCreateOutcome {
     case Failed;
 }
 
+machine shift_pending_constraints_right(
+    constraints: @mutable [DomainConstraint],
+    old_len: u64,
+    new_len: u64,
+    remaining: u64
+)
+    requires remaining <= old_len && old_len < new_len && new_len <= constraints.length
+    terminates by remaining
+{
+    transition remaining == 0u64 {
+        true -> {},
+        false -> shift_pending_constraints_step(constraints, old_len, new_len, remaining)
+    }
+}
+
+machine shift_pending_constraints_step(
+    constraints: @mutable [DomainConstraint],
+    old_len: u64,
+    new_len: u64,
+    remaining: u64
+)
+    requires remaining > 0u64 && remaining <= old_len && old_len < new_len && new_len <= constraints.length
+    terminates by remaining
+{
+    let src_idx: u64 = old_len - remaining;
+    let dst_idx: u64 = new_len - remaining;
+    constraints[dst_idx] = constraints[src_idx];
+    shift_pending_constraints_right(constraints, old_len, new_len, remaining - 1u64)
+}
+
+public machine ensure_constraint_room(
+    table: @mutable TypeReferenceTable
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let old_len: u64 = table.constraints.length;
+    let pending: u64 = table.pending_constraint_count;
+    let used: u64 = table.constraint_count;
+    let outcome: bool8 = match {
+        pending < old_len && used < old_len - pending -> true,
+        pending > old_len || used > old_len - pending || old_len >= 4294967294u64 -> false,
+        _ -> {
+            let grown_target: u64 = match old_len >= 2147483647u64 {
+                true -> 4294967294u64,
+                false ->
+                    match old_len == 0u64 {
+                        true -> 64u64,
+                        false -> old_len * 2u64
+                    }
+            };
+            match |page_growth|::ensure_len::<DomainConstraint>(@mutable table.constraints, grown_target) {
+                false -> false,
+                true -> {
+                    let new_len: u64 = table.constraints.length;
+                    match new_len > old_len && pending <= old_len && used <= old_len - pending {
+                        false -> false,
+                        true -> {
+                            shift_pending_constraints_right(tref_constraints_mut_slice(table), old_len, new_len, pending);
+                            pending < new_len && used < new_len - pending
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine type_reference_table_backing_bytes(
+    table: @TypeReferenceTable
+) -> u64
+    reaches none
+{
+    |page_growth|::buffer_backing_bytes::<TypeReferenceNode>(@table.nodes) +| |page_growth|::buffer_backing_bytes::<|identifiers|::Identifier>(@table.names) +| |page_growth|::buffer_backing_bytes::<DomainConstraint>(@table.constraints) +| |page_growth|::buffer_backing_bytes::<|spans|::PageHandle>(@table.arguments) +| |page_growth|::buffer_backing_bytes::<|identifiers|::Identifier>(@table.lifetimes)
+}
+
+public machine type_reference_table_shrink_outliers(
+    table: @mutable TypeReferenceTable
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |page_growth|::shrink_outlier_to::<TypeReferenceNode>(@mutable table.nodes, 64u64);
+    |page_growth|::shrink_outlier_to::<|identifiers|::Identifier>(@mutable table.names, 64u64);
+    |page_growth|::shrink_outlier_to::<DomainConstraint>(@mutable table.constraints, 64u64);
+    |page_growth|::shrink_outlier_to::<|spans|::PageHandle>(@mutable table.arguments, 64u64);
+    |page_growth|::shrink_outlier_to::<|identifiers|::Identifier>(@mutable table.lifetimes, 64u64);
+}
+
 public machine type_reference_table_create(
 ) -> TypeReferenceTableCreateOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: TypeReferenceTableCreateOutcome = match |dynamic_buffer|::allocate_zeroed::<TypeReferenceNode>(TYPE_NODE_CAPACITY) {
+    let outcome: TypeReferenceTableCreateOutcome = match |dynamic_buffer|::allocate_zeroed::<TypeReferenceNode>(64u64) {
         |dynamic_buffer|::CreateOutcome::Failed -> {
             TypeReferenceTableCreateOutcome::Failed
         },
         |dynamic_buffer|::CreateOutcome::Ok { buffer as nodes } -> {
-            match |dynamic_buffer|::allocate_zeroed::<|identifiers|::Identifier>(TYPE_PATH_MEMBER_CAPACITY) {
+            match |dynamic_buffer|::allocate_zeroed::<|identifiers|::Identifier>(64u64) {
                 |dynamic_buffer|::CreateOutcome::Failed -> {
                     |dynamic_buffer|::release::<TypeReferenceNode>(move nodes);
                     TypeReferenceTableCreateOutcome::Failed
                 },
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as names } -> {
-                    match |dynamic_buffer|::allocate_zeroed::<DomainConstraint>(DOMAIN_CONSTRAINT_CAPACITY) {
+                    match |dynamic_buffer|::allocate_zeroed::<DomainConstraint>(64u64) {
                         |dynamic_buffer|::CreateOutcome::Failed -> {
                             |dynamic_buffer|::release::<|identifiers|::Identifier>(move names);
                             |dynamic_buffer|::release::<TypeReferenceNode>(move nodes);
                             TypeReferenceTableCreateOutcome::Failed
                         },
                         |dynamic_buffer|::CreateOutcome::Ok { buffer as constraints } -> {
-                            match |dynamic_buffer|::allocate_zeroed::<|spans|::PageHandle>(TYPE_NODE_CAPACITY) {
+                            match |dynamic_buffer|::allocate_zeroed::<|spans|::PageHandle>(64u64) {
                                 |dynamic_buffer|::CreateOutcome::Failed -> {
                                     |dynamic_buffer|::release::<DomainConstraint>(move constraints);
                                     |dynamic_buffer|::release::<|identifiers|::Identifier>(move names);
@@ -228,7 +316,7 @@ public machine type_reference_table_create(
                                     TypeReferenceTableCreateOutcome::Failed
                                 },
                                 |dynamic_buffer|::CreateOutcome::Ok { buffer as arguments } -> {
-                                    match |dynamic_buffer|::allocate_zeroed::<|identifiers|::Identifier>(128u64) {
+                                    match |dynamic_buffer|::allocate_zeroed::<|identifiers|::Identifier>(64u64) {
                                         |dynamic_buffer|::CreateOutcome::Failed -> {
                                             |dynamic_buffer|::release::<|spans|::PageHandle>(move arguments);
                                             |dynamic_buffer|::release::<DomainConstraint>(move constraints);
