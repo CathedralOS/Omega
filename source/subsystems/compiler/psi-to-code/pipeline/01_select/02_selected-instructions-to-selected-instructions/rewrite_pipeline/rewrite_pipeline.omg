@@ -5746,46 +5746,50 @@ machine reserve_rewrite_tables(
     blocks <= 4294967295u64
 {
     let edges: u64 = 2u64 * blocks;
-    |dynamic_buffer|::ensure_len_zeroed_in_place::<|ctrack|::VregTrack>(@mutable tables.values.tracks, registers) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u16>(
+    let needed_registers: u64 = match registers >= tables.counts.uc_dirty.length {
+        true -> registers,
+        false -> tables.counts.uc_dirty.length
+    };
+    |dynamic_buffer|::ensure_len_zeroed_in_place::<|ctrack|::VregTrack>(@mutable tables.values.tracks, needed_registers) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u16>(
         @mutable tables.values.dirty_virtual_registers,
-        registers
+        needed_registers
     ) && |dynamic_buffer|::resize_zeroed_in_place::<|available|::ConstantFlags>(@mutable tables.comparisons.incoming, blocks) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(
         @mutable tables.values.bv_expressions,
-        registers
-    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable tables.values.bv_accesses, registers) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(
+        needed_registers
+    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable tables.values.bv_accesses, needed_registers) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(
         @mutable tables.values.bv_defined,
-        registers
+        needed_registers
     ) && |dynamic_buffer|::resize_zeroed_in_place::<u64>(@mutable tables.values.bv_previous, instructions) && |dynamic_buffer|::ensure_len_zeroed_in_place::<bool8>(
         @mutable tables.uses.u_used,
-        registers
-    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable tables.uses.u_head, registers) && |dynamic_buffer|::ensure_len_zeroed_in_place::<|operands|::Definition>(
+        needed_registers
+    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable tables.uses.u_head, needed_registers) && |dynamic_buffer|::ensure_len_zeroed_in_place::<|operands|::Definition>(
         @mutable tables.uses.u_defs,
         instructions
-    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u16>(@mutable tables.uses.u_pend, registers) && |dynamic_buffer|::resize_zeroed_in_place::<|flags|::Block>(
+    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u16>(@mutable tables.uses.u_pend, needed_registers) && |dynamic_buffer|::resize_zeroed_in_place::<|flags|::Block>(
         @mutable tables.flags.f_blocks,
         blocks
     ) && |dynamic_buffer|::resize_zeroed_in_place::<u64>(@mutable tables.flags.f_prev, edges) && |dynamic_buffer|::resize_zeroed_in_place::<u32>(
         @mutable tables.flags.f_queue,
         blocks
-    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<|available|::Definition>(@mutable tables.comparisons.a_defs, registers) && |dynamic_buffer|::resize_zeroed_in_place::<bool8>(
+    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<|available|::Definition>(@mutable tables.comparisons.a_defs, needed_registers) && |dynamic_buffer|::resize_zeroed_in_place::<bool8>(
         @mutable tables.comparisons.a_reached,
         blocks
     ) && |dynamic_buffer|::resize_zeroed_in_place::<|available|::Condition>(@mutable tables.comparisons.a_input, blocks) && |dynamic_buffer|::resize_zeroed_in_place::<u32>(
         @mutable tables.comparisons.a_queue,
         edges
-    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable tables.stores.dso_last, registers) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u16>(
+    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable tables.stores.dso_last, needed_registers) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u16>(
         @mutable tables.stores.dso_dirty,
-        registers
-    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<bool8>(@mutable tables.stores.dso_is_dirty, registers) && |dynamic_buffer|::resize_zeroed_in_place::<|reachability|::BlockSuccessorSpan>(
+        needed_registers
+    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<bool8>(@mutable tables.stores.dso_is_dirty, needed_registers) && |dynamic_buffer|::resize_zeroed_in_place::<|reachability|::BlockSuccessorSpan>(
         @mutable tables.flow.succ_spans,
         blocks
     ) && |dynamic_buffer|::resize_zeroed_in_place::<u32>(@mutable tables.flow.succ_targets, edges) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(
         @mutable tables.counts.uc_instruction,
-        registers
-    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable tables.counts.uc_term, registers) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u16>(
+        needed_registers
+    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable tables.counts.uc_term, needed_registers) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u16>(
         @mutable tables.counts.uc_dirty,
-        registers
-    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<bool8>(@mutable tables.counts.uc_mark, registers) && |dynamic_buffer|::resize_zeroed_in_place::<u32>(
+        needed_registers
+    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<bool8>(@mutable tables.counts.uc_mark, needed_registers) && |dynamic_buffer|::resize_zeroed_in_place::<u32>(
         @mutable tables.flow.fw_work,
         blocks
     ) && |dynamic_buffer|::resize_zeroed_in_place::<|jumps|::Route>(@mutable tables.flow.fw_routes, blocks) && |dynamic_buffer|::resize_zeroed_in_place::<bool8>(
@@ -5959,7 +5963,7 @@ public machine rewrite_with_buffers(
         ) {
         false -> outcome,
         true ->
-            match functions <= si_functions.length && |dynamic_buffer|::resize_zeroed_in_place::<u16>(@mutable bufs.tables.counts.uc_dirty, registers) {
+            match functions <= si_functions.length && |dynamic_buffer|::ensure_len_zeroed_in_place::<u16>(@mutable bufs.tables.counts.uc_dirty, registers) {
                 false ->
                     |ctrack|::record_rewrite_refusal(
                         program,

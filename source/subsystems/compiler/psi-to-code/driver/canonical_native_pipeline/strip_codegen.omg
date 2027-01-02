@@ -1,0 +1,3043 @@
+// Pure, freestanding per-strip native backend codegen (`psi-to-code`) and
+// deterministic ascending `machine_id` merge.
+//
+// Zero hosted imports (`strip-pool`, `worker-pool`, `thread`, or `WaitWake`):
+// `canonical_native_pipeline` remains 100% freestanding for `alpha_main.omg`
+// while exposing a worker-safe per-strip entrypoint that any hosted driver can
+// fan out across CPU cores.
+//
+// Determinism invariant:
+//   1. `prepare_native_strip_plan` validates admitted inputs once and builds a
+//      read-only sorted `(machine_id -> fn_index)` index in strictly ascending
+//      `machine_id` order.
+//   2. `compile_native_strip` compiles each function in `[first_fn, end_fn)`
+//      through Stages 00 -> 04 into a fresh function-local text slice of
+//      deterministic capacity (independent of strip count or prior functions on
+//      the same worker), capturing machine bytes, call/slot/literal relocations,
+//      PE unwind tables, and a per-function `PSINWIT\0` witness into worker-local
+//      storage and writing a POD `CompiledFunctionSlot` to its disjoint slot.
+//   3. `absorb_native_strip` merges completed strips in strictly ascending
+//      `machine_id` order, relocating every offset deterministically so 1 strip
+//      and K strips produce byte-for-byte identical `.text`, `PSINWIT\0`, PE
+//      unwind tables, and final ELF64/PE64/Mach-O executables.
+
+use {admit_native_pipeline}/batch_storage.omg;
+use {select_native_pipeline}/selected_program_storage.omg as selected_storage;
+use {allocate_native_pipeline}/bound_program_storage.omg as bound_storage;
+use {allocate_native_pipeline}/allocate_pipeline.omg as stage03_allocate;
+use {allocate_native_pipeline}/hosted_storage.omg as allocate_storage;
+use {allocate_native_pipeline}/ipra_pass.omg;
+use {native_front_half_pipeline}/front_half_pipeline.omg as front_half;
+use {emit_native_pipeline}/emit_pipeline.omg as stage04_emit;
+use {emit_native_pipeline}/image/hosted_image.omg;
+use {emit_native_pipeline}/image/pcc_witness.omg;
+use {emit_hosted_native_pipeline}/image/patches.omg as code_patches;
+use {native_machine_forms}/entry.omg as publication;
+use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
+use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
+use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
+use {native_optimization_unit}/graph/proof_and_graph.omg as proof;
+use {native_stack_demand}/model/physical_stack.omg as physical;
+use {native_stack_demand}/stack_demand.omg as demand;
+use {native_stage03_frame_protocol}/frame_protocol.omg as frame_proto;
+use {native_image}/imports_and_thunks.omg;
+use {image_pe}/unwind/unwind.omg as pe_unwind;
+use {native_pcc_witness}/native_pcc_witness.omg as witness;
+use {backend_target}/target_profile.omg as target_profile_mod;
+use {compiler_foundation}/optimization-selections/catalog.omg;
+use {compiler_foundation}/optimization-selections/selections.omg;
+use {omega}/language/core/collections/slice.omg as slice_operations;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/pages.omg as vm_pages;
+use {system}/virtual_memory/virtual_memory.omg;
+use native_pcc_gate.omg as pcc_gate;
+
+const STRIP_STAGE_NONE: u8 = 0u8;
+const STRIP_STAGE_ADMIT: u8 = 1u8;
+const STRIP_STAGE_SELECT: u8 = 2u8;
+const STRIP_STAGE_ALLOCATE: u8 = 4u8;
+const STRIP_STAGE_EMIT: u8 = 5u8;
+
+const STRIP_SLICE_U32_LIMIT: u64 = 4294967295u64;
+const STRIP_MAX_FUNCTIONS: u64 = 1048576u64;
+const STRIP_INITIAL_TEXT_BYTES: u64 = 65536u64;
+const STRIP_ESTIMATED_BYTES_PER_OP: u64 = 128u64;
+const STRIP_ESTIMATED_BYTES_PER_FN: u64 = 1024u64;
+const STRIP_TEXT_HEADROOM: u64 = 4096u64;
+const STRIP_MAX_U64: u64 = 18446744073709551615u64;
+
+// Shared link-time buffers consumed by Phase 2 linking in both the serial
+// streamed driver and deterministic strip merge.
+public data EmitLinkBufs [linear] {
+    functions: |dynamic_buffer|::DynamicBuffer<|physical|::PhysicalStackFunction>;
+    function_offsets: |dynamic_buffer|::DynamicBuffer<u32>;
+    nodes: |dynamic_buffer|::DynamicBuffer<|demand|::VisitNode>;
+    stack: |dynamic_buffer|::DynamicBuffer<|demand|::DfsFrame>;
+    path: |dynamic_buffer|::DynamicBuffer<u64>;
+    contributors: |dynamic_buffer|::DynamicBuffer<u64>;
+    slot_calls: |dynamic_buffer|::DynamicBuffer<|imports_and_thunks|::SlotCallSite>;
+    call_patch_offsets: |dynamic_buffer|::DynamicBuffer<u32>;
+    calls: |dynamic_buffer|::DynamicBuffer<|physical|::PhysicalStackCall>;
+    text_bytes: |dynamic_buffer|::DynamicBuffer<u8>;
+}
+
+public data EmitLinkBufsOutcome {
+    case Failed;
+    case Ok(bufs: EmitLinkBufs);
+}
+
+public machine release_emit_link_bufs(
+    bufs: EmitLinkBufs
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let EmitLinkBufs {
+        functions,
+        function_offsets,
+        nodes,
+        stack,
+        path,
+        contributors,
+        slot_calls,
+        call_patch_offsets,
+        calls,
+        text_bytes
+    } = move bufs;
+    |dynamic_buffer|::release::<u8>(move text_bytes);
+    |dynamic_buffer|::release::<|physical|::PhysicalStackCall>(move calls);
+    |dynamic_buffer|::release::<u32>(move call_patch_offsets);
+    |dynamic_buffer|::release::<|imports_and_thunks|::SlotCallSite>(move slot_calls);
+    |dynamic_buffer|::release::<u64>(move contributors);
+    |dynamic_buffer|::release::<u64>(move path);
+    |dynamic_buffer|::release::<|demand|::DfsFrame>(move stack);
+    |dynamic_buffer|::release::<|demand|::VisitNode>(move nodes);
+    |dynamic_buffer|::release::<u32>(move function_offsets);
+    |dynamic_buffer|::release::<|physical|::PhysicalStackFunction>(move functions);
+}
+
+public machine alloc_emit_link_bufs(
+    function_count: u64
+) -> EmitLinkBufsOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let fn_capacity: u64 = match function_count == 0u64 {
+        true -> 1u64,
+        false -> function_count
+    };
+    let outcome: EmitLinkBufsOutcome = match |dynamic_buffer|::allocate_zeroed::<|physical|::PhysicalStackFunction>(fn_capacity) {
+        |dynamic_buffer|::CreateOutcome::Failed -> EmitLinkBufsOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as functions } ->
+            match |dynamic_buffer|::allocate_zeroed::<u32>(fn_capacity) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<|physical|::PhysicalStackFunction>(move functions);
+                    EmitLinkBufsOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as function_offsets } ->
+                    match |dynamic_buffer|::allocate_zeroed::<|demand|::VisitNode>(fn_capacity) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u32>(move function_offsets);
+                            |dynamic_buffer|::release::<|physical|::PhysicalStackFunction>(move functions);
+                            EmitLinkBufsOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as nodes } ->
+                            match |dynamic_buffer|::allocate_zeroed::<|demand|::DfsFrame>(fn_capacity) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<|demand|::VisitNode>(move nodes);
+                                    |dynamic_buffer|::release::<u32>(move function_offsets);
+                                    |dynamic_buffer|::release::<|physical|::PhysicalStackFunction>(move functions);
+                                    EmitLinkBufsOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as stack } ->
+                                    match |dynamic_buffer|::allocate_zeroed::<u64>(fn_capacity) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<|demand|::DfsFrame>(move stack);
+                                            |dynamic_buffer|::release::<|demand|::VisitNode>(move nodes);
+                                            |dynamic_buffer|::release::<u32>(move function_offsets);
+                                            |dynamic_buffer|::release::<|physical|::PhysicalStackFunction>(move functions);
+                                            EmitLinkBufsOutcome::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as path } ->
+                                            match |dynamic_buffer|::allocate_zeroed::<u64>(fn_capacity) {
+                                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                    |dynamic_buffer|::release::<u64>(move path);
+                                                    |dynamic_buffer|::release::<|demand|::DfsFrame>(move stack);
+                                                    |dynamic_buffer|::release::<|demand|::VisitNode>(move nodes);
+                                                    |dynamic_buffer|::release::<u32>(move function_offsets);
+                                                    |dynamic_buffer|::release::<|physical|::PhysicalStackFunction>(move functions);
+                                                    EmitLinkBufsOutcome::Failed
+                                                },
+                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as contributors } ->
+                                                    match |dynamic_buffer|::allocate_zeroed::<|imports_and_thunks|::SlotCallSite>(0u64) {
+                                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                            |dynamic_buffer|::release::<u64>(move contributors);
+                                                            |dynamic_buffer|::release::<u64>(move path);
+                                                            |dynamic_buffer|::release::<|demand|::DfsFrame>(move stack);
+                                                            |dynamic_buffer|::release::<|demand|::VisitNode>(move nodes);
+                                                            |dynamic_buffer|::release::<u32>(move function_offsets);
+                                                            |dynamic_buffer|::release::<|physical|::PhysicalStackFunction>(move functions);
+                                                            EmitLinkBufsOutcome::Failed
+                                                        },
+                                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as slot_calls } ->
+                                                            match |dynamic_buffer|::allocate_zeroed::<u32>(0u64) {
+                                                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                                    |dynamic_buffer|::release::<|imports_and_thunks|::SlotCallSite>(move slot_calls);
+                                                                    |dynamic_buffer|::release::<u64>(move contributors);
+                                                                    |dynamic_buffer|::release::<u64>(move path);
+                                                                    |dynamic_buffer|::release::<|demand|::DfsFrame>(move stack);
+                                                                    |dynamic_buffer|::release::<|demand|::VisitNode>(move nodes);
+                                                                    |dynamic_buffer|::release::<u32>(move function_offsets);
+                                                                    |dynamic_buffer|::release::<|physical|::PhysicalStackFunction>(move functions);
+                                                                    EmitLinkBufsOutcome::Failed
+                                                                },
+                                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as call_patch_offsets } ->
+                                                                    match |dynamic_buffer|::allocate_zeroed::<|physical|::PhysicalStackCall>(0u64) {
+                                                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                                            |dynamic_buffer|::release::<u32>(move call_patch_offsets);
+                                                                            |dynamic_buffer|::release::<|imports_and_thunks|::SlotCallSite>(move slot_calls);
+                                                                            |dynamic_buffer|::release::<u64>(move contributors);
+                                                                            |dynamic_buffer|::release::<u64>(move path);
+                                                                            |dynamic_buffer|::release::<|demand|::DfsFrame>(move stack);
+                                                                            |dynamic_buffer|::release::<|demand|::VisitNode>(move nodes);
+                                                                            |dynamic_buffer|::release::<u32>(move function_offsets);
+                                                                            |dynamic_buffer|::release::<|physical|::PhysicalStackFunction>(move functions);
+                                                                            EmitLinkBufsOutcome::Failed
+                                                                        },
+                                                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as calls } ->
+                                                                            match |dynamic_buffer|::allocate_zeroed::<u8>(STRIP_INITIAL_TEXT_BYTES) {
+                                                                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                                                    |dynamic_buffer|::release::<|physical|::PhysicalStackCall>(move calls);
+                                                                                    |dynamic_buffer|::release::<u32>(move call_patch_offsets);
+                                                                                    |dynamic_buffer|::release::<|imports_and_thunks|::SlotCallSite>(move slot_calls);
+                                                                                    |dynamic_buffer|::release::<u64>(move contributors);
+                                                                                    |dynamic_buffer|::release::<u64>(move path);
+                                                                                    |dynamic_buffer|::release::<|demand|::DfsFrame>(move stack);
+                                                                                    |dynamic_buffer|::release::<|demand|::VisitNode>(move nodes);
+                                                                                    |dynamic_buffer|::release::<u32>(move function_offsets);
+                                                                                    |dynamic_buffer|::release::<|physical|::PhysicalStackFunction>(move functions);
+                                                                                    EmitLinkBufsOutcome::Failed
+                                                                                },
+                                                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as text_bytes } ->
+                                                                                    EmitLinkBufsOutcome::Ok {
+                                                                                        bufs: EmitLinkBufs {
+                                                                                            functions: move functions,
+                                                                                            function_offsets: move function_offsets,
+                                                                                            nodes: move nodes,
+                                                                                            stack: move stack,
+                                                                                            path: move path,
+                                                                                            contributors: move contributors,
+                                                                                            slot_calls: move slot_calls,
+                                                                                            call_patch_offsets: move call_patch_offsets,
+                                                                                            calls: move calls,
+                                                                                            text_bytes: move text_bytes
+                                                                                        }
+                                                                                    }
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+// =========================================================================
+// Read-Only Strip Compilation Plan
+// =========================================================================
+
+public data NativeStripPlan [linear] {
+    function_count: u64;
+    selected_profile: u8;
+    abi: u8;
+    selections: |selections|::OptimizationSelections;
+    sorted_machine_ids: |dynamic_buffer|::DynamicBuffer<u64>;
+    sorted_function_indices: |dynamic_buffer|::DynamicBuffer<u32>;
+    batch_shape: |abstract_ir|::BatchShape;
+    external_imports: |publication|::ExternalImportTable;
+    capture_unwind: bool8;
+    psi_vocabulary_marker: u16;
+    psi_fingerprint: [u8; 32];
+}
+
+public data NativeStripPlanOutcome {
+    case Failed(failed_stage: u8, status_code: u32, refusal_site: u64);
+    case Ready(plan: NativeStripPlan);
+}
+
+public machine release_native_strip_plan(
+    plan: NativeStripPlan
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let NativeStripPlan {
+        function_count as _,
+        selected_profile as _,
+        abi as _,
+        selections as _,
+        sorted_machine_ids,
+        sorted_function_indices,
+        batch_shape as _,
+        external_imports as _,
+        capture_unwind as _,
+        psi_vocabulary_marker as _,
+        psi_fingerprint as _
+    } = move plan;
+    |dynamic_buffer|::release::<u32>(move sorted_function_indices);
+    |dynamic_buffer|::release::<u64>(move sorted_machine_ids);
+}
+
+public machine strip_plan_function_count(
+    plan: @NativeStripPlan
+) -> u64
+    reaches none
+{
+    plan.function_count
+}
+
+public machine strip_plan_sorted_machine_id(
+    plan: @NativeStripPlan,
+    sorted_position: u64
+) -> u64
+    reaches none
+{
+    let ids: @[u64] = |dynamic_buffer|::as_slice::<u64>(@plan.sorted_machine_ids);
+    transition sorted_position < plan.function_count && sorted_position < ids.length {
+        true -> ids[sorted_position],
+        false -> 0u64
+    }
+}
+
+public machine strip_plan_sorted_function_index(
+    plan: @NativeStripPlan,
+    sorted_position: u64
+) -> u64
+    reaches none
+{
+    let indices: @[u32] = |dynamic_buffer|::as_slice::<u32>(@plan.sorted_function_indices);
+    transition sorted_position < plan.function_count && sorted_position < indices.length {
+        true -> indices[sorted_position] as u64,
+        false -> plan.function_count
+    }
+}
+
+machine strip_abi_for_profile(
+    selected_profile: u8
+) -> u8
+    reaches none
+{
+    let is_sysv: bool8 = selected_profile == |target_profile_mod|::PROFILE_LINUX_X64 || selected_profile == |target_profile_mod|::PROFILE_MACOS_X64;
+    let is_ms_x64: bool8 = selected_profile == |target_profile_mod|::PROFILE_WINDOWS_X64;
+    let is_aapcs64: bool8 = selected_profile == |target_profile_mod|::PROFILE_LINUX_ARM64 || selected_profile == |target_profile_mod|::PROFILE_WINDOWS_ARM64;
+    let is_darwin_a64: bool8 = selected_profile == |target_profile_mod|::PROFILE_MACOS_ARM64;
+    let outcome: u8 = match is_sysv {
+        true -> |frame_proto|::ABI_SYSV_AMD64,
+        false ->
+            match is_ms_x64 {
+                true -> |frame_proto|::ABI_MICROSOFT_X64,
+                false ->
+                    match is_aapcs64 {
+                        true -> |frame_proto|::ABI_AAPCS64,
+                        false ->
+                            match is_darwin_a64 {
+                                true -> |frame_proto|::ABI_DARWIN_AAPCS64,
+                                false -> 0u8
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+machine max_u64_value(
+    left: u64,
+    right: u64
+) -> u64
+    reaches none
+{
+    transition left >= right {
+        true -> left,
+        false -> right
+    }
+}
+
+data StripPass0Demand [copy] {
+    max_blocks: u64;
+    max_operations: u64;
+    max_fields: u64;
+    max_calls: u64;
+    max_bindings: u64;
+    max_arguments: u64;
+    max_type_bytes: u64;
+}
+
+data StripFnDemand [copy] {
+    external_type_bytes: u64;
+    operations: u64;
+    fields: u64;
+    calls: u64;
+    bindings: u64;
+    arguments: u64;
+}
+
+machine sort_machine_id_index(
+    admitted_functions: @[|abstract_ir|::AdmittedFunctionInput],
+    function_count: u64,
+    out_ids: @mutable [u64],
+    out_indices: @mutable [u32]
+)
+    requires function_count <= admitted_functions.length
+        && function_count <= out_ids.length
+        && function_count <= out_indices.length
+        && function_count <= STRIP_MAX_FUNCTIONS
+    reaches none
+{
+    fill_pairs(admitted_functions, function_count, out_ids, out_indices, 0u64);
+    match function_count > 1u64 {
+        true -> {
+            build_heap(out_ids, out_indices, function_count, function_count / 2u64);
+            drain_heap(out_ids, out_indices, function_count - 1u64);
+        },
+        false -> {}
+    };
+
+    machine fill_pairs(
+        functions: @[|abstract_ir|::AdmittedFunctionInput],
+        count: u64,
+        ids: @mutable [u64],
+        indices: @mutable [u32],
+        index: u64
+    )
+        requires count <= functions.length && count <= ids.length && count <= indices.length && count <= STRIP_MAX_FUNCTIONS && index <= count
+        terminates by count - index
+        reaches none
+    {
+        match index < count {
+            false -> {},
+            true -> {
+                ids[index] = functions[index].machine_id;
+                indices[index] = index as u32;
+                fill_pairs(functions, count, ids, indices, index + 1u64)
+            }
+        };
+    }
+
+    machine sift_down(
+        keys: @mutable [u64],
+        values: @mutable [u32],
+        heap_len: u64,
+        root_index: u64,
+        budget: u64
+    )
+        requires heap_len <= keys.length && heap_len <= values.length && root_index <= heap_len
+        terminates by budget
+        reaches none
+    {
+        match budget > 0u64 && root_index < heap_len {
+            false -> {},
+            true -> {
+                let left_child: u64 = match root_index < 4611686018427387903u64 {
+                    true -> root_index * 2u64 + 1u64,
+                    false -> heap_len
+                };
+                match left_child < heap_len {
+                    false -> {},
+                    true -> {
+                        let right_child: u64 = left_child + 1u64;
+                        let best_child: u64 = match right_child < heap_len && keys[right_child] > keys[left_child] {
+                            true -> right_child,
+                            false -> left_child
+                        };
+                        match keys[best_child] > keys[root_index] {
+                            false -> {},
+                            true -> {
+                                let saved_key: u64 = keys[root_index];
+                                let saved_value: u32 = values[root_index];
+                                keys[root_index] = keys[best_child];
+                                values[root_index] = values[best_child];
+                                keys[best_child] = saved_key;
+                                values[best_child] = saved_value;
+                                sift_down(keys, values, heap_len, best_child, budget - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        };
+    }
+
+    machine build_heap(
+        keys: @mutable [u64],
+        values: @mutable [u32],
+        heap_len: u64,
+        remaining: u64
+    )
+        requires heap_len <= keys.length && heap_len <= values.length && remaining <= heap_len
+        terminates by remaining
+        reaches none
+    {
+        match remaining > 0u64 {
+            false -> {},
+            true -> {
+                let position: u64 = remaining - 1u64;
+                sift_down(keys, values, heap_len, position, 64u64);
+                build_heap(keys, values, heap_len, position)
+            }
+        };
+    }
+
+    machine drain_heap(
+        keys: @mutable [u64],
+        values: @mutable [u32],
+        end_position: u64
+    )
+        requires end_position < keys.length && end_position < values.length
+        terminates by end_position
+        reaches none
+    {
+        match end_position > 0u64 {
+            false -> {},
+            true -> {
+                let top_key: u64 = keys[0u64];
+                let top_value: u32 = values[0u64];
+                keys[0u64] = keys[end_position];
+                values[0u64] = values[end_position];
+                keys[end_position] = top_key;
+                values[end_position] = top_value;
+                sift_down(keys, values, end_position, 0u64, 64u64);
+                drain_heap(keys, values, end_position - 1u64)
+            }
+        };
+    }
+}
+
+machine ids_strictly_increasing(
+    ids: @[u64],
+    count: u64,
+    index: u64
+) -> bool8
+    requires count <= ids.length && index <= count
+    terminates by count - index
+    reaches none
+{
+    let outcome: bool8 = match index < count {
+        false -> true,
+        true ->
+            match index == 0u64 || ids[index] > ids[index - 1u64] {
+                false -> false,
+                true -> ids_strictly_increasing(ids, count, index + 1u64)
+            }
+    };
+    outcome
+}
+
+machine measure_strip_demand(
+    admitted_functions: @[|abstract_ir|::AdmittedFunctionInput],
+    admitted_blocks: @[|abstract_ir|::AdmittedBlockInput],
+    admitted_operations: @[|abstract_ir|::AdmittedOpInput],
+    function_count: u64,
+    block_limit: u64,
+    operation_limit: u64,
+    function_cursor: u64,
+    accumulator: StripPass0Demand
+) -> StripPass0Demand
+    requires function_count <= admitted_functions.length
+        && block_limit <= admitted_blocks.length
+        && operation_limit <= admitted_operations.length
+        && function_cursor <= function_count
+    terminates by function_count - function_cursor
+    reaches none
+{
+    let outcome: StripPass0Demand = match function_cursor < function_count {
+        false -> accumulator,
+        true -> {
+            let fn_row: |abstract_ir|::AdmittedFunctionInput = admitted_functions[function_cursor];
+            let block_start: u64 = fn_row.blocks_start;
+            let block_len: u64 = fn_row.blocks_len;
+            let type_bytes: u64 = (fn_row.parameter_types.count as u64) +| (fn_row.result_fields.count as u64);
+            let scanned: StripFnDemand = match block_start <= block_limit && block_len <= block_limit - block_start {
+                false -> StripFnDemand { .. },
+                true -> scan_blocks(admitted_blocks, admitted_operations, operation_limit, block_start, block_start + block_len, StripFnDemand { .. })
+            };
+            let next_acc: StripPass0Demand = StripPass0Demand {
+                max_blocks: max_u64_value(accumulator.max_blocks, block_len),
+                max_operations: max_u64_value(accumulator.max_operations, scanned.operations),
+                max_fields: max_u64_value(accumulator.max_fields, scanned.fields),
+                max_calls: max_u64_value(accumulator.max_calls, scanned.calls),
+                max_bindings: max_u64_value(accumulator.max_bindings, scanned.bindings),
+                max_arguments: max_u64_value(accumulator.max_arguments, scanned.arguments),
+                max_type_bytes: max_u64_value(accumulator.max_type_bytes, type_bytes +| scanned.external_type_bytes)
+            };
+            measure_strip_demand(
+                admitted_functions,
+                admitted_blocks,
+                admitted_operations,
+                function_count,
+                block_limit,
+                operation_limit,
+                function_cursor + 1u64,
+                next_acc
+            )
+        }
+    };
+    outcome
+
+    machine scan_ops(
+        operations: @[|abstract_ir|::AdmittedOpInput],
+        op_cursor: u64,
+        op_end: u64,
+        acc: StripFnDemand
+    ) -> StripFnDemand
+        requires op_cursor <= op_end && op_end <= operations.length
+        terminates by op_end - op_cursor
+        reaches none
+    {
+        let result: StripFnDemand = match op_cursor < op_end {
+            false -> acc,
+            true -> {
+                let operation: @|abstract_ir|::AdmittedOpInput = @operations[op_cursor];
+                let direct_call: u64 = match operation.operation_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE {
+                    true -> 1u64,
+                    false -> 0u64
+                };
+                scan_ops(
+                    operations,
+                    op_cursor + 1u64,
+                    op_end,
+                    StripFnDemand {
+                        external_type_bytes: acc.external_type_bytes +| (operation.external_parameter_types.count as u64),
+                        operations: acc.operations,
+                        fields: acc.fields +| (operation.result_field_count as u64),
+                        calls: acc.calls +| direct_call,
+                        bindings: acc.bindings,
+                        arguments: acc.arguments +| (operation.arguments.count as u64)
+                    }
+                )
+            }
+        };
+        result
+    }
+
+    machine scan_blocks(
+        blocks: @[|abstract_ir|::AdmittedBlockInput],
+        operations: @[|abstract_ir|::AdmittedOpInput],
+        op_limit: u64,
+        block_cursor: u64,
+        block_end: u64,
+        acc: StripFnDemand
+    ) -> StripFnDemand
+        requires block_cursor <= block_end && block_end <=
+        blocks.length && op_limit <= operations.length
+        terminates by block_end - block_cursor
+        reaches none
+    {
+        let result: StripFnDemand = match block_cursor < block_end {
+            false -> acc,
+            true -> {
+                let block: @|abstract_ir|::AdmittedBlockInput = @blocks[block_cursor];
+                let op_start: u64 = block.operations_start as u64;
+                let op_len: u64 = block.operations_len as u64;
+                let base_acc: StripFnDemand = StripFnDemand {
+                    external_type_bytes: acc.external_type_bytes,
+                    operations: acc.operations +| op_len,
+                    fields: acc.fields,
+                    calls: acc.calls,
+                    bindings: acc.bindings +| (block.scalar_edges.taken.count as u64) +| (block.scalar_edges.other.count as u64),
+                    arguments: acc.arguments +| (block.returned_fields.count as u64)
+                };
+                let after_ops: StripFnDemand = match op_start <= op_limit && op_len <= op_limit - op_start {
+                    false -> base_acc,
+                    true -> scan_ops(operations, op_start, op_start + op_len, base_acc)
+                };
+                scan_blocks(blocks, operations, op_limit, block_cursor + 1u64, block_end, after_ops)
+            }
+        };
+        result
+    }
+}
+
+public machine prepare_native_strip_plan(
+    input: @|abstract_ir|::AdmittedNativeInputProgram,
+    admitted_types: @[u8],
+    admitted_bindings: @[|abstract_ir|::ScalarBinding],
+    admitted_arguments: @[u32],
+    admitted_evidence_index: @[u32],
+    admitted_evidence_rows: @[|abstract_ir|::IntegerEvidence],
+    admitted_functions: @[|abstract_ir|::AdmittedFunctionInput],
+    admitted_blocks: @[|abstract_ir|::AdmittedBlockInput],
+    admitted_operations: @[|abstract_ir|::AdmittedOpInput],
+    selected_profile: u8,
+    selections: |selections|::OptimizationSelections
+) -> NativeStripPlanOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let published: |publication|::PublishedEntry = |pcc_gate|::published_entry_from_input(input);
+    let stack_target: bool8 = |target_profile_mod|::profile_is_wasm(selected_profile);
+    let abi: u8 = strip_abi_for_profile(selected_profile);
+    let function_count: u64 = input.function_count;
+    let outcome: NativeStripPlanOutcome = match {
+        admitted_functions.length > STRIP_SLICE_U32_LIMIT || admitted_blocks.length > STRIP_SLICE_U32_LIMIT || admitted_operations.length > STRIP_SLICE_U32_LIMIT || admitted_bindings.length > STRIP_SLICE_U32_LIMIT || admitted_arguments.length > STRIP_SLICE_U32_LIMIT || admitted_evidence_index.length > STRIP_SLICE_U32_LIMIT || admitted_evidence_rows.length > STRIP_SLICE_U32_LIMIT || function_count == 0u64 || function_count > STRIP_MAX_FUNCTIONS || function_count > admitted_functions.length || input.block_count > admitted_blocks.length || input.operation_count > admitted_operations.length || input.bindings.count > admitted_bindings.length || input.arguments.count > admitted_arguments.length || input.operation_count > admitted_evidence_index.length || input.evidence_count > admitted_evidence_rows.length ->
+            NativeStripPlanOutcome::Failed {
+                failed_stage: STRIP_STAGE_ADMIT,
+                status_code: |abstract_ir|::ADMIT_REFUSAL_CAPACITY,
+                refusal_site: 0u64
+            },
+        (published.target_profile != 0u8 && published.target_profile != selected_profile) || stack_target || input.target_arch == |abstract_ir|::TARGET_ARCH_WASM ->
+            NativeStripPlanOutcome::Failed {
+                failed_stage: STRIP_STAGE_ADMIT,
+                status_code: |abstract_ir|::ADMIT_REFUSAL_TARGET_MISMATCH,
+                refusal_site: selected_profile as u64
+            },
+        !|pcc_gate|::profile_requires_native_pcc(selected_profile) || abi == 0u8 ->
+            NativeStripPlanOutcome::Failed {
+                failed_stage: STRIP_STAGE_EMIT,
+                status_code: |stage04_emit|::EMIT_REFUSAL_UNSUPPORTED_TARGET,
+                refusal_site: selected_profile as u64
+            },
+        _ -> {
+            mutable validation_batch: |abstract_ir|::AbstractBatchProgram;
+            let valid_status: u32 = |front_half|::validate_input_for_batches(
+                input,
+                admitted_types,
+                admitted_bindings,
+                admitted_arguments,
+                admitted_evidence_index,
+                admitted_evidence_rows,
+                admitted_functions,
+                admitted_blocks,
+                admitted_operations,
+                @mutable validation_batch
+            );
+            match valid_status != |abstract_ir|::ADMIT_OK {
+                true ->
+                    NativeStripPlanOutcome::Failed {
+                        failed_stage: STRIP_STAGE_ADMIT,
+                        status_code: valid_status,
+                        refusal_site: validation_batch.refusal_site
+                    },
+                false ->
+                    match |dynamic_buffer|::allocate_zeroed::<u64>(function_count) {
+                        |dynamic_buffer|::CreateOutcome::Failed ->
+                            NativeStripPlanOutcome::Failed {
+                                failed_stage: STRIP_STAGE_ADMIT,
+                                status_code: |abstract_ir|::ADMIT_REFUSAL_CAPACITY,
+                                refusal_site: 0u64
+                            },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_ids } ->
+                            match |dynamic_buffer|::allocate_zeroed::<u32>(function_count) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<u64>(move raw_ids);
+                                    NativeStripPlanOutcome::Failed {
+                                        failed_stage: STRIP_STAGE_ADMIT,
+                                        status_code: |abstract_ir|::ADMIT_REFUSAL_CAPACITY,
+                                        refusal_site: 0u64
+                                    }
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_indices } -> {
+                                    mutable ids_buf: |dynamic_buffer|::DynamicBuffer<u64> = move raw_ids;
+                                    mutable indices_buf: |dynamic_buffer|::DynamicBuffer<u32> = move raw_indices;
+                                    let ids_slice: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable ids_buf);
+                                    let indices_slice: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable indices_buf);
+                                    sort_machine_id_index(admitted_functions, function_count, ids_slice, indices_slice);
+                                    match ids_strictly_increasing(@ids_slice[..], function_count, 0u64) {
+                                        false -> {
+                                            |dynamic_buffer|::release::<u32>(move indices_buf);
+                                            |dynamic_buffer|::release::<u64>(move ids_buf);
+                                            NativeStripPlanOutcome::Failed {
+                                                failed_stage: STRIP_STAGE_ADMIT,
+                                                status_code: |abstract_ir|::ADMIT_REFUSAL_INVALID_SPAN,
+                                                refusal_site: function_count
+                                            }
+                                        },
+                                        true -> {
+                                            let measured: StripPass0Demand = measure_strip_demand(
+                                                admitted_functions,
+                                                admitted_blocks,
+                                                admitted_operations,
+                                                function_count,
+                                                input.block_count,
+                                                input.operation_count,
+                                                0u64,
+                                                StripPass0Demand { .. }
+                                            );
+                                            let allow_inlining: bool8 = |selections|::opt_selections_contains(
+                                                selections,
+                                                |catalog|::OPT_SELECTED_ACYCLIC_CALL_INLINING
+                                            );
+                                            let largest: |abstract_ir|::BatchShape = |abstract_ir|::BatchShape {
+                                                functions: function_count,
+                                                blocks: measured.max_blocks,
+                                                operations: measured.max_operations,
+                                                arguments: measured.max_arguments,
+                                                bindings: measured.max_bindings,
+                                                types: measured.max_type_bytes,
+                                                result_fields: measured.max_fields,
+                                                direct_calls: measured.max_calls
+                                            };
+                                            let batch_shape: |abstract_ir|::BatchShape = |batch_storage|::for_stream(largest, allow_inlining);
+                                            mutable plan_imports: |publication|::ExternalImportTable;
+                                            |publication|::copy_external_imports(@mutable plan_imports, @validation_batch.external_imports);
+                                            NativeStripPlanOutcome::Ready {
+                                                plan: NativeStripPlan {
+                                                    function_count: function_count,
+                                                    selected_profile: selected_profile,
+                                                    abi: abi,
+                                                    selections: selections,
+                                                    sorted_machine_ids: move ids_buf,
+                                                    sorted_function_indices: move indices_buf,
+                                                    batch_shape: batch_shape,
+                                                    external_imports: move plan_imports,
+                                                    capture_unwind: |target_profile_mod|::profile_imports_through_pe(selected_profile),
+                                                    psi_vocabulary_marker: published.terminal.vocabulary_marker,
+                                                    psi_fingerprint: published.terminal.program_fingerprint
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+// =========================================================================
+// Worker-Local Reusable Scratch (Zero Shared Mutable State Across Cores)
+// =========================================================================
+
+data NativeStripWorkerWorkspace {
+    abstract_batch: |abstract_ir|::AbstractBatchProgram;
+    selected_program: |selected_ir|::SelectedInstructionProgram;
+    bound_program: |bound_ir|::BoundFramedMachineProgram;
+    front_half: |front_half|::FrontHalfWorkspace;
+    allocation: |stage03_allocate|::VregAllocationState;
+    emit_scratch: |stage04_emit|::EmitScratch;
+}
+
+public data NativeStripWorkerScratch [linear] {
+    workspace: |vm_pages|::PageBuffer<NativeStripWorkerWorkspace>;
+    bt_bufs: |batch_storage|::BatchBuffers;
+    si_bufs: |selected_storage|::SelectedBuffers;
+    bf_bufs: |bound_storage|::BoundBuffers;
+    front_bufs: |front_half|::FrontHalfBuffers;
+    alloc_bufs: |allocate_storage|::AllocBuffers;
+    ipra_session: |ipra_pass|::StreamIpraSession;
+    hosted_storage: |hosted_image|::HostedStorage;
+    emit_bufs: StripPerFnEmitBufs;
+}
+
+public data NativeStripWorkerScratchOutcome {
+    case Failed(failed_stage: u8, status_code: u32);
+    case Ready(scratch: NativeStripWorkerScratch);
+}
+
+public machine release_native_strip_worker_scratch(
+    scratch: NativeStripWorkerScratch
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let NativeStripWorkerScratch {
+        workspace,
+        bt_bufs,
+        si_bufs,
+        bf_bufs,
+        front_bufs,
+        alloc_bufs,
+        ipra_session,
+        hosted_storage,
+        emit_bufs
+    } = move scratch;
+    let StripPerFnEmitBufs {
+        fn_text,
+        fn_block_ids,
+        fn_block_offsets,
+        fn_patch_text_offsets,
+        fn_patch_target_blocks,
+        fn_patch_kinds,
+        fn_patch_cond_codes,
+        fn_flags_dead_after_cache,
+        fn_slot_calls,
+        fn_call_patch_offsets,
+        fn_calls
+    } = move emit_bufs;
+    |dynamic_buffer|::release::<|physical|::PhysicalStackCall>(move fn_calls);
+    |dynamic_buffer|::release::<u32>(move fn_call_patch_offsets);
+    |dynamic_buffer|::release::<|imports_and_thunks|::SlotCallSite>(move fn_slot_calls);
+    |dynamic_buffer|::release::<u8>(move fn_flags_dead_after_cache);
+    |dynamic_buffer|::release::<u8>(move fn_patch_cond_codes);
+    |dynamic_buffer|::release::<u8>(move fn_patch_kinds);
+    |dynamic_buffer|::release::<u64>(move fn_patch_target_blocks);
+    |dynamic_buffer|::release::<u64>(move fn_patch_text_offsets);
+    |dynamic_buffer|::release::<u64>(move fn_block_offsets);
+    |dynamic_buffer|::release::<u64>(move fn_block_ids);
+    |dynamic_buffer|::release::<u8>(move fn_text);
+    |hosted_image|::release_hosted_storage(move hosted_storage);
+    |ipra_pass|::release_stream_ipra_session(move ipra_session);
+    |allocate_storage|::release_alloc_buffers(move alloc_bufs);
+    |front_half|::release_front_half_buffers(move front_bufs);
+    |bound_storage|::release_bound(move bf_bufs);
+    |selected_storage|::release_selected(move si_bufs);
+    |batch_storage|::release_batch(move bt_bufs);
+    |vm_pages|::release_plain::<NativeStripWorkerWorkspace>(move workspace);
+}
+
+data StripPerFnEmitBufs [linear] {
+    fn_text: |dynamic_buffer|::DynamicBuffer<u8>;
+    fn_block_ids: |dynamic_buffer|::DynamicBuffer<u64>;
+    fn_block_offsets: |dynamic_buffer|::DynamicBuffer<u64>;
+    fn_patch_text_offsets: |dynamic_buffer|::DynamicBuffer<u64>;
+    fn_patch_target_blocks: |dynamic_buffer|::DynamicBuffer<u64>;
+    fn_patch_kinds: |dynamic_buffer|::DynamicBuffer<u8>;
+    fn_patch_cond_codes: |dynamic_buffer|::DynamicBuffer<u8>;
+    fn_flags_dead_after_cache: |dynamic_buffer|::DynamicBuffer<u8>;
+    fn_slot_calls: |dynamic_buffer|::DynamicBuffer<|imports_and_thunks|::SlotCallSite>;
+    fn_call_patch_offsets: |dynamic_buffer|::DynamicBuffer<u32>;
+    fn_calls: |dynamic_buffer|::DynamicBuffer<|physical|::PhysicalStackCall>;
+}
+
+data StripPerFnEmitBufsOutcome {
+    case Failed;
+    case Ok(bufs: StripPerFnEmitBufs);
+}
+
+machine alloc_strip_per_fn_emit_bufs(
+) -> StripPerFnEmitBufsOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: StripPerFnEmitBufsOutcome = match |dynamic_buffer|::allocate_zeroed::<u8>(STRIP_INITIAL_TEXT_BYTES) {
+        |dynamic_buffer|::CreateOutcome::Failed -> StripPerFnEmitBufsOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as fn_text } ->
+            match |dynamic_buffer|::allocate_zeroed::<u64>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u8>(move fn_text);
+                    StripPerFnEmitBufsOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as fn_block_ids } ->
+                    match |dynamic_buffer|::allocate_zeroed::<u64>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u64>(move fn_block_ids);
+                            |dynamic_buffer|::release::<u8>(move fn_text);
+                            StripPerFnEmitBufsOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as fn_block_offsets } ->
+                            match |dynamic_buffer|::allocate_zeroed::<u64>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<u64>(move fn_block_offsets);
+                                    |dynamic_buffer|::release::<u64>(move fn_block_ids);
+                                    |dynamic_buffer|::release::<u8>(move fn_text);
+                                    StripPerFnEmitBufsOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as fn_patch_text_offsets } ->
+                                    match |dynamic_buffer|::allocate_zeroed::<u64>(0u64) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<u64>(move fn_patch_text_offsets);
+                                            |dynamic_buffer|::release::<u64>(move fn_block_offsets);
+                                            |dynamic_buffer|::release::<u64>(move fn_block_ids);
+                                            |dynamic_buffer|::release::<u8>(move fn_text);
+                                            StripPerFnEmitBufsOutcome::Failed
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as fn_patch_target_blocks } ->
+                                            alloc_tail(
+                                                move fn_text,
+                                                move fn_block_ids,
+                                                move fn_block_offsets,
+                                                move fn_patch_text_offsets,
+                                                move fn_patch_target_blocks
+                                            )
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+
+    machine alloc_tail(
+        fn_text: |dynamic_buffer|::DynamicBuffer<u8>,
+        fn_block_ids: |dynamic_buffer|::DynamicBuffer<u64>,
+        fn_block_offsets: |dynamic_buffer|::DynamicBuffer<u64>,
+        fn_patch_text_offsets: |dynamic_buffer|::DynamicBuffer<u64>,
+        fn_patch_target_blocks: |dynamic_buffer|::DynamicBuffer<u64>
+    ) -> StripPerFnEmitBufsOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: StripPerFnEmitBufsOutcome = match |dynamic_buffer|::allocate_zeroed::<u8>(0u64) {
+            |dynamic_buffer|::CreateOutcome::Failed -> {
+                |dynamic_buffer|::release::<u64>(move fn_patch_target_blocks);
+                |dynamic_buffer|::release::<u64>(move fn_patch_text_offsets);
+                |dynamic_buffer|::release::<u64>(move fn_block_offsets);
+                |dynamic_buffer|::release::<u64>(move fn_block_ids);
+                |dynamic_buffer|::release::<u8>(move fn_text);
+                StripPerFnEmitBufsOutcome::Failed
+            },
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as fn_patch_kinds } ->
+                match |dynamic_buffer|::allocate_zeroed::<u8>(0u64) {
+                    |dynamic_buffer|::CreateOutcome::Failed -> {
+                        |dynamic_buffer|::release::<u8>(move fn_patch_kinds);
+                        |dynamic_buffer|::release::<u64>(move fn_patch_target_blocks);
+                        |dynamic_buffer|::release::<u64>(move fn_patch_text_offsets);
+                        |dynamic_buffer|::release::<u64>(move fn_block_offsets);
+                        |dynamic_buffer|::release::<u64>(move fn_block_ids);
+                        |dynamic_buffer|::release::<u8>(move fn_text);
+                        StripPerFnEmitBufsOutcome::Failed
+                    },
+                    |dynamic_buffer|::CreateOutcome::Ok { buffer as fn_patch_cond_codes } ->
+                        match |dynamic_buffer|::allocate_zeroed::<u8>(0u64) {
+                            |dynamic_buffer|::CreateOutcome::Failed -> {
+                                |dynamic_buffer|::release::<u8>(move fn_patch_cond_codes);
+                                |dynamic_buffer|::release::<u8>(move fn_patch_kinds);
+                                |dynamic_buffer|::release::<u64>(move fn_patch_target_blocks);
+                                |dynamic_buffer|::release::<u64>(move fn_patch_text_offsets);
+                                |dynamic_buffer|::release::<u64>(move fn_block_offsets);
+                                |dynamic_buffer|::release::<u64>(move fn_block_ids);
+                                |dynamic_buffer|::release::<u8>(move fn_text);
+                                StripPerFnEmitBufsOutcome::Failed
+                            },
+                            |dynamic_buffer|::CreateOutcome::Ok { buffer as fn_flags_dead_after_cache } ->
+                                match |dynamic_buffer|::allocate_zeroed::<|imports_and_thunks|::SlotCallSite>(0u64) {
+                                    |dynamic_buffer|::CreateOutcome::Failed -> {
+                                        |dynamic_buffer|::release::<u8>(move fn_flags_dead_after_cache);
+                                        |dynamic_buffer|::release::<u8>(move fn_patch_cond_codes);
+                                        |dynamic_buffer|::release::<u8>(move fn_patch_kinds);
+                                        |dynamic_buffer|::release::<u64>(move fn_patch_target_blocks);
+                                        |dynamic_buffer|::release::<u64>(move fn_patch_text_offsets);
+                                        |dynamic_buffer|::release::<u64>(move fn_block_offsets);
+                                        |dynamic_buffer|::release::<u64>(move fn_block_ids);
+                                        |dynamic_buffer|::release::<u8>(move fn_text);
+                                        StripPerFnEmitBufsOutcome::Failed
+                                    },
+                                    |dynamic_buffer|::CreateOutcome::Ok { buffer as fn_slot_calls } ->
+                                        match |dynamic_buffer|::allocate_zeroed::<u32>(0u64) {
+                                            |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                |dynamic_buffer|::release::<|imports_and_thunks|::SlotCallSite>(move fn_slot_calls);
+                                                |dynamic_buffer|::release::<u8>(move fn_flags_dead_after_cache);
+                                                |dynamic_buffer|::release::<u8>(move fn_patch_cond_codes);
+                                                |dynamic_buffer|::release::<u8>(move fn_patch_kinds);
+                                                |dynamic_buffer|::release::<u64>(move fn_patch_target_blocks);
+                                                |dynamic_buffer|::release::<u64>(move fn_patch_text_offsets);
+                                                |dynamic_buffer|::release::<u64>(move fn_block_offsets);
+                                                |dynamic_buffer|::release::<u64>(move fn_block_ids);
+                                                |dynamic_buffer|::release::<u8>(move fn_text);
+                                                StripPerFnEmitBufsOutcome::Failed
+                                            },
+                                            |dynamic_buffer|::CreateOutcome::Ok { buffer as fn_call_patch_offsets } ->
+                                                match |dynamic_buffer|::allocate_zeroed::<|physical|::PhysicalStackCall>(0u64) {
+                                                    |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                        |dynamic_buffer|::release::<u32>(move fn_call_patch_offsets);
+                                                        |dynamic_buffer|::release::<|imports_and_thunks|::SlotCallSite>(move fn_slot_calls);
+                                                        |dynamic_buffer|::release::<u8>(move fn_flags_dead_after_cache);
+                                                        |dynamic_buffer|::release::<u8>(move fn_patch_cond_codes);
+                                                        |dynamic_buffer|::release::<u8>(move fn_patch_kinds);
+                                                        |dynamic_buffer|::release::<u64>(move fn_patch_target_blocks);
+                                                        |dynamic_buffer|::release::<u64>(move fn_patch_text_offsets);
+                                                        |dynamic_buffer|::release::<u64>(move fn_block_offsets);
+                                                        |dynamic_buffer|::release::<u64>(move fn_block_ids);
+                                                        |dynamic_buffer|::release::<u8>(move fn_text);
+                                                        StripPerFnEmitBufsOutcome::Failed
+                                                    },
+                                                    |dynamic_buffer|::CreateOutcome::Ok { buffer as fn_calls } ->
+                                                        StripPerFnEmitBufsOutcome::Ok {
+                                                            bufs: StripPerFnEmitBufs {
+                                                                fn_text: move fn_text,
+                                                                fn_block_ids: move fn_block_ids,
+                                                                fn_block_offsets: move fn_block_offsets,
+                                                                fn_patch_text_offsets: move fn_patch_text_offsets,
+                                                                fn_patch_target_blocks: move fn_patch_target_blocks,
+                                                                fn_patch_kinds: move fn_patch_kinds,
+                                                                fn_patch_cond_codes: move fn_patch_cond_codes,
+                                                                fn_flags_dead_after_cache: move fn_flags_dead_after_cache,
+                                                                fn_slot_calls: move fn_slot_calls,
+                                                                fn_call_patch_offsets: move fn_call_patch_offsets,
+                                                                fn_calls: move fn_calls
+                                                            }
+                                                        }
+                                                }
+                                        }
+                                }
+                        }
+                }
+        };
+        outcome
+    }
+}
+
+public machine create_native_strip_worker_scratch(
+    plan: @NativeStripPlan
+) -> NativeStripWorkerScratchOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let selected_shape: |selected_ir|::SelectionShape = |selected_storage|::shape(plan.batch_shape);
+    let empty_edges: [|ipra_pass|::StreamCallEdge; 0] = [];
+    let empty_facts: [|ipra_pass|::StreamFunctionFacts; 0] = [];
+    let outcome: NativeStripWorkerScratchOutcome = match |batch_storage|::alloc_batch(plan.batch_shape) {
+        |batch_storage|::BatchBuffersOutcome::Failed ->
+            NativeStripWorkerScratchOutcome::Failed {
+                failed_stage: STRIP_STAGE_ADMIT,
+                status_code: |abstract_ir|::ADMIT_REFUSAL_CAPACITY
+            },
+        |batch_storage|::BatchBuffersOutcome::Ok { bufs as bt_bufs } ->
+            match |selected_storage|::alloc_selected(selected_shape) {
+                |selected_storage|::SelectedBuffersOutcome::Failed -> {
+                    |batch_storage|::release_batch(move bt_bufs);
+                    NativeStripWorkerScratchOutcome::Failed {
+                        failed_stage: STRIP_STAGE_SELECT,
+                        status_code: |selected_ir|::SELECT_REFUSAL_CAPACITY
+                    }
+                },
+                |selected_storage|::SelectedBuffersOutcome::Ok { bufs as si_bufs } ->
+                    match |bound_storage|::alloc_bound(selected_shape) {
+                        |bound_storage|::BoundBuffersOutcome::Failed -> {
+                            |selected_storage|::release_selected(move si_bufs);
+                            |batch_storage|::release_batch(move bt_bufs);
+                            NativeStripWorkerScratchOutcome::Failed {
+                                failed_stage: STRIP_STAGE_ALLOCATE,
+                                status_code: |bound_ir|::ALLOC_REFUSAL_CAPACITY
+                            }
+                        },
+                        |bound_storage|::BoundBuffersOutcome::Ok { bufs as bf_bufs } ->
+                            match |front_half|::alloc_front_half_buffers() {
+                                |front_half|::FrontHalfBuffersOutcome::Failed -> {
+                                    |bound_storage|::release_bound(move bf_bufs);
+                                    |selected_storage|::release_selected(move si_bufs);
+                                    |batch_storage|::release_batch(move bt_bufs);
+                                    NativeStripWorkerScratchOutcome::Failed {
+                                        failed_stage: STRIP_STAGE_SELECT,
+                                        status_code: |selected_ir|::SELECT_REFUSAL_CAPACITY
+                                    }
+                                },
+                                |front_half|::FrontHalfBuffersOutcome::Ok { buffers as front_bufs } ->
+                                    match |allocate_storage|::alloc_buffers_new() {
+                                        |allocate_storage|::AllocBuffersOutcome::Failed -> {
+                                            |front_half|::release_front_half_buffers(move front_bufs);
+                                            |bound_storage|::release_bound(move bf_bufs);
+                                            |selected_storage|::release_selected(move si_bufs);
+                                            |batch_storage|::release_batch(move bt_bufs);
+                                            NativeStripWorkerScratchOutcome::Failed {
+                                                failed_stage: STRIP_STAGE_ALLOCATE,
+                                                status_code: |bound_ir|::ALLOC_REFUSAL_CAPACITY
+                                            }
+                                        },
+                                        |allocate_storage|::AllocBuffersOutcome::Ok { buffers as alloc_bufs } ->
+                                            match |ipra_pass|::create_stream_ipra_session(false, 1u64, @empty_edges[..], @empty_facts[..]) {
+                                                |ipra_pass|::StreamIpraSessionOutcome::Failed -> {
+                                                    |allocate_storage|::release_alloc_buffers(move alloc_bufs);
+                                                    |front_half|::release_front_half_buffers(move front_bufs);
+                                                    |bound_storage|::release_bound(move bf_bufs);
+                                                    |selected_storage|::release_selected(move si_bufs);
+                                                    |batch_storage|::release_batch(move bt_bufs);
+                                                    NativeStripWorkerScratchOutcome::Failed {
+                                                        failed_stage: STRIP_STAGE_ALLOCATE,
+                                                        status_code: |bound_ir|::ALLOC_REFUSAL_CAPACITY
+                                                    }
+                                                },
+                                                |ipra_pass|::StreamIpraSessionOutcome::Ready { session as ipra_session } ->
+                                                    match |hosted_image|::create_hosted_storage(plan.capture_unwind) {
+                                                        |hosted_image|::HostedStorageOutcome::Failed -> {
+                                                            |ipra_pass|::release_stream_ipra_session(move ipra_session);
+                                                            |allocate_storage|::release_alloc_buffers(move alloc_bufs);
+                                                            |front_half|::release_front_half_buffers(move front_bufs);
+                                                            |bound_storage|::release_bound(move bf_bufs);
+                                                            |selected_storage|::release_selected(move si_bufs);
+                                                            |batch_storage|::release_batch(move bt_bufs);
+                                                            NativeStripWorkerScratchOutcome::Failed {
+                                                                failed_stage: STRIP_STAGE_EMIT,
+                                                                status_code: |stage04_emit|::EMIT_REFUSAL_BUFFER_TOO_SMALL
+                                                            }
+                                                        },
+                                                        |hosted_image|::HostedStorageOutcome::Ok { storage as hosted_storage } ->
+                                                            match alloc_strip_per_fn_emit_bufs() {
+                                                                StripPerFnEmitBufsOutcome::Failed -> {
+                                                                    |hosted_image|::release_hosted_storage(move hosted_storage);
+                                                                    |ipra_pass|::release_stream_ipra_session(move ipra_session);
+                                                                    |allocate_storage|::release_alloc_buffers(move alloc_bufs);
+                                                                    |front_half|::release_front_half_buffers(move front_bufs);
+                                                                    |bound_storage|::release_bound(move bf_bufs);
+                                                                    |selected_storage|::release_selected(move si_bufs);
+                                                                    |batch_storage|::release_batch(move bt_bufs);
+                                                                    NativeStripWorkerScratchOutcome::Failed {
+                                                                        failed_stage: STRIP_STAGE_EMIT,
+                                                                        status_code: |stage04_emit|::EMIT_REFUSAL_BUFFER_TOO_SMALL
+                                                                    }
+                                                                },
+                                                                StripPerFnEmitBufsOutcome::Ok { bufs as emit_bufs } ->
+                                                                    match |vm_pages|::allocate_zeroed::<NativeStripWorkerWorkspace>(1u64) {
+                                                                        |vm_pages|::ZeroedAllocation::Failed -> {
+                                                                            let StripPerFnEmitBufs {
+                                                                                fn_text,
+                                                                                fn_block_ids,
+                                                                                fn_block_offsets,
+                                                                                fn_patch_text_offsets,
+                                                                                fn_patch_target_blocks,
+                                                                                fn_patch_kinds,
+                                                                                fn_patch_cond_codes,
+                                                                                fn_flags_dead_after_cache,
+                                                                                fn_slot_calls,
+                                                                                fn_call_patch_offsets,
+                                                                                fn_calls
+                                                                            } = move emit_bufs;
+                                                                            |dynamic_buffer|::release::<|physical|::PhysicalStackCall>(move fn_calls);
+                                                                            |dynamic_buffer|::release::<u32>(move fn_call_patch_offsets);
+                                                                            |dynamic_buffer|::release::<|imports_and_thunks|::SlotCallSite>(move fn_slot_calls);
+                                                                            |dynamic_buffer|::release::<u8>(move fn_flags_dead_after_cache);
+                                                                            |dynamic_buffer|::release::<u8>(move fn_patch_cond_codes);
+                                                                            |dynamic_buffer|::release::<u8>(move fn_patch_kinds);
+                                                                            |dynamic_buffer|::release::<u64>(move fn_patch_target_blocks);
+                                                                            |dynamic_buffer|::release::<u64>(move fn_patch_text_offsets);
+                                                                            |dynamic_buffer|::release::<u64>(move fn_block_offsets);
+                                                                            |dynamic_buffer|::release::<u64>(move fn_block_ids);
+                                                                            |dynamic_buffer|::release::<u8>(move fn_text);
+                                                                            |hosted_image|::release_hosted_storage(move hosted_storage);
+                                                                            |ipra_pass|::release_stream_ipra_session(move ipra_session);
+                                                                            |allocate_storage|::release_alloc_buffers(move alloc_bufs);
+                                                                            |front_half|::release_front_half_buffers(move front_bufs);
+                                                                            |bound_storage|::release_bound(move bf_bufs);
+                                                                            |selected_storage|::release_selected(move si_bufs);
+                                                                            |batch_storage|::release_batch(move bt_bufs);
+                                                                            NativeStripWorkerScratchOutcome::Failed {
+                                                                                failed_stage: STRIP_STAGE_EMIT,
+                                                                                status_code: |stage04_emit|::EMIT_REFUSAL_BUFFER_TOO_SMALL
+                                                                            }
+                                                                        },
+                                                                        |vm_pages|::ZeroedAllocation::Ready { storage as raw_workspace } -> {
+                                                                            mutable workspace: |vm_pages|::PageBuffer<NativeStripWorkerWorkspace> = move raw_workspace;
+                                                                            let ws_slice: @mutable [NativeStripWorkerWorkspace] = |vm_pages|::as_mut_slice::<NativeStripWorkerWorkspace>(@mutable workspace);
+                                                                            ws_slice[0u64].emit_scratch.psi_vocabulary_marker = plan.psi_vocabulary_marker;
+                                                                            ws_slice[0u64].emit_scratch.psi_fingerprint = plan.psi_fingerprint;
+                                                                            NativeStripWorkerScratchOutcome::Ready {
+                                                                                scratch: NativeStripWorkerScratch {
+                                                                                    workspace: move workspace,
+                                                                                    bt_bufs: move bt_bufs,
+                                                                                    si_bufs: move si_bufs,
+                                                                                    bf_bufs: move bf_bufs,
+                                                                                    front_bufs: move front_bufs,
+                                                                                    alloc_bufs: move alloc_bufs,
+                                                                                    ipra_session: move ipra_session,
+                                                                                    hosted_storage: move hosted_storage,
+                                                                                    emit_bufs: move emit_bufs
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+// =========================================================================
+// Disjoint Per-Function Output Slots & Worker-Local Strip Output Arena
+// =========================================================================
+
+public data CompiledFunctionSlot [copy] {
+    admitted: bool8;
+    failed_stage: u8;
+    status_code: u32;
+    refusal_site: u64;
+    sorted_position: u64;
+    function_index: u64;
+    machine_id: u64;
+    abstract_operations: u64;
+    selected_instructions: u64;
+    allocated_vregs: u64;
+    frame_bytes: u64;
+    argument_count: u64;
+    encoded_instructions: u64;
+    stack_function: |physical|::PhysicalStackFunction;
+    text_start: u64;
+    text_length: u64;
+    call_start: u64;
+    call_count: u64;
+    slot_call_start: u64;
+    slot_call_count: u64;
+    literal_patch_start: u64;
+    literal_patch_count: u64;
+    has_unwind: bool8;
+    unwind_span: |pe_unwind|::PeFunctionUnwindSpan;
+    pcc_witness_start: u64;
+    pcc_witness_length: u64;
+}
+
+public data NativeStripOutputArena [linear] {
+    text_bytes: |dynamic_buffer|::DynamicBuffer<u8>;
+    calls: |dynamic_buffer|::DynamicBuffer<|physical|::PhysicalStackCall>;
+    call_patch_offsets: |dynamic_buffer|::DynamicBuffer<u32>;
+    slot_calls: |dynamic_buffer|::DynamicBuffer<|imports_and_thunks|::SlotCallSite>;
+    literal_patches: |dynamic_buffer|::DynamicBuffer<|code_patches|::LiteralAddressPatch>;
+    unwind_prologues: |dynamic_buffer|::DynamicBuffer<|pe_unwind|::FrameProtocolStep>;
+    unwind_epilogues: |dynamic_buffer|::DynamicBuffer<|pe_unwind|::FrameProtocolStep>;
+    unwind_epilogue_offsets: |dynamic_buffer|::DynamicBuffer<u32>;
+    pcc_witness_bytes: |dynamic_buffer|::DynamicBuffer<u8>;
+}
+
+public data NativeStripOutputArenaOutcome {
+    case Failed;
+    case Ready(arena: NativeStripOutputArena);
+}
+
+public machine release_native_strip_output_arena(
+    arena: NativeStripOutputArena
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let NativeStripOutputArena {
+        text_bytes,
+        calls,
+        call_patch_offsets,
+        slot_calls,
+        literal_patches,
+        unwind_prologues,
+        unwind_epilogues,
+        unwind_epilogue_offsets,
+        pcc_witness_bytes
+    } = move arena;
+    |dynamic_buffer|::release::<u8>(move pcc_witness_bytes);
+    |dynamic_buffer|::release::<u32>(move unwind_epilogue_offsets);
+    |dynamic_buffer|::release::<|pe_unwind|::FrameProtocolStep>(move unwind_epilogues);
+    |dynamic_buffer|::release::<|pe_unwind|::FrameProtocolStep>(move unwind_prologues);
+    |dynamic_buffer|::release::<|code_patches|::LiteralAddressPatch>(move literal_patches);
+    |dynamic_buffer|::release::<|imports_and_thunks|::SlotCallSite>(move slot_calls);
+    |dynamic_buffer|::release::<u32>(move call_patch_offsets);
+    |dynamic_buffer|::release::<|physical|::PhysicalStackCall>(move calls);
+    |dynamic_buffer|::release::<u8>(move text_bytes);
+}
+
+public machine reset_native_strip_output_arena(
+    arena: @mutable NativeStripOutputArena
+)
+    reaches none
+{
+    |dynamic_buffer|::clear::<u8>(@mutable arena.text_bytes);
+    |dynamic_buffer|::clear::<|physical|::PhysicalStackCall>(@mutable arena.calls);
+    |dynamic_buffer|::clear::<u32>(@mutable arena.call_patch_offsets);
+    |dynamic_buffer|::clear::<|imports_and_thunks|::SlotCallSite>(@mutable arena.slot_calls);
+    |dynamic_buffer|::clear::<|code_patches|::LiteralAddressPatch>(@mutable arena.literal_patches);
+    |dynamic_buffer|::clear::<|pe_unwind|::FrameProtocolStep>(@mutable arena.unwind_prologues);
+    |dynamic_buffer|::clear::<|pe_unwind|::FrameProtocolStep>(@mutable arena.unwind_epilogues);
+    |dynamic_buffer|::clear::<u32>(@mutable arena.unwind_epilogue_offsets);
+    |dynamic_buffer|::clear::<u8>(@mutable arena.pcc_witness_bytes);
+}
+
+public machine create_native_strip_output_arena(
+) -> NativeStripOutputArenaOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: NativeStripOutputArenaOutcome = match |dynamic_buffer|::allocate::<u8>(256u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> NativeStripOutputArenaOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as text_bytes } ->
+            match |dynamic_buffer|::allocate::<|physical|::PhysicalStackCall>(16u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u8>(move text_bytes);
+                    NativeStripOutputArenaOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as calls } ->
+                    match |dynamic_buffer|::allocate::<u32>(16u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<|physical|::PhysicalStackCall>(move calls);
+                            |dynamic_buffer|::release::<u8>(move text_bytes);
+                            NativeStripOutputArenaOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as call_patch_offsets } ->
+                            match |dynamic_buffer|::allocate::<|imports_and_thunks|::SlotCallSite>(4u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<u32>(move call_patch_offsets);
+                                    |dynamic_buffer|::release::<|physical|::PhysicalStackCall>(move calls);
+                                    |dynamic_buffer|::release::<u8>(move text_bytes);
+                                    NativeStripOutputArenaOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as slot_calls } ->
+                                    alloc_arena_tail(move text_bytes, move calls, move call_patch_offsets, move slot_calls)
+                            }
+                    }
+            }
+    };
+    outcome
+
+    machine alloc_arena_tail(
+        text_bytes: |dynamic_buffer|::DynamicBuffer<u8>,
+        calls: |dynamic_buffer|::DynamicBuffer<|physical|::PhysicalStackCall>,
+        call_patch_offsets: |dynamic_buffer|::DynamicBuffer<u32>,
+        slot_calls: |dynamic_buffer|::DynamicBuffer<|imports_and_thunks|::SlotCallSite>
+    ) -> NativeStripOutputArenaOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: NativeStripOutputArenaOutcome = match |dynamic_buffer|::allocate::<|code_patches|::LiteralAddressPatch>(4u64) {
+            |dynamic_buffer|::CreateOutcome::Failed -> {
+                |dynamic_buffer|::release::<|imports_and_thunks|::SlotCallSite>(move slot_calls);
+                |dynamic_buffer|::release::<u32>(move call_patch_offsets);
+                |dynamic_buffer|::release::<|physical|::PhysicalStackCall>(move calls);
+                |dynamic_buffer|::release::<u8>(move text_bytes);
+                NativeStripOutputArenaOutcome::Failed
+            },
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as literal_patches } ->
+                match |dynamic_buffer|::allocate::<|pe_unwind|::FrameProtocolStep>(8u64) {
+                    |dynamic_buffer|::CreateOutcome::Failed -> {
+                        |dynamic_buffer|::release::<|code_patches|::LiteralAddressPatch>(move literal_patches);
+                        |dynamic_buffer|::release::<|imports_and_thunks|::SlotCallSite>(move slot_calls);
+                        |dynamic_buffer|::release::<u32>(move call_patch_offsets);
+                        |dynamic_buffer|::release::<|physical|::PhysicalStackCall>(move calls);
+                        |dynamic_buffer|::release::<u8>(move text_bytes);
+                        NativeStripOutputArenaOutcome::Failed
+                    },
+                    |dynamic_buffer|::CreateOutcome::Ok { buffer as unwind_prologues } ->
+                        match |dynamic_buffer|::allocate::<|pe_unwind|::FrameProtocolStep>(8u64) {
+                            |dynamic_buffer|::CreateOutcome::Failed -> {
+                                |dynamic_buffer|::release::<|pe_unwind|::FrameProtocolStep>(move unwind_prologues);
+                                |dynamic_buffer|::release::<|code_patches|::LiteralAddressPatch>(move literal_patches);
+                                |dynamic_buffer|::release::<|imports_and_thunks|::SlotCallSite>(move slot_calls);
+                                |dynamic_buffer|::release::<u32>(move call_patch_offsets);
+                                |dynamic_buffer|::release::<|physical|::PhysicalStackCall>(move calls);
+                                |dynamic_buffer|::release::<u8>(move text_bytes);
+                                NativeStripOutputArenaOutcome::Failed
+                            },
+                            |dynamic_buffer|::CreateOutcome::Ok { buffer as unwind_epilogues } ->
+                                match |dynamic_buffer|::allocate::<u32>(4u64) {
+                                    |dynamic_buffer|::CreateOutcome::Failed -> {
+                                        |dynamic_buffer|::release::<|pe_unwind|::FrameProtocolStep>(move unwind_epilogues);
+                                        |dynamic_buffer|::release::<|pe_unwind|::FrameProtocolStep>(move unwind_prologues);
+                                        |dynamic_buffer|::release::<|code_patches|::LiteralAddressPatch>(move literal_patches);
+                                        |dynamic_buffer|::release::<|imports_and_thunks|::SlotCallSite>(move slot_calls);
+                                        |dynamic_buffer|::release::<u32>(move call_patch_offsets);
+                                        |dynamic_buffer|::release::<|physical|::PhysicalStackCall>(move calls);
+                                        |dynamic_buffer|::release::<u8>(move text_bytes);
+                                        NativeStripOutputArenaOutcome::Failed
+                                    },
+                                    |dynamic_buffer|::CreateOutcome::Ok { buffer as unwind_epilogue_offsets } ->
+                                        match |dynamic_buffer|::allocate::<u8>(256u64) {
+                                            |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                |dynamic_buffer|::release::<u32>(move unwind_epilogue_offsets);
+                                                |dynamic_buffer|::release::<|pe_unwind|::FrameProtocolStep>(move unwind_epilogues);
+                                                |dynamic_buffer|::release::<|pe_unwind|::FrameProtocolStep>(move unwind_prologues);
+                                                |dynamic_buffer|::release::<|code_patches|::LiteralAddressPatch>(move literal_patches);
+                                                |dynamic_buffer|::release::<|imports_and_thunks|::SlotCallSite>(move slot_calls);
+                                                |dynamic_buffer|::release::<u32>(move call_patch_offsets);
+                                                |dynamic_buffer|::release::<|physical|::PhysicalStackCall>(move calls);
+                                                |dynamic_buffer|::release::<u8>(move text_bytes);
+                                                NativeStripOutputArenaOutcome::Failed
+                                            },
+                                            |dynamic_buffer|::CreateOutcome::Ok { buffer as pcc_witness_bytes } ->
+                                                NativeStripOutputArenaOutcome::Ready {
+                                                    arena: NativeStripOutputArena {
+                                                        text_bytes: move text_bytes,
+                                                        calls: move calls,
+                                                        call_patch_offsets: move call_patch_offsets,
+                                                        slot_calls: move slot_calls,
+                                                        literal_patches: move literal_patches,
+                                                        unwind_prologues: move unwind_prologues,
+                                                        unwind_epilogues: move unwind_epilogues,
+                                                        unwind_epilogue_offsets: move unwind_epilogue_offsets,
+                                                        pcc_witness_bytes: move pcc_witness_bytes
+                                                    }
+                                                }
+                                        }
+                                }
+                        }
+                }
+        };
+        outcome
+    }
+}
+
+public data NativeStripTotals [copy] {
+    operations: u64;
+    instructions: u64;
+    registers: u64;
+    frames: u64;
+    arguments: u64;
+    encoded_instructions: u64;
+    text_length: u64;
+}
+
+public data NativeStripResult [copy] {
+    ok: bool8;
+    failed_stage: u8;
+    status_code: u32;
+    refusal_site: u64;
+    compiled_functions: u64;
+    totals: NativeStripTotals;
+}
+
+// =========================================================================
+// Pure Per-Strip Compilation Entrypoint (`compile_native_strip`)
+// =========================================================================
+
+machine deterministic_fn_text_capacity(
+    function_instructions: u64
+) -> u64
+    reaches none
+{
+    let outcome: u64 = match function_instructions > STRIP_MAX_U64 / STRIP_ESTIMATED_BYTES_PER_OP {
+        true -> STRIP_MAX_U64,
+        false -> {
+            let op_bytes: u64 = function_instructions * STRIP_ESTIMATED_BYTES_PER_OP;
+            let fixed_overhead: u64 = STRIP_ESTIMATED_BYTES_PER_FN + STRIP_TEXT_HEADROOM;
+            match op_bytes > STRIP_MAX_U64 - fixed_overhead {
+                true -> STRIP_MAX_U64,
+                false -> op_bytes + fixed_overhead
+            }
+        }
+    };
+    outcome
+}
+
+machine ensure_worker_emit_scratch(
+    emit_bufs: @mutable StripPerFnEmitBufs,
+    fn_text_capacity: u64,
+    function_blocks: u64,
+    direct_calls: u64,
+    external_calls: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match fn_text_capacity == STRIP_MAX_U64 || function_blocks > 9223372036854775807u64 {
+        true -> false,
+        false -> {
+            let branches: u64 = function_blocks * 2u64 + 1u64;
+            |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable emit_bufs.fn_text, fn_text_capacity) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(
+                @mutable emit_bufs.fn_block_ids,
+                function_blocks
+            ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable emit_bufs.fn_block_offsets, function_blocks) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(
+                @mutable emit_bufs.fn_flags_dead_after_cache,
+                function_blocks
+            ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(@mutable emit_bufs.fn_patch_text_offsets, branches) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(
+                @mutable emit_bufs.fn_patch_target_blocks,
+                branches
+            ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable emit_bufs.fn_patch_kinds, branches) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(
+                @mutable emit_bufs.fn_patch_cond_codes,
+                branches
+            ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<|imports_and_thunks|::SlotCallSite>(@mutable emit_bufs.fn_slot_calls, external_calls)
+                && |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable emit_bufs.fn_call_patch_offsets, direct_calls) && |dynamic_buffer|::ensure_len_zeroed_in_place::<|physical|::PhysicalStackCall>(
+                @mutable emit_bufs.fn_calls,
+                direct_calls
+            )
+        }
+    };
+    outcome
+}
+
+machine append_bytes_to_buffer(
+    destination: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    source: @[u8]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let start_offset: u64 = destination.length;
+    let outcome: bool8 = match source.length == 0u64 {
+        true -> true,
+        false ->
+            match source.length > STRIP_MAX_U64 - start_offset {
+                true -> false,
+                false -> {
+                    let target_len: u64 = start_offset + source.length;
+                    match !|dynamic_buffer|::resize_zeroed_in_place::<u8>(destination, target_len) || destination.length != target_len {
+                        true -> false,
+                        false -> {
+                            let dst_slice: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(destination);
+                            _ = |slice_operations|::copy_bytes_range(source, dst_slice, 0u64, start_offset, source.length);
+                            true
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+machine append_calls_loop(
+    dst_calls: @mutable |dynamic_buffer|::DynamicBuffer<|physical|::PhysicalStackCall>,
+    dst_offsets: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+    src_calls: @[|physical|::PhysicalStackCall],
+    src_offsets: @[u32],
+    count: u64,
+    index: u64
+) -> bool8
+    requires index <= count && count <= src_calls.length && count <= src_offsets.length
+    terminates by count - index
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match index < count {
+        false -> true,
+        true ->
+            match |dynamic_buffer|::push_in_place::<|physical|::PhysicalStackCall>(dst_calls, src_calls[index]) && |dynamic_buffer|::push_in_place::<u32>(
+                    dst_offsets,
+                    src_offsets[index]
+                ) {
+                false -> false,
+                true -> append_calls_loop(dst_calls, dst_offsets, src_calls, src_offsets, count, index + 1u64)
+            }
+    };
+    outcome
+}
+
+machine append_slot_calls_loop(
+    dst: @mutable |dynamic_buffer|::DynamicBuffer<|imports_and_thunks|::SlotCallSite>,
+    src: @[|imports_and_thunks|::SlotCallSite],
+    count: u64,
+    index: u64
+) -> bool8
+    requires index <= count && count <= src.length
+    terminates by count - index
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match index < count {
+        false -> true,
+        true ->
+            match |dynamic_buffer|::push_in_place::<|imports_and_thunks|::SlotCallSite>(dst, src[index]) {
+                false -> false,
+                true -> append_slot_calls_loop(dst, src, count, index + 1u64)
+            }
+    };
+    outcome
+}
+
+machine append_literal_patches_loop(
+    dst: @mutable |dynamic_buffer|::DynamicBuffer<|code_patches|::LiteralAddressPatch>,
+    src: @[|code_patches|::LiteralAddressPatch],
+    count: u64,
+    index: u64
+) -> bool8
+    requires index <= count && count <= src.length
+    terminates by count - index
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match index < count {
+        false -> true,
+        true ->
+            match |dynamic_buffer|::push_in_place::<|code_patches|::LiteralAddressPatch>(dst, src[index]) {
+                false -> false,
+                true -> append_literal_patches_loop(dst, src, count, index + 1u64)
+            }
+    };
+    outcome
+}
+
+machine append_frame_steps_loop(
+    dst: @mutable |dynamic_buffer|::DynamicBuffer<|pe_unwind|::FrameProtocolStep>,
+    src: @[|pe_unwind|::FrameProtocolStep],
+    start: u64,
+    count: u64,
+    offset: u64
+) -> bool8
+    requires offset <= count && start <= src.length && count <= src.length - start
+    terminates by count - offset
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match offset < count {
+        false -> true,
+        true ->
+            match |dynamic_buffer|::push_in_place::<|pe_unwind|::FrameProtocolStep>(dst, src[start + offset]) {
+                false -> false,
+                true -> append_frame_steps_loop(dst, src, start, count, offset + 1u64)
+            }
+    };
+    outcome
+}
+
+machine append_u32_range_loop(
+    dst: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+    src: @[u32],
+    start: u64,
+    count: u64,
+    offset: u64
+) -> bool8
+    requires offset <= count && start <= src.length && count <= src.length - start
+    terminates by count - offset
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match offset < count {
+        false -> true,
+        true ->
+            match |dynamic_buffer|::push_in_place::<u32>(dst, src[start + offset]) {
+                false -> false,
+                true -> append_u32_range_loop(dst, src, start, count, offset + 1u64)
+            }
+    };
+    outcome
+}
+
+machine compile_single_strip_function(
+    plan: @NativeStripPlan,
+    literal_bytes: @[u8],
+    input: @|abstract_ir|::AdmittedNativeInputProgram,
+    import_entries: @[|publication|::ExternalImportEntry],
+    import_names: @[u8],
+    import_params: @[u8],
+    admitted_types: @[u8],
+    admitted_bindings: @[|abstract_ir|::ScalarBinding],
+    admitted_arguments: @[u32],
+    admitted_evidence_index: @[u32],
+    admitted_evidence_rows: @[|abstract_ir|::IntegerEvidence],
+    admitted_functions: @[|abstract_ir|::AdmittedFunctionInput],
+    admitted_blocks: @[|abstract_ir|::AdmittedBlockInput],
+    admitted_operations: @[|abstract_ir|::AdmittedOpInput],
+    scratch: @mutable NativeStripWorkerScratch,
+    sorted_position: u64,
+    out_arena: @mutable NativeStripOutputArena
+) -> CompiledFunctionSlot
+    requires sorted_position < plan.function_count
+        && admitted_functions.length <= STRIP_SLICE_U32_LIMIT
+        && admitted_blocks.length <= STRIP_SLICE_U32_LIMIT
+        && admitted_operations.length <= STRIP_SLICE_U32_LIMIT
+        && admitted_bindings.length <= STRIP_SLICE_U32_LIMIT
+        && admitted_arguments.length <= STRIP_SLICE_U32_LIMIT
+        && admitted_evidence_index.length <= STRIP_SLICE_U32_LIMIT
+        && admitted_evidence_rows.length <= STRIP_SLICE_U32_LIMIT
+    reaches |virtual_memory|::OsPageMemory
+{
+    let sorted_ids: @[u64] = |dynamic_buffer|::as_slice::<u64>(@plan.sorted_machine_ids);
+    let sorted_indices: @[u32] = |dynamic_buffer|::as_slice::<u32>(@plan.sorted_function_indices);
+    let outcome: CompiledFunctionSlot = match sorted_position >= sorted_ids.length || sorted_position >= sorted_indices.length {
+        true ->
+            CompiledFunctionSlot {
+                admitted: false,
+                failed_stage: STRIP_STAGE_ADMIT,
+                status_code: |abstract_ir|::ADMIT_REFUSAL_INVALID_SPAN,
+                refusal_site: sorted_position,
+                sorted_position: sorted_position,
+                ..
+            },
+        false -> {
+            let expected_machine_id: u64 = sorted_ids[sorted_position];
+            let target_function_index: u64 = sorted_indices[sorted_position] as u64;
+            let ws_slice: @mutable [NativeStripWorkerWorkspace] = |vm_pages|::as_mut_slice::<NativeStripWorkerWorkspace>(@mutable scratch.workspace);
+            match ws_slice.length < 1u64 {
+                true ->
+                    CompiledFunctionSlot {
+                        admitted: false,
+                        failed_stage: STRIP_STAGE_EMIT,
+                        status_code: |stage04_emit|::EMIT_REFUSAL_BUFFER_TOO_SMALL,
+                        refusal_site: sorted_position,
+                        sorted_position: sorted_position,
+                        function_index: target_function_index,
+                        machine_id: expected_machine_id,
+                        ..
+                    },
+                false ->
+                    compile_single_strip_function_with_workspace(
+                        plan,
+                        sorted_ids,
+                        sorted_indices,
+                        expected_machine_id,
+                        target_function_index,
+                        sorted_position,
+                        literal_bytes,
+                        input,
+                        import_entries,
+                        import_names,
+                        import_params,
+                        admitted_types,
+                        admitted_bindings,
+                        admitted_arguments,
+                        admitted_evidence_index,
+                        admitted_evidence_rows,
+                        admitted_functions,
+                        admitted_blocks,
+                        admitted_operations,
+                        @mutable ws_slice[0u64],
+                        @mutable scratch.bt_bufs,
+                        @mutable scratch.si_bufs,
+                        @mutable scratch.bf_bufs,
+                        @mutable scratch.front_bufs,
+                        @mutable scratch.alloc_bufs,
+                        @mutable scratch.ipra_session,
+                        @mutable scratch.hosted_storage,
+                        @mutable scratch.emit_bufs,
+                        out_arena
+                    )
+            }
+        }
+    };
+    outcome
+}
+
+machine compile_single_strip_function_with_workspace(
+    plan: @NativeStripPlan,
+    sorted_ids: @[u64],
+    sorted_indices: @[u32],
+    expected_machine_id: u64,
+    target_function_index: u64,
+    sorted_position: u64,
+    literal_bytes: @[u8],
+    input: @|abstract_ir|::AdmittedNativeInputProgram,
+    import_entries: @[|publication|::ExternalImportEntry],
+    import_names: @[u8],
+    import_params: @[u8],
+    admitted_types: @[u8],
+    admitted_bindings: @[|abstract_ir|::ScalarBinding],
+    admitted_arguments: @[u32],
+    admitted_evidence_index: @[u32],
+    admitted_evidence_rows: @[|abstract_ir|::IntegerEvidence],
+    admitted_functions: @[|abstract_ir|::AdmittedFunctionInput],
+    admitted_blocks: @[|abstract_ir|::AdmittedBlockInput],
+    admitted_operations: @[|abstract_ir|::AdmittedOpInput],
+    ws: @mutable NativeStripWorkerWorkspace,
+    bt_bufs: @mutable |batch_storage|::BatchBuffers,
+    si_bufs: @mutable |selected_storage|::SelectedBuffers,
+    bf_bufs: @mutable |bound_storage|::BoundBuffers,
+    front_bufs: @mutable |front_half|::FrontHalfBuffers,
+    alloc_bufs: @mutable |allocate_storage|::AllocBuffers,
+    ipra_session: @mutable |ipra_pass|::StreamIpraSession,
+    hosted_storage: @mutable |hosted_image|::HostedStorage,
+    emit_bufs: @mutable StripPerFnEmitBufs,
+    out_arena: @mutable NativeStripOutputArena
+) -> CompiledFunctionSlot
+    requires sorted_position < plan.function_count
+        && admitted_functions.length <= STRIP_SLICE_U32_LIMIT
+        && admitted_blocks.length <= STRIP_SLICE_U32_LIMIT
+        && admitted_operations.length <= STRIP_SLICE_U32_LIMIT
+        && admitted_bindings.length <= STRIP_SLICE_U32_LIMIT
+        && admitted_arguments.length <= STRIP_SLICE_U32_LIMIT
+        && admitted_evidence_index.length <= STRIP_SLICE_U32_LIMIT
+        && admitted_evidence_rows.length <= STRIP_SLICE_U32_LIMIT
+    reaches |virtual_memory|::OsPageMemory
+{
+    let carriers: @mutable [|selected_ir|::ParameterCarrier] = |dynamic_buffer|::as_mut_slice::<|selected_ir|::ParameterCarrier>(@mutable si_bufs.carriers);
+    let si_functions: @mutable [|selected_ir|::SelectedFunctionEntry] = |dynamic_buffer|::as_mut_slice::<|selected_ir|::SelectedFunctionEntry>(@mutable si_bufs.functions);
+    let si_blocks: @mutable [|selected_ir|::SelectedBlockEntry] = |dynamic_buffer|::as_mut_slice::<|selected_ir|::SelectedBlockEntry>(@mutable si_bufs.blocks);
+    let si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry] = |dynamic_buffer|::as_mut_slice::<|selected_ir|::SelectedInstructionEntry>(@mutable si_bufs.instructions);
+    let si_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry] = |dynamic_buffer|::as_mut_slice::<|selected_ir|::SelectedTerminatorEntry>(@mutable si_bufs.terminators);
+    let si_trapping: @mutable [|selected_ir|::TrappingInteger] = |dynamic_buffer|::as_mut_slice::<|selected_ir|::TrappingInteger>(@mutable si_bufs.trapping);
+    let si_arg_vregs: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable si_bufs.arguments);
+    let si_arg_param_bits: @mutable [u16] = |dynamic_buffer|::as_mut_slice::<u16>(@mutable si_bufs.widths);
+    let bf_functions: @mutable [|bound_ir|::BoundFunctionEntry] = |dynamic_buffer|::as_mut_slice::<|bound_ir|::BoundFunctionEntry>(@mutable bf_bufs.functions);
+    let bf_parameter_moves: @mutable [|bound_ir|::ParameterMove] = |dynamic_buffer|::as_mut_slice::<|bound_ir|::ParameterMove>(@mutable bf_bufs.parameter_moves);
+    let bf_blocks: @mutable [|bound_ir|::BoundBlockEntry] = |dynamic_buffer|::as_mut_slice::<|bound_ir|::BoundBlockEntry>(@mutable bf_bufs.blocks);
+    let bf_instructions: @mutable [|bound_ir|::BoundInstructionEntry] = |dynamic_buffer|::as_mut_slice::<|bound_ir|::BoundInstructionEntry>(@mutable bf_bufs.instructions);
+    let bf_terminators: @mutable [|bound_ir|::BoundTerminatorEntry] = |dynamic_buffer|::as_mut_slice::<|bound_ir|::BoundTerminatorEntry>(@mutable bf_bufs.terminators);
+    let bf_trapping: @mutable [|bound_ir|::TrappingInteger] = |dynamic_buffer|::as_mut_slice::<|bound_ir|::TrappingInteger>(@mutable bf_bufs.trapping);
+    let bf_arg_rows: @mutable [|bound_ir|::CallArgument] = |dynamic_buffer|::as_mut_slice::<|bound_ir|::CallArgument>(@mutable bf_bufs.arguments);
+
+    let front: |front_half|::FrontHalfPipelineResult = |front_half|::run_streamed_function_with_buffers(
+        literal_bytes,
+        carriers,
+        input,
+        admitted_types,
+        admitted_bindings,
+        admitted_arguments,
+        admitted_evidence_index,
+        admitted_evidence_rows,
+        admitted_functions,
+        admitted_blocks,
+        admitted_operations,
+        target_function_index,
+        sorted_ids,
+        sorted_indices,
+        plan.selections,
+        @mutable ws.abstract_batch,
+        |dynamic_buffer|::as_mut_slice::<|abstract_ir|::AbstractFunctionEntry>(@mutable bt_bufs.functions),
+        |dynamic_buffer|::as_mut_slice::<|abstract_ir|::AbstractBlockEntry>(@mutable bt_bufs.blocks),
+        |dynamic_buffer|::as_mut_slice::<|abstract_ir|::AbstractTerminatorEntry>(@mutable bt_bufs.terminators),
+        |dynamic_buffer|::as_mut_slice::<|abstract_ir|::AbstractOperationEntry>(@mutable bt_bufs.operations),
+        |dynamic_buffer|::as_mut_slice::<u32>(@mutable bt_bufs.arguments),
+        |dynamic_buffer|::as_mut_slice::<|abstract_ir|::ScalarBinding>(@mutable bt_bufs.bindings),
+        |dynamic_buffer|::as_mut_slice::<|proof|::AcceptedObligationFactRecord>(@mutable bt_bufs.facts),
+        |dynamic_buffer|::as_mut_slice::<u8>(@mutable bt_bufs.scalar_type_bytes),
+        @mutable ws.selected_program,
+        si_functions,
+        si_blocks,
+        si_instructions,
+        si_terminators,
+        si_trapping,
+        si_arg_vregs,
+        si_arg_param_bits,
+        @mutable ws.front_half,
+        front_bufs
+    );
+    let outcome: CompiledFunctionSlot = match !front.admitted {
+        true ->
+            CompiledFunctionSlot {
+                admitted: false,
+                failed_stage: front.failed_stage,
+                status_code: front.status_code,
+                refusal_site: front.refusal_site,
+                sorted_position: sorted_position,
+                function_index: target_function_index,
+                machine_id: expected_machine_id,
+                abstract_operations: front.abstract_operation_count,
+                selected_instructions: front.selected_instruction_count,
+                ..
+            },
+        false -> {
+            let alloc_status: u32 = |allocate_storage|::allocate_streamed_function_with_buffers(
+                ws.abstract_batch.function_count,
+                @carriers[..],
+                @ws.selected_program,
+                si_functions,
+                si_blocks,
+                si_instructions,
+                si_terminators,
+                si_trapping,
+                si_arg_vregs,
+                si_arg_param_bits,
+                plan.abi,
+                @mutable ws.bound_program,
+                bf_functions,
+                bf_parameter_moves,
+                bf_blocks,
+                bf_instructions,
+                bf_terminators,
+                bf_trapping,
+                bf_arg_rows,
+                @mutable ws.allocation,
+                alloc_bufs,
+                ipra_session,
+                |ipra_pass|::empty_stream_wave_entry()
+            );
+            match alloc_status != |bound_ir|::ALLOC_OK || !ws.bound_program.admitted || ws.bound_program.function_count != 1u64 {
+                true ->
+                    CompiledFunctionSlot {
+                        admitted: false,
+                        failed_stage: STRIP_STAGE_ALLOCATE,
+                        status_code: match alloc_status == |bound_ir|::ALLOC_OK {
+                            true -> |bound_ir|::ALLOC_REFUSAL_INVALID_SPAN,
+                            false -> alloc_status
+                        },
+                        refusal_site: ws.bound_program.refusal_site,
+                        sorted_position: sorted_position,
+                        function_index: target_function_index,
+                        machine_id: expected_machine_id,
+                        abstract_operations: front.abstract_operation_count,
+                        selected_instructions: front.selected_instruction_count,
+                        ..
+                    },
+                false -> {
+                    let fn_text_cap: u64 = deterministic_fn_text_capacity(ws.bound_program.instruction_count);
+                    let scratch_ready: bool8 = ensure_worker_emit_scratch(
+                        emit_bufs,
+                        fn_text_cap,
+                        ws.bound_program.block_count,
+                        ws.bound_program.direct_calls,
+                        ws.bound_program.external_calls
+                    );
+                    match !scratch_ready || fn_text_cap > emit_bufs.fn_text.length {
+                        true ->
+                            CompiledFunctionSlot {
+                                admitted: false,
+                                failed_stage: STRIP_STAGE_EMIT,
+                                status_code: |stage04_emit|::EMIT_REFUSAL_BUFFER_TOO_SMALL,
+                                refusal_site: sorted_position,
+                                sorted_position: sorted_position,
+                                function_index: target_function_index,
+                                machine_id: expected_machine_id,
+                                abstract_operations: front.abstract_operation_count,
+                                selected_instructions: front.selected_instruction_count,
+                                ..
+                            },
+                        false -> {
+                            ws.emit_scratch.psi_vocabulary_marker = plan.psi_vocabulary_marker;
+                            ws.emit_scratch.psi_fingerprint = plan.psi_fingerprint;
+                            mutable single_fn_row: [|physical|::PhysicalStackFunction; 1];
+                            mutable single_fn_offset: [u32; 1] = [0u32];
+                            mutable single_node: [|demand|::VisitNode; 1];
+                            mutable single_stack: [|demand|::DfsFrame; 1];
+                            mutable single_path: [u64; 1] = [0u64];
+                            mutable single_contributor: [u64; 1] = [0u64];
+                            mutable dummy_image: [u8; 1] = [0u8];
+                            let fn_text_all: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable emit_bufs.fn_text);
+                            let emitted: |stage04_emit|::EmittedNativeImage = |stage04_emit|::emit_streamed_function_with_storage(
+                                hosted_storage,
+                                @mutable fn_text_all[..fn_text_cap],
+                                @ws.bound_program,
+                                import_entries,
+                                import_names,
+                                import_params,
+                                bf_functions,
+                                bf_parameter_moves,
+                                bf_blocks,
+                                bf_instructions,
+                                bf_terminators,
+                                bf_trapping,
+                                bf_arg_rows,
+                                plan.selected_profile,
+                                plan.selections,
+                                @mutable ws.emit_scratch,
+                                @mutable single_fn_row[..],
+                                @mutable single_fn_offset[..],
+                                |dynamic_buffer|::as_mut_slice::<|imports_and_thunks|::SlotCallSite>(@mutable emit_bufs.fn_slot_calls),
+                                |dynamic_buffer|::as_mut_slice::<u32>(@mutable emit_bufs.fn_call_patch_offsets),
+                                |dynamic_buffer|::as_mut_slice::<|physical|::PhysicalStackCall>(@mutable emit_bufs.fn_calls),
+                                @mutable single_node[..],
+                                @mutable single_stack[..],
+                                @mutable single_path[..],
+                                @mutable single_contributor[..],
+                                |dynamic_buffer|::as_mut_slice::<u64>(@mutable emit_bufs.fn_block_ids),
+                                |dynamic_buffer|::as_mut_slice::<u64>(@mutable emit_bufs.fn_block_offsets),
+                                |dynamic_buffer|::as_mut_slice::<u64>(@mutable emit_bufs.fn_patch_text_offsets),
+                                |dynamic_buffer|::as_mut_slice::<u64>(@mutable emit_bufs.fn_patch_target_blocks),
+                                |dynamic_buffer|::as_mut_slice::<u8>(@mutable emit_bufs.fn_patch_kinds),
+                                |dynamic_buffer|::as_mut_slice::<u8>(@mutable emit_bufs.fn_patch_cond_codes),
+                                |dynamic_buffer|::as_mut_slice::<u8>(@mutable emit_bufs.fn_flags_dead_after_cache),
+                                @mutable dummy_image[..],
+                                0u64,
+                                1u64
+                            );
+                            let fn_text_len: u64 = emitted.text_byte_length;
+                            let emitted_ok: bool8 = emitted.admitted && emitted.status == |stage04_emit|::EMIT_OK && fn_text_len > 0u64 && fn_text_len <= fn_text_cap
+                                && single_fn_row[0u64].machine_id == expected_machine_id && single_fn_offset[0u64] == 0u32;
+                            match !emitted_ok {
+                                true ->
+                                    CompiledFunctionSlot {
+                                        admitted: false,
+                                        failed_stage: STRIP_STAGE_EMIT,
+                                        status_code: match emitted.status == |stage04_emit|::EMIT_OK {
+                                            true -> |stage04_emit|::EMIT_REFUSAL_CODE_ENCODING,
+                                            false -> emitted.status
+                                        },
+                                        refusal_site: emitted.refusal_site,
+                                        sorted_position: sorted_position,
+                                        function_index: target_function_index,
+                                        machine_id: expected_machine_id,
+                                        abstract_operations: front.abstract_operation_count,
+                                        selected_instructions: front.selected_instruction_count,
+                                        ..
+                                    },
+                                false -> {
+                                    let pcc_sealed: bool8 = |pcc_witness|::pcc_finalize_image(@mutable hosted_storage.pcc, @fn_text_all[..fn_text_len]);
+                                    let pcc_bytes: @[u8] = |hosted_image|::hosted_storage_pcc_witness(hosted_storage);
+                                    let call_count: u64 = ws.emit_scratch.call_patch_count;
+                                    let slot_call_count: u64 = ws.emit_scratch.slot_call_count;
+                                    let lit_slice: @[|code_patches|::LiteralAddressPatch] = |dynamic_buffer|::as_slice::<|code_patches|::LiteralAddressPatch>(@hosted_storage.literal_patches);
+                                    let lit_count: u64 = lit_slice.length;
+                                    let src_calls: @[|physical|::PhysicalStackCall] = |dynamic_buffer|::as_slice::<|physical|::PhysicalStackCall>(@emit_bufs.fn_calls);
+                                    let src_call_offs: @[u32] = |dynamic_buffer|::as_slice::<u32>(@emit_bufs.fn_call_patch_offsets);
+                                    let src_slot_calls: @[|imports_and_thunks|::SlotCallSite] = |dynamic_buffer|::as_slice::<|imports_and_thunks|::SlotCallSite>(@emit_bufs.fn_slot_calls);
+
+                                    let text_start: u64 = out_arena.text_bytes.length;
+                                    let call_start: u64 = out_arena.calls.length;
+                                    let slot_call_start: u64 = out_arena.slot_calls.length;
+                                    let literal_patch_start: u64 = out_arena.literal_patches.length;
+                                    let pcc_start: u64 = out_arena.pcc_witness_bytes.length;
+
+                                    let copied_core: bool8 = pcc_sealed && pcc_bytes.length > 0u64 && call_count <= src_calls.length && call_count <= src_call_offs.length
+                                        && slot_call_count <= src_slot_calls.length && append_bytes_to_buffer(
+                                        @mutable out_arena.text_bytes,
+                                        @fn_text_all[..fn_text_len]
+                                    ) && append_calls_loop(
+                                        @mutable out_arena.calls,
+                                        @mutable out_arena.call_patch_offsets,
+                                        src_calls,
+                                        src_call_offs,
+                                        call_count,
+                                        0u64
+                                    ) && append_slot_calls_loop(@mutable out_arena.slot_calls, src_slot_calls, slot_call_count, 0u64) && append_literal_patches_loop(
+                                        @mutable out_arena.literal_patches,
+                                        lit_slice,
+                                        lit_count,
+                                        0u64
+                                    ) && append_bytes_to_buffer(@mutable out_arena.pcc_witness_bytes, pcc_bytes);
+
+                                    let unwind_spans: @[|pe_unwind|::PeFunctionUnwindSpan] = |dynamic_buffer|::as_slice::<|pe_unwind|::PeFunctionUnwindSpan>(@hosted_storage.spans);
+                                    let has_unwind: bool8 = plan.capture_unwind && unwind_spans.length >= 1u64;
+                                    let pro_start_out: u64 = out_arena.unwind_prologues.length;
+                                    let epi_start_out: u64 = out_arena.unwind_epilogues.length;
+                                    let off_start_out: u64 = out_arena.unwind_epilogue_offsets.length;
+                                    mutable stored_span: |pe_unwind|::PeFunctionUnwindSpan = |pe_unwind|::PeFunctionUnwindSpan { .. };
+                                    let unwind_ok: bool8 = match !copied_core {
+                                        true -> false,
+                                        false ->
+                                            match !has_unwind {
+                                                true -> !plan.capture_unwind,
+                                                false -> {
+                                                    let raw_span: |pe_unwind|::PeFunctionUnwindSpan = unwind_spans[0u64];
+                                                    let src_pro: @[|pe_unwind|::FrameProtocolStep] = |dynamic_buffer|::as_slice::<|pe_unwind|::FrameProtocolStep>(@hosted_storage.prologues);
+                                                    let src_epi: @[|pe_unwind|::FrameProtocolStep] = |dynamic_buffer|::as_slice::<|pe_unwind|::FrameProtocolStep>(@hosted_storage.epilogues);
+                                                    let src_off: @[u32] = |dynamic_buffer|::as_slice::<u32>(@hosted_storage.offsets);
+                                                    let span_bounds_ok: bool8 = raw_span.prologue_start <= src_pro.length && raw_span.prologue_len <= src_pro.length - raw_span.prologue_start
+                                                        && raw_span.epilogue_start <= src_epi.length && raw_span.epilogue_len <= src_epi.length - raw_span.epilogue_start
+                                                        && raw_span.epilogue_offsets_start <= src_off.length && raw_span.epilogue_offsets_len <= src_off.length - raw_span.epilogue_offsets_start;
+                                                    match span_bounds_ok {
+                                                        false -> false,
+                                                        true -> {
+                                                            stored_span = |pe_unwind|::PeFunctionUnwindSpan {
+                                                                begin_text_offset: raw_span.begin_text_offset,
+                                                                end_text_offset: raw_span.end_text_offset,
+                                                                prologue_start: pro_start_out,
+                                                                prologue_len: raw_span.prologue_len,
+                                                                epilogue_start: epi_start_out,
+                                                                epilogue_len: raw_span.epilogue_len,
+                                                                epilogue_offsets_start: off_start_out,
+                                                                epilogue_offsets_len: raw_span.epilogue_offsets_len
+                                                            };
+                                                            append_frame_steps_loop(
+                                                                @mutable out_arena.unwind_prologues,
+                                                                src_pro,
+                                                                raw_span.prologue_start,
+                                                                raw_span.prologue_len,
+                                                                0u64
+                                                            ) && append_frame_steps_loop(
+                                                                @mutable out_arena.unwind_epilogues,
+                                                                src_epi,
+                                                                raw_span.epilogue_start,
+                                                                raw_span.epilogue_len,
+                                                                0u64
+                                                            ) && append_u32_range_loop(
+                                                                @mutable out_arena.unwind_epilogue_offsets,
+                                                                src_off,
+                                                                raw_span.epilogue_offsets_start,
+                                                                raw_span.epilogue_offsets_len,
+                                                                0u64
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                    };
+                                    match !unwind_ok {
+                                        true ->
+                                            CompiledFunctionSlot {
+                                                admitted: false,
+                                                failed_stage: STRIP_STAGE_EMIT,
+                                                status_code: |stage04_emit|::EMIT_REFUSAL_BUFFER_TOO_SMALL,
+                                                refusal_site: sorted_position,
+                                                sorted_position: sorted_position,
+                                                function_index: target_function_index,
+                                                machine_id: expected_machine_id,
+                                                abstract_operations: front.abstract_operation_count,
+                                                selected_instructions: front.selected_instruction_count,
+                                                ..
+                                            },
+                                        false ->
+                                            CompiledFunctionSlot {
+                                                admitted: true,
+                                                failed_stage: STRIP_STAGE_NONE,
+                                                status_code: |stage04_emit|::EMIT_OK,
+                                                refusal_site: 0u64,
+                                                sorted_position: sorted_position,
+                                                function_index: target_function_index,
+                                                machine_id: expected_machine_id,
+                                                abstract_operations: front.abstract_operation_count,
+                                                selected_instructions: front.selected_instruction_count,
+                                                allocated_vregs: ws.bound_program.allocated_vreg_count,
+                                                frame_bytes: ws.bound_program.total_frame_bytes,
+                                                argument_count: ws.bound_program.arguments.count,
+                                                encoded_instructions: emitted.encoded_instruction_count,
+                                                stack_function: single_fn_row[0u64],
+                                                text_start: text_start,
+                                                text_length: fn_text_len,
+                                                call_start: call_start,
+                                                call_count: call_count,
+                                                slot_call_start: slot_call_start,
+                                                slot_call_count: slot_call_count,
+                                                literal_patch_start: literal_patch_start,
+                                                literal_patch_count: lit_count,
+                                                has_unwind: has_unwind,
+                                                unwind_span: stored_span,
+                                                pcc_witness_start: pcc_start,
+                                                pcc_witness_length: pcc_bytes.length
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Pure freestanding per-strip entrypoint: compiles functions at sorted
+// `machine_id` positions `[first_fn, end_fn)` using only read-only admitted
+// inputs and worker-local scratch, writing each function's POD descriptor into
+// the disjoint `out_slots[0..(end_fn - first_fn)]` slice and variable-length
+// payloads into `out_arena`.
+public machine compile_native_strip(
+    plan: @NativeStripPlan,
+    literal_bytes: @[u8],
+    input: @|abstract_ir|::AdmittedNativeInputProgram,
+    import_entries: @[|publication|::ExternalImportEntry],
+    import_names: @[u8],
+    import_params: @[u8],
+    admitted_types: @[u8],
+    admitted_bindings: @[|abstract_ir|::ScalarBinding],
+    admitted_arguments: @[u32],
+    admitted_evidence_index: @[u32],
+    admitted_evidence_rows: @[|abstract_ir|::IntegerEvidence],
+    admitted_functions: @[|abstract_ir|::AdmittedFunctionInput],
+    admitted_blocks: @[|abstract_ir|::AdmittedBlockInput],
+    admitted_operations: @[|abstract_ir|::AdmittedOpInput],
+    scratch: @mutable NativeStripWorkerScratch,
+    first_fn: u64,
+    end_fn: u64,
+    out_slots: @mutable [CompiledFunctionSlot],
+    out_arena: @mutable NativeStripOutputArena
+) -> NativeStripResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    reset_native_strip_output_arena(out_arena);
+    let outcome: NativeStripResult = match {
+        first_fn > end_fn || end_fn > plan.function_count || end_fn - first_fn > out_slots.length ->
+            NativeStripResult {
+                ok: false,
+                failed_stage: STRIP_STAGE_ADMIT,
+                status_code: |abstract_ir|::ADMIT_REFUSAL_INVALID_SPAN,
+                refusal_site: first_fn,
+                compiled_functions: 0u64,
+                totals: NativeStripTotals { .. }
+            },
+        admitted_functions.length > STRIP_SLICE_U32_LIMIT || admitted_blocks.length > STRIP_SLICE_U32_LIMIT || admitted_operations.length > STRIP_SLICE_U32_LIMIT || admitted_bindings.length > STRIP_SLICE_U32_LIMIT || admitted_arguments.length > STRIP_SLICE_U32_LIMIT || admitted_evidence_index.length > STRIP_SLICE_U32_LIMIT || admitted_evidence_rows.length > STRIP_SLICE_U32_LIMIT ->
+            NativeStripResult {
+                ok: false,
+                failed_stage: STRIP_STAGE_ADMIT,
+                status_code: |abstract_ir|::ADMIT_REFUSAL_CAPACITY,
+                refusal_site: first_fn,
+                compiled_functions: 0u64,
+                totals: NativeStripTotals { .. }
+            },
+        _ ->
+            compile_range_loop(
+                plan,
+                literal_bytes,
+                input,
+                import_entries,
+                import_names,
+                import_params,
+                admitted_types,
+                admitted_bindings,
+                admitted_arguments,
+                admitted_evidence_index,
+                admitted_evidence_rows,
+                admitted_functions,
+                admitted_blocks,
+                admitted_operations,
+                scratch,
+                first_fn,
+                0u64,
+                end_fn - first_fn,
+                out_slots,
+                out_arena,
+                NativeStripTotals { .. }
+            )
+    };
+    outcome
+
+    machine compile_range_loop(
+        plan: @NativeStripPlan,
+        literal_bytes: @[u8],
+        input: @|abstract_ir|::AdmittedNativeInputProgram,
+        import_entries: @[|publication|::ExternalImportEntry],
+        import_names: @[u8],
+        import_params: @[u8],
+        admitted_types: @[u8],
+        admitted_bindings: @[|abstract_ir|::ScalarBinding],
+        admitted_arguments: @[u32],
+        admitted_evidence_index: @[u32],
+        admitted_evidence_rows: @[|abstract_ir|::IntegerEvidence],
+        admitted_functions: @[|abstract_ir|::AdmittedFunctionInput],
+        admitted_blocks: @[|abstract_ir|::AdmittedBlockInput],
+        admitted_operations: @[|abstract_ir|::AdmittedOpInput],
+        scratch: @mutable NativeStripWorkerScratch,
+        base_fn: u64,
+        offset: u64,
+        count: u64,
+        slots: @mutable [CompiledFunctionSlot],
+        arena: @mutable NativeStripOutputArena,
+        totals: NativeStripTotals
+    ) -> NativeStripResult
+        requires offset <= count
+            && count <= slots.length
+            && base_fn <= plan.function_count
+            && count <= plan.function_count - base_fn
+            && admitted_functions.length <= STRIP_SLICE_U32_LIMIT
+            && admitted_blocks.length <= STRIP_SLICE_U32_LIMIT
+            && admitted_operations.length <= STRIP_SLICE_U32_LIMIT
+            && admitted_bindings.length <= STRIP_SLICE_U32_LIMIT
+            && admitted_arguments.length <= STRIP_SLICE_U32_LIMIT
+            && admitted_evidence_index.length <= STRIP_SLICE_U32_LIMIT
+            && admitted_evidence_rows.length <= STRIP_SLICE_U32_LIMIT
+        terminates by count - offset
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let result: NativeStripResult = match offset >= count {
+            true ->
+                NativeStripResult {
+                    ok: true,
+                    failed_stage: STRIP_STAGE_NONE,
+                    status_code: |stage04_emit|::EMIT_OK,
+                    refusal_site: 0u64,
+                    compiled_functions: count,
+                    totals: totals
+                },
+            false -> {
+                let compiled_slot: CompiledFunctionSlot = compile_single_strip_function(
+                    plan,
+                    literal_bytes,
+                    input,
+                    import_entries,
+                    import_names,
+                    import_params,
+                    admitted_types,
+                    admitted_bindings,
+                    admitted_arguments,
+                    admitted_evidence_index,
+                    admitted_evidence_rows,
+                    admitted_functions,
+                    admitted_blocks,
+                    admitted_operations,
+                    scratch,
+                    base_fn + offset,
+                    arena
+                );
+                slots[offset] = compiled_slot;
+                let next_totals: NativeStripTotals = NativeStripTotals {
+                    operations: totals.operations +| compiled_slot.abstract_operations,
+                    instructions: totals.instructions +| compiled_slot.selected_instructions,
+                    registers: totals.registers +| compiled_slot.allocated_vregs,
+                    frames: totals.frames +| compiled_slot.frame_bytes,
+                    arguments: totals.arguments +| compiled_slot.argument_count,
+                    encoded_instructions: totals.encoded_instructions +| compiled_slot.encoded_instructions,
+                    text_length: totals.text_length +| compiled_slot.text_length
+                };
+                match !compiled_slot.admitted {
+                    true ->
+                        NativeStripResult {
+                            ok: false,
+                            failed_stage: compiled_slot.failed_stage,
+                            status_code: compiled_slot.status_code,
+                            refusal_site: compiled_slot.refusal_site,
+                            compiled_functions: offset,
+                            totals: next_totals
+                        },
+                    false ->
+                        compile_range_loop(
+                            plan,
+                            literal_bytes,
+                            input,
+                            import_entries,
+                            import_names,
+                            import_params,
+                            admitted_types,
+                            admitted_bindings,
+                            admitted_arguments,
+                            admitted_evidence_index,
+                            admitted_evidence_rows,
+                            admitted_functions,
+                            admitted_blocks,
+                            admitted_operations,
+                            scratch,
+                            base_fn,
+                            offset + 1u64,
+                            count,
+                            slots,
+                            arena,
+                            next_totals
+                        )
+                }
+            }
+        };
+        result
+    }
+}
+
+// =========================================================================
+// Deterministic Ascending `machine_id` Strip Merger
+// =========================================================================
+
+public data NativeStripMerger [linear] {
+    emit_link: EmitLinkBufs;
+    unwind_tables: |hosted_image|::HostedUnwindTables;
+    pcc_spans: |dynamic_buffer|::DynamicBuffer<|witness|::OpSpan>;
+    pcc_homes: |dynamic_buffer|::DynamicBuffer<|witness|::HomeEntry>;
+    pcc_obligations: |dynamic_buffer|::DynamicBuffer<|witness|::ObligationEntry>;
+    expected_functions: u64;
+    merged_functions: u64;
+    call_patch_count: u64;
+    slot_call_count: u64;
+    totals: NativeStripTotals;
+    failed: bool8;
+    failed_stage: u8;
+    status_code: u32;
+    refusal_site: u64;
+}
+
+public data NativeStripMergerOutcome {
+    case Failed(failed_stage: u8, status_code: u32);
+    case Ready(merger: NativeStripMerger);
+}
+
+public data NativeStripAbsorbOutcome [copy] {
+    ok: bool8;
+    failed_stage: u8;
+    status_code: u32;
+    refusal_site: u64;
+    merged_functions: u64;
+}
+
+public machine release_native_strip_merger(
+    merger: NativeStripMerger
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let NativeStripMerger {
+        emit_link,
+        unwind_tables,
+        pcc_spans,
+        pcc_homes,
+        pcc_obligations,
+        expected_functions as _,
+        merged_functions as _,
+        call_patch_count as _,
+        slot_call_count as _,
+        totals as _,
+        failed as _,
+        failed_stage as _,
+        status_code as _,
+        refusal_site as _
+    } = move merger;
+    |dynamic_buffer|::release::<|witness|::ObligationEntry>(move pcc_obligations);
+    |dynamic_buffer|::release::<|witness|::HomeEntry>(move pcc_homes);
+    |dynamic_buffer|::release::<|witness|::OpSpan>(move pcc_spans);
+    |hosted_image|::release_hosted_unwind_tables(move unwind_tables);
+    release_emit_link_bufs(move emit_link);
+}
+
+public machine create_native_strip_merger(
+    plan: @NativeStripPlan
+) -> NativeStripMergerOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: NativeStripMergerOutcome = match alloc_emit_link_bufs(plan.function_count) {
+        EmitLinkBufsOutcome::Failed ->
+            NativeStripMergerOutcome::Failed {
+                failed_stage: STRIP_STAGE_EMIT,
+                status_code: |stage04_emit|::EMIT_REFUSAL_BUFFER_TOO_SMALL
+            },
+        EmitLinkBufsOutcome::Ok { bufs as emit_link } ->
+            match |hosted_image|::create_hosted_storage(plan.capture_unwind) {
+                |hosted_image|::HostedStorageOutcome::Failed -> {
+                    release_emit_link_bufs(move emit_link);
+                    NativeStripMergerOutcome::Failed {
+                        failed_stage: STRIP_STAGE_EMIT,
+                        status_code: |stage04_emit|::EMIT_REFUSAL_BUFFER_TOO_SMALL
+                    }
+                },
+                |hosted_image|::HostedStorageOutcome::Ok { storage as raw_storage } -> {
+                    mutable unwind_tables: |hosted_image|::HostedUnwindTables = |hosted_image|::finish_hosted_encode_storage(move raw_storage);
+                    match !|pcc_witness|::pcc_begin_image(@mutable unwind_tables.pcc, plan.selected_profile, plan.psi_vocabulary_marker, plan.psi_fingerprint) {
+                        true -> {
+                            |hosted_image|::release_hosted_unwind_tables(move unwind_tables);
+                            release_emit_link_bufs(move emit_link);
+                            NativeStripMergerOutcome::Failed {
+                                failed_stage: STRIP_STAGE_EMIT,
+                                status_code: |stage04_emit|::EMIT_REFUSAL_UNSUPPORTED_TARGET
+                            }
+                        },
+                        false ->
+                            match |dynamic_buffer|::allocate::<|witness|::OpSpan>(64u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |hosted_image|::release_hosted_unwind_tables(move unwind_tables);
+                                    release_emit_link_bufs(move emit_link);
+                                    NativeStripMergerOutcome::Failed {
+                                        failed_stage: STRIP_STAGE_EMIT,
+                                        status_code: |stage04_emit|::EMIT_REFUSAL_BUFFER_TOO_SMALL
+                                    }
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as pcc_spans } ->
+                                    match |dynamic_buffer|::allocate::<|witness|::HomeEntry>(64u64) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<|witness|::OpSpan>(move pcc_spans);
+                                            |hosted_image|::release_hosted_unwind_tables(move unwind_tables);
+                                            release_emit_link_bufs(move emit_link);
+                                            NativeStripMergerOutcome::Failed {
+                                                failed_stage: STRIP_STAGE_EMIT,
+                                                status_code: |stage04_emit|::EMIT_REFUSAL_BUFFER_TOO_SMALL
+                                            }
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as pcc_homes } ->
+                                            match |dynamic_buffer|::allocate::<|witness|::ObligationEntry>(32u64) {
+                                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                    |dynamic_buffer|::release::<|witness|::HomeEntry>(move pcc_homes);
+                                                    |dynamic_buffer|::release::<|witness|::OpSpan>(move pcc_spans);
+                                                    |hosted_image|::release_hosted_unwind_tables(move unwind_tables);
+                                                    release_emit_link_bufs(move emit_link);
+                                                    NativeStripMergerOutcome::Failed {
+                                                        failed_stage: STRIP_STAGE_EMIT,
+                                                        status_code: |stage04_emit|::EMIT_REFUSAL_BUFFER_TOO_SMALL
+                                                    }
+                                                },
+                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as pcc_obligations } -> {
+                                                    mutable ready_link: EmitLinkBufs = move emit_link;
+                                                    |dynamic_buffer|::clear::<u8>(@mutable ready_link.text_bytes);
+                                                    NativeStripMergerOutcome::Ready {
+                                                        merger: NativeStripMerger {
+                                                            emit_link: move ready_link,
+                                                            unwind_tables: move unwind_tables,
+                                                            pcc_spans: move pcc_spans,
+                                                            pcc_homes: move pcc_homes,
+                                                            pcc_obligations: move pcc_obligations,
+                                                            expected_functions: plan.function_count,
+                                                            merged_functions: 0u64,
+                                                            call_patch_count: 0u64,
+                                                            slot_call_count: 0u64,
+                                                            totals: NativeStripTotals { .. },
+                                                            failed: false,
+                                                            failed_stage: STRIP_STAGE_NONE,
+                                                            status_code: |stage04_emit|::EMIT_OK,
+                                                            refusal_site: 0u64
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+machine fail_merger(
+    merger: @mutable NativeStripMerger,
+    stage: u8,
+    code: u32,
+    site: u64
+) -> NativeStripAbsorbOutcome
+    reaches none
+{
+    merger.failed = true;
+    merger.failed_stage = stage;
+    merger.status_code = code;
+    merger.refusal_site = site;
+    NativeStripAbsorbOutcome {
+        ok: false,
+        failed_stage: stage,
+        status_code: code,
+        refusal_site: site,
+        merged_functions: merger.merged_functions
+    }
+}
+
+machine copy_relocated_calls(
+    dst_calls: @mutable [|physical|::PhysicalStackCall],
+    dst_offsets: @mutable [u32],
+    dst_base: u64,
+    src_calls: @[|physical|::PhysicalStackCall],
+    src_offsets: @[u32],
+    src_base: u64,
+    count: u64,
+    text_base: u64,
+    offset: u64
+) -> bool8
+    requires offset <= count
+        && dst_base <= dst_calls.length
+        && count <= dst_calls.length - dst_base
+        && dst_base <= dst_offsets.length
+        && count <= dst_offsets.length - dst_base
+        && src_base <= src_calls.length
+        && count <= src_calls.length - src_base
+        && src_base <= src_offsets.length
+        && count <= src_offsets.length - src_base
+    terminates by count - offset
+    reaches none
+{
+    let outcome: bool8 = match offset < count {
+        false -> true,
+        true -> {
+            let call_entry: |physical|::PhysicalStackCall = src_calls[src_base + offset];
+            let relocated_text_off: u64 = (src_offsets[src_base + offset] as u64) +| text_base;
+            let dst_slot: u64 = dst_base + offset;
+            match relocated_text_off > STRIP_SLICE_U32_LIMIT || dst_slot > STRIP_SLICE_U32_LIMIT {
+                true -> false,
+                false -> {
+                    dst_calls[dst_slot] = |physical|::PhysicalStackCall {
+                        target: call_entry.target,
+                        owner_id: dst_slot as u32,
+                        caller_live_bytes: call_entry.caller_live_bytes
+                    };
+                    dst_offsets[dst_slot] = relocated_text_off as u32;
+                    copy_relocated_calls(dst_calls, dst_offsets, dst_base, src_calls, src_offsets, src_base, count, text_base, offset + 1u64)
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine copy_relocated_slot_calls(
+    dst: @mutable [|imports_and_thunks|::SlotCallSite],
+    dst_base: u64,
+    src: @[|imports_and_thunks|::SlotCallSite],
+    src_base: u64,
+    count: u64,
+    text_base: u64,
+    offset: u64
+) -> bool8
+    requires offset <= count && dst_base <= dst.length && count <= dst.length - dst_base && src_base <= src.length && count <= src.length - src_base
+    terminates by count - offset
+    reaches none
+{
+    let outcome: bool8 = match offset < count {
+        false -> true,
+        true -> {
+            let site: |imports_and_thunks|::SlotCallSite = src[src_base + offset];
+            let relocated_off: u64 = (site.text_offset as u64) +| text_base;
+            match relocated_off > STRIP_SLICE_U32_LIMIT {
+                true -> false,
+                false -> {
+                    dst[dst_base + offset] = |imports_and_thunks|::SlotCallSite {
+                        text_offset: relocated_off as u32,
+                        import_index: site.import_index
+                    };
+                    copy_relocated_slot_calls(dst, dst_base, src, src_base, count, text_base, offset + 1u64)
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine append_relocated_literal_patches(
+    dst: @mutable |dynamic_buffer|::DynamicBuffer<|code_patches|::LiteralAddressPatch>,
+    src: @[|code_patches|::LiteralAddressPatch],
+    src_base: u64,
+    count: u64,
+    text_base: u64,
+    offset: u64
+) -> bool8
+    requires offset <= count && src_base <= src.length && count <= src.length - src_base
+    terminates by count - offset
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match offset < count {
+        false -> true,
+        true -> {
+            let patch: |code_patches|::LiteralAddressPatch = src[src_base + offset];
+            let relocated_off: u64 = (patch.patch_offset as u64) +| text_base;
+            match relocated_off > STRIP_SLICE_U32_LIMIT {
+                true -> false,
+                false ->
+                    match |dynamic_buffer|::push_in_place::<|code_patches|::LiteralAddressPatch>(
+                            dst,
+                            |code_patches|::LiteralAddressPatch {
+                                patch_offset: relocated_off as u32,
+                                literal_start: patch.literal_start
+                            }
+                        ) {
+                        false -> false,
+                        true -> append_relocated_literal_patches(dst, src, src_base, count, text_base, offset + 1u64)
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine replay_witness_op_spans(
+    view: |witness|::WitnessView,
+    witness_bytes: @[u8],
+    header: @|witness|::FunctionWitnessHeader,
+    out_spans: @mutable |dynamic_buffer|::DynamicBuffer<|witness|::OpSpan>,
+    count: u64,
+    index: u64
+) -> bool8
+    requires index <= count
+    terminates by count - index
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match index < count {
+        false -> true,
+        true ->
+            match |witness|::witness_function_op_span(view, witness_bytes, header, index) {
+                |witness|::OpSpanReadOutcome::Failed { error as _ } -> false,
+                |witness|::OpSpanReadOutcome::Ok { span } ->
+                    match |dynamic_buffer|::push_in_place::<|witness|::OpSpan>(out_spans, span) {
+                        false -> false,
+                        true -> replay_witness_op_spans(view, witness_bytes, header, out_spans, count, index + 1u64)
+                    }
+            }
+    };
+    outcome
+}
+
+machine replay_witness_homes(
+    view: |witness|::WitnessView,
+    witness_bytes: @[u8],
+    header: @|witness|::FunctionWitnessHeader,
+    out_homes: @mutable |dynamic_buffer|::DynamicBuffer<|witness|::HomeEntry>,
+    count: u64,
+    index: u64
+) -> bool8
+    requires index <= count
+    terminates by count - index
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match index < count {
+        false -> true,
+        true ->
+            match |witness|::witness_function_home(view, witness_bytes, header, index) {
+                |witness|::HomeEntryReadOutcome::Failed { error as _ } -> false,
+                |witness|::HomeEntryReadOutcome::Ok { home } ->
+                    match |dynamic_buffer|::push_in_place::<|witness|::HomeEntry>(out_homes, home) {
+                        false -> false,
+                        true -> replay_witness_homes(view, witness_bytes, header, out_homes, count, index + 1u64)
+                    }
+            }
+    };
+    outcome
+}
+
+machine replay_witness_obligations(
+    view: |witness|::WitnessView,
+    witness_bytes: @[u8],
+    header: @|witness|::FunctionWitnessHeader,
+    out_obligations: @mutable |dynamic_buffer|::DynamicBuffer<|witness|::ObligationEntry>,
+    count: u64,
+    index: u64
+) -> bool8
+    requires index <= count
+    terminates by count - index
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match index < count {
+        false -> true,
+        true ->
+            match |witness|::witness_function_obligation(view, witness_bytes, header, index) {
+                |witness|::ObligationEntryReadOutcome::Failed { error as _ } -> false,
+                |witness|::ObligationEntryReadOutcome::Ok { obligation } ->
+                    match |dynamic_buffer|::push_in_place::<|witness|::ObligationEntry>(out_obligations, obligation) {
+                        false -> false,
+                        true -> replay_witness_obligations(view, witness_bytes, header, out_obligations, count, index + 1u64)
+                    }
+            }
+    };
+    outcome
+}
+
+machine replay_function_witness(
+    merger: @mutable NativeStripMerger,
+    witness_bytes: @[u8],
+    expected_machine_id: u64,
+    expected_text_length: u64,
+    merged_text_offset: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match merged_text_offset > STRIP_SLICE_U32_LIMIT {
+        true -> false,
+        false ->
+            match |witness|::parse_witness_view(witness_bytes) {
+                |witness|::WitnessParseOutcome::Failed { error as _ } -> false,
+                |witness|::WitnessParseOutcome::Ok { view } ->
+                    match view.header.function_count != 1u32 {
+                        true -> false,
+                        false ->
+                            match |witness|::witness_function(view, witness_bytes, 0u64) {
+                                |witness|::FunctionHeaderReadOutcome::Failed { error as _ } -> false,
+                                |witness|::FunctionHeaderReadOutcome::Ok { header } ->
+                                    match header.machine_id != expected_machine_id || (header.code_byte_count as u64) != expected_text_length {
+                                        true -> false,
+                                        false -> {
+                                            |dynamic_buffer|::clear::<|witness|::OpSpan>(@mutable merger.pcc_spans);
+                                            |dynamic_buffer|::clear::<|witness|::HomeEntry>(@mutable merger.pcc_homes);
+                                            |dynamic_buffer|::clear::<|witness|::ObligationEntry>(@mutable merger.pcc_obligations);
+                                            let loaded: bool8 = replay_witness_op_spans(
+                                                view,
+                                                witness_bytes,
+                                                @header,
+                                                @mutable merger.pcc_spans,
+                                                header.op_span_count as u64,
+                                                0u64
+                                            ) && replay_witness_homes(view, witness_bytes, @header, @mutable merger.pcc_homes, header.home_count as u64, 0u64)
+                                                && replay_witness_obligations(
+                                                view,
+                                                witness_bytes,
+                                                @header,
+                                                @mutable merger.pcc_obligations,
+                                                header.obligation_count as u64,
+                                                0u64
+                                            );
+                                            match !loaded {
+                                                true -> false,
+                                                false -> {
+                                                    let descriptor: |witness|::FunctionWitnessDescriptor = |witness|::FunctionWitnessDescriptor {
+                                                        machine_id: header.machine_id,
+                                                        section_offset: merged_text_offset as u32,
+                                                        code_byte_count: header.code_byte_count,
+                                                        prologue_len: header.prologue_len,
+                                                        epilogue_count: header.epilogue_count,
+                                                        committed_frame_bytes: header.committed_frame_bytes,
+                                                        red_zone_bytes: header.red_zone_bytes,
+                                                        stack_probe_touches: header.stack_probe_touches,
+                                                        callee_saved_gpr_mask: header.callee_saved_gpr_mask,
+                                                        callee_saved_vec_mask: header.callee_saved_vec_mask,
+                                                        function_flags: header.function_flags
+                                                    };
+                                                    let pushed: |witness|::WitnessCodecError = |witness|::witness_builder_push_function(
+                                                        @mutable merger.unwind_tables.pcc.builder,
+                                                        descriptor,
+                                                        |dynamic_buffer|::as_slice::<|witness|::OpSpan>(@merger.pcc_spans),
+                                                        |dynamic_buffer|::as_slice::<|witness|::HomeEntry>(@merger.pcc_homes),
+                                                        |dynamic_buffer|::as_slice::<|witness|::ObligationEntry>(@merger.pcc_obligations)
+                                                    );
+                                                    pushed in |witness|::WitnessCodecError::None
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+machine absorb_single_slot(
+    merger: @mutable NativeStripMerger,
+    plan: @NativeStripPlan,
+    slot: @CompiledFunctionSlot,
+    arena: @NativeStripOutputArena
+) -> NativeStripAbsorbOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let position: u64 = merger.merged_functions;
+    let sorted_ids: @[u64] = |dynamic_buffer|::as_slice::<u64>(@plan.sorted_machine_ids);
+    let outcome: NativeStripAbsorbOutcome = match {
+        merger.failed ->
+            NativeStripAbsorbOutcome {
+                ok: false,
+                failed_stage: merger.failed_stage,
+                status_code: merger.status_code,
+                refusal_site: merger.refusal_site,
+                merged_functions: position
+            },
+        !slot.admitted -> fail_merger(merger, slot.failed_stage, slot.status_code, slot.refusal_site),
+        position >= merger.expected_functions || position >= sorted_ids.length ->
+            fail_merger(merger, STRIP_STAGE_EMIT, |stage04_emit|::EMIT_REFUSAL_INVALID_SPAN, position),
+        slot.sorted_position != position || slot.machine_id != sorted_ids[position] ->
+            fail_merger(merger, STRIP_STAGE_EMIT, |stage04_emit|::EMIT_REFUSAL_INVALID_SPAN, position),
+        slot.text_length == 0u64 -> fail_merger(merger, STRIP_STAGE_EMIT, |stage04_emit|::EMIT_REFUSAL_CODE_ENCODING, position),
+        _ -> {
+            let arena_text: @[u8] = |dynamic_buffer|::as_slice::<u8>(@arena.text_bytes);
+            let arena_calls: @[|physical|::PhysicalStackCall] = |dynamic_buffer|::as_slice::<|physical|::PhysicalStackCall>(@arena.calls);
+            let arena_call_offs: @[u32] = |dynamic_buffer|::as_slice::<u32>(@arena.call_patch_offsets);
+            let arena_slot_calls: @[|imports_and_thunks|::SlotCallSite] = |dynamic_buffer|::as_slice::<|imports_and_thunks|::SlotCallSite>(@arena.slot_calls);
+            let arena_lit_patches: @[|code_patches|::LiteralAddressPatch] = |dynamic_buffer|::as_slice::<|code_patches|::LiteralAddressPatch>(@arena.literal_patches);
+            let arena_pcc: @[u8] = |dynamic_buffer|::as_slice::<u8>(@arena.pcc_witness_bytes);
+
+            let arena_bounds_ok: bool8 = slot.text_start <= arena_text.length && slot.text_length <= arena_text.length - slot.text_start && slot.call_start <= arena_calls.length
+                && slot.call_count <= arena_calls.length - slot.call_start && slot.call_start <= arena_call_offs.length && slot.call_count <= arena_call_offs.length - slot.call_start
+                && slot.slot_call_start <= arena_slot_calls.length && slot.slot_call_count <= arena_slot_calls.length - slot.slot_call_start && slot.literal_patch_start <= arena_lit_patches.length
+                && slot.literal_patch_count <= arena_lit_patches.length - slot.literal_patch_start && slot.pcc_witness_start <= arena_pcc.length
+                && slot.pcc_witness_length <= arena_pcc.length - slot.pcc_witness_start && slot.pcc_witness_length > 0u64;
+
+            let merged_text_offset: u64 = merger.totals.text_length;
+            let merged_call_base: u64 = merger.call_patch_count;
+            let merged_slot_base: u64 = merger.slot_call_count;
+            let offsets_fit: bool8 = merged_text_offset <= STRIP_SLICE_U32_LIMIT && slot.text_length <= STRIP_SLICE_U32_LIMIT - merged_text_offset
+                && merged_call_base <= STRIP_SLICE_U32_LIMIT && slot.call_count <= STRIP_SLICE_U32_LIMIT - merged_call_base && merged_slot_base <= STRIP_SLICE_U32_LIMIT
+                && slot.slot_call_count <= STRIP_SLICE_U32_LIMIT - merged_slot_base;
+
+            match !arena_bounds_ok || !offsets_fit {
+                true -> fail_merger(merger, STRIP_STAGE_EMIT, |stage04_emit|::EMIT_REFUSAL_INVALID_SPAN, position),
+                false -> {
+                    let needed_calls: u64 = merged_call_base + slot.call_count;
+                    let needed_slots: u64 = merged_slot_base + slot.slot_call_count;
+                    let grew_ok: bool8 = append_bytes_to_buffer(
+                        @mutable merger.emit_link.text_bytes,
+                        @arena_text[slot.text_start..slot.text_start + slot.text_length]
+                    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<|physical|::PhysicalStackCall>(@mutable merger.emit_link.calls, needed_calls)
+                        && |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable merger.emit_link.call_patch_offsets, needed_calls) && |dynamic_buffer|::ensure_len_zeroed_in_place::<|imports_and_thunks|::SlotCallSite>(
+                        @mutable merger.emit_link.slot_calls,
+                        needed_slots
+                    );
+
+                    let fn_rows: @mutable [|physical|::PhysicalStackFunction] = |dynamic_buffer|::as_mut_slice::<|physical|::PhysicalStackFunction>(@mutable merger.emit_link.functions);
+                    let fn_offs: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable merger.emit_link.function_offsets);
+                    let dst_calls: @mutable [|physical|::PhysicalStackCall] = |dynamic_buffer|::as_mut_slice::<|physical|::PhysicalStackCall>(@mutable merger.emit_link.calls);
+                    let dst_call_offs: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable merger.emit_link.call_patch_offsets);
+                    let dst_slot_calls: @mutable [|imports_and_thunks|::SlotCallSite] = |dynamic_buffer|::as_mut_slice::<|imports_and_thunks|::SlotCallSite>(@mutable merger.emit_link.slot_calls);
+
+                    let slices_ok: bool8 = grew_ok && position < fn_rows.length && position < fn_offs.length && needed_calls <= dst_calls.length
+                        && needed_calls <= dst_call_offs.length && needed_slots <= dst_slot_calls.length;
+                    match !slices_ok {
+                        true -> fail_merger(merger, STRIP_STAGE_EMIT, |stage04_emit|::EMIT_REFUSAL_BUFFER_TOO_SMALL, position),
+                        false -> {
+                            fn_rows[position] = |physical|::PhysicalStackFunction {
+                                machine_id: slot.machine_id,
+                                local: slot.stack_function.local,
+                                call_start: merged_call_base as u32,
+                                call_count: slot.call_count as u32,
+                                foreign_start: 0u32,
+                                foreign_count: 0u32
+                            };
+                            fn_offs[position] = merged_text_offset as u32;
+                            let relocated_ok: bool8 = copy_relocated_calls(
+                                dst_calls,
+                                dst_call_offs,
+                                merged_call_base,
+                                arena_calls,
+                                arena_call_offs,
+                                slot.call_start,
+                                slot.call_count,
+                                merged_text_offset,
+                                0u64
+                            ) && copy_relocated_slot_calls(
+                                dst_slot_calls,
+                                merged_slot_base,
+                                arena_slot_calls,
+                                slot.slot_call_start,
+                                slot.slot_call_count,
+                                merged_text_offset,
+                                0u64
+                            ) && append_relocated_literal_patches(
+                                @mutable merger.unwind_tables.literal_patches,
+                                arena_lit_patches,
+                                slot.literal_patch_start,
+                                slot.literal_patch_count,
+                                merged_text_offset,
+                                0u64
+                            );
+                            let unwind_ok: bool8 = match !relocated_ok {
+                                true -> false,
+                                false ->
+                                    match !plan.capture_unwind {
+                                        true -> true,
+                                        false ->
+                                            match !slot.has_unwind {
+                                                true -> false,
+                                                false -> {
+                                                    let src_pro: @[|pe_unwind|::FrameProtocolStep] = |dynamic_buffer|::as_slice::<|pe_unwind|::FrameProtocolStep>(@arena.unwind_prologues);
+                                                    let src_epi: @[|pe_unwind|::FrameProtocolStep] = |dynamic_buffer|::as_slice::<|pe_unwind|::FrameProtocolStep>(@arena.unwind_epilogues);
+                                                    let src_off: @[u32] = |dynamic_buffer|::as_slice::<u32>(@arena.unwind_epilogue_offsets);
+                                                    let span: |pe_unwind|::PeFunctionUnwindSpan = slot.unwind_span;
+                                                    let span_ok: bool8 = span.prologue_start <= src_pro.length && span.prologue_len <= src_pro.length - span.prologue_start
+                                                        && span.epilogue_start <= src_epi.length && span.epilogue_len <= src_epi.length - span.epilogue_start
+                                                        && span.epilogue_offsets_start <= src_off.length && span.epilogue_offsets_len <= src_off.length - span.epilogue_offsets_start;
+                                                    match !span_ok {
+                                                        true -> false,
+                                                        false -> {
+                                                            let merged_pro_start: u64 = merger.unwind_tables.prologues.length;
+                                                            let merged_epi_start: u64 = merger.unwind_tables.epilogues.length;
+                                                            let merged_off_start: u64 = merger.unwind_tables.offsets.length;
+                                                            let relocated_span: |pe_unwind|::PeFunctionUnwindSpan = |pe_unwind|::PeFunctionUnwindSpan {
+                                                                begin_text_offset: merged_text_offset as u32,
+                                                                end_text_offset: (merged_text_offset + slot.text_length) as u32,
+                                                                prologue_start: merged_pro_start,
+                                                                prologue_len: span.prologue_len,
+                                                                epilogue_start: merged_epi_start,
+                                                                epilogue_len: span.epilogue_len,
+                                                                epilogue_offsets_start: merged_off_start,
+                                                                epilogue_offsets_len: span.epilogue_offsets_len
+                                                            };
+                                                            append_frame_steps_loop(
+                                                                @mutable merger.unwind_tables.prologues,
+                                                                src_pro,
+                                                                span.prologue_start,
+                                                                span.prologue_len,
+                                                                0u64
+                                                            ) && append_frame_steps_loop(
+                                                                @mutable merger.unwind_tables.epilogues,
+                                                                src_epi,
+                                                                span.epilogue_start,
+                                                                span.epilogue_len,
+                                                                0u64
+                                                            ) && append_u32_range_loop(
+                                                                @mutable merger.unwind_tables.offsets,
+                                                                src_off,
+                                                                span.epilogue_offsets_start,
+                                                                span.epilogue_offsets_len,
+                                                                0u64
+                                                            ) && |dynamic_buffer|::push_in_place::<|pe_unwind|::PeFunctionUnwindSpan>(
+                                                                @mutable merger.unwind_tables.spans,
+                                                                relocated_span
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                    }
+                            };
+                            let witness_ok: bool8 = unwind_ok && replay_function_witness(
+                                merger,
+                                @arena_pcc[slot.pcc_witness_start..slot.pcc_witness_start + slot.pcc_witness_length],
+                                slot.machine_id,
+                                slot.text_length,
+                                merged_text_offset
+                            );
+                            match !witness_ok {
+                                true -> fail_merger(merger, STRIP_STAGE_EMIT, |stage04_emit|::EMIT_REFUSAL_IMAGE_EMISSION, position),
+                                false -> {
+                                    merger.merged_functions = position + 1u64;
+                                    merger.call_patch_count = needed_calls;
+                                    merger.slot_call_count = needed_slots;
+                                    merger.totals = NativeStripTotals {
+                                        operations: merger.totals.operations +| slot.abstract_operations,
+                                        instructions: merger.totals.instructions +| slot.selected_instructions,
+                                        registers: merger.totals.registers +| slot.allocated_vregs,
+                                        frames: merger.totals.frames +| slot.frame_bytes,
+                                        arguments: merger.totals.arguments +| slot.argument_count,
+                                        encoded_instructions: merger.totals.encoded_instructions +| slot.encoded_instructions,
+                                        text_length: merged_text_offset + slot.text_length
+                                    };
+                                    NativeStripAbsorbOutcome {
+                                        ok: true,
+                                        failed_stage: STRIP_STAGE_NONE,
+                                        status_code: |stage04_emit|::EMIT_OK,
+                                        refusal_site: 0u64,
+                                        merged_functions: merger.merged_functions
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Absorbs one completed strip's slots and arena into `merger` in strictly
+// ascending `machine_id` order. Call once per strip in ascending strip order
+// (0, 1, ..., K - 1). Fails closed on any order violation, gap, duplicate, or
+// failed function slot.
+public machine absorb_native_strip(
+    merger: @mutable NativeStripMerger,
+    plan: @NativeStripPlan,
+    strip_slots: @[CompiledFunctionSlot],
+    strip_arena: @NativeStripOutputArena
+) -> NativeStripAbsorbOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    absorb_loop(merger, plan, strip_slots, strip_arena, 0u64)
+
+    machine absorb_loop(
+        target_merger: @mutable NativeStripMerger,
+        target_plan: @NativeStripPlan,
+        slots: @[CompiledFunctionSlot],
+        arena: @NativeStripOutputArena,
+        slot_index: u64
+    ) -> NativeStripAbsorbOutcome
+        requires slot_index <= slots.length
+        terminates by slots.length - slot_index
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: NativeStripAbsorbOutcome = match slot_index >= slots.length {
+            true ->
+                NativeStripAbsorbOutcome {
+                    ok: !target_merger.failed,
+                    failed_stage: target_merger.failed_stage,
+                    status_code: target_merger.status_code,
+                    refusal_site: target_merger.refusal_site,
+                    merged_functions: target_merger.merged_functions
+                },
+            false -> {
+                let step: NativeStripAbsorbOutcome = absorb_single_slot(target_merger, target_plan, @slots[slot_index], arena);
+                match !step.ok {
+                    true -> step,
+                    false -> absorb_loop(target_merger, target_plan, slots, arena, slot_index + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+}
