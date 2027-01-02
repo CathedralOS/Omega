@@ -27,18 +27,7 @@ public machine build(
         |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/chi-to-psi/representations/checked-program" }),
         @memory_services[..]
     );
-    _ = |dependency|::add(
-        builder,
-        |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/chi-to-psi/pipeline/01_check/01_lowered-program-to-checked-program" }),
-        @memory_services[..]
-    );
-    _ = |dependency|::add(
-        builder,
-        |dependency|::from_source(Source::Path {
-            location: "../../../subsystems/compiler/chi-to-psi/pipeline/01_check/01_lowered-program-to-checked-program/discharge"
-        }),
-        @memory_services[..]
-    );
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/chi-to-psi" }), @memory_services[..]);
     Build::bind_native::<|start|::StripRegistration::posix < |start|::PosixStrip::run >>(builder, linux_x86_64, linux_create());
     Build::bind_native::<|start|::StripRegistration::posix < |start|::PosixStrip::run >>(builder, linux_arm64, linux_create());
     Build::bind_native::<|start|::StripRegistration::posix < |start|::PosixStrip::run >>(builder, macos_x86_64, darwin_create());

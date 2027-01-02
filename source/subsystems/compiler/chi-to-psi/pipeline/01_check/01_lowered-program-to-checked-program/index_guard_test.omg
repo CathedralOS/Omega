@@ -8,7 +8,7 @@ use {lowered_program_names}/lowered_types.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
 use {checked_program}/checked_program_verdict.omg as cverdict;
 use {system}/virtual_memory/virtual_memory.omg as vm;
-use {chi_to_lowered_program}/wave_obligations/builder.omg as wave;
+use {lowered_program_names}/wave_obligations/builder.omg as wave;
 
 const EMPTY: u32 = 4294967295u32;
 

@@ -1,15 +1,11 @@
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {checked_program}/checked_program_verdict.omg as cverdict;
-use {lowered_program_to_checked_program}/check_lowered.omg as stage06_check;
-use {checked_program_to_psi}/publish_canonical_psiart.omg as stage07_canonical;
-use {checked_program_to_psi}/production/build_requests.omg;
+use {compiler_chi_to_psi}/driver/wave_checking.omg as wave_check;
 use {system}/virtual_memory/virtual_memory.omg as vmem;
 use {compiler_source_to_chi}/source_to_chi_envelope.omg as frontend;
 use {compiler_chi_to_psi}/driver/complexity.omg;
 use {compiler_chi_to_psi}/driver/extracted_handoff.omg;
-use {compiler_chi_to_psi}/driver/wave_publication.omg;
-use {compiler_chi_to_psi}/driver/program_waves.omg;
 use {wave_team}/wave_team.omg;
 use {omega}/language/core/concurrency/wait_wake.omg as wait;
 
@@ -23,75 +19,60 @@ public machine stage_product_waves(
     reaches |vmem|::OsPageMemory + |wait|::WaitWake
 {
     // Product policy applies to every wave, including an empty package.
-    |stage06_check|::set_floor_only(@mutable scratch.checker, workspace.floor_only);
+    |wave_check|::set_floor_only(@mutable scratch.checker, workspace.floor_only);
     workspace.product_ready = false;
     workspace.product_diagnostic = |frontend|::PublicationDiagnostic { .. };
     |cverdict|::init_checked_verdict(@mutable workspace.verdict);
     let total: u32 = workspace.lowered.machine_count;
-    let ownership: |stage07_canonical|::CanonicalPublicationCustody = |frontend|::application_custody(@workspace.lowered, 1);
+    let ownership: |wave_check|::CanonicalPublicationCustody = |frontend|::application_custody(@workspace.lowered, 1);
     let ready: bool8 = match total == 0 {
         true -> {
             // A declaration-only package has no callable entry.
             |frontend|::stage06_release_product(workspace);
-            |stage06_check|::check_wave(@workspace.lowered, @mutable scratch.checker, terms, 0, 0, @mutable workspace.verdict);
-            |stage06_check|::finish_waves(@workspace.lowered, @mutable scratch.checker, @mutable workspace.verdict);
-            |stage06_check|::is_admitted(@workspace.verdict)
+            |wave_check|::check_wave(@workspace.lowered, @mutable scratch.checker, terms, 0, 0, @mutable workspace.verdict);
+            |wave_check|::finish_checking_waves(@workspace.lowered, @mutable scratch.checker, @mutable workspace.verdict);
+            |wave_check|::is_admitted(@workspace.verdict)
         },
         false ->
             match !workspace.lowered.extracted_waves.sealed || !|frontend|::ensure_product_workspace(workspace) {
                 true -> false,
                 false ->
-                    match @mutable workspace.product {
-                        |stage07_canonical|::OptionalPublishArena::Absent -> false,
-                        |stage07_canonical|::OptionalPublishArena::Present { arena as product_arena } ->
-                            match |stage07_canonical|::begin_waves(
-                                    @workspace.lowered,
-                                    @ownership,
-                                    0,
-                                    |typed_syntax_side_table|::TYPE_NONE,
-                                    |stage07_canonical|::CallablePurpose::Product,
-                                    @mutable product_arena
-                                ) {
-                                |stage07_canonical|::WaveStart::Refused { .. } -> false,
-                                |stage07_canonical|::WaveStart::Ready { stream } -> {
-                                    mutable active: |stage07_canonical|::WaveStream = move stream;
-                                    let complete: bool8 = match |build_requests|::companion_name_pools_create() {
-                                        |build_requests|::CompanionNamePoolsOutcome::Failed -> false,
-                                        |build_requests|::CompanionNamePoolsOutcome::Ok { pools } -> {
-                                            mutable names: |build_requests|::CompanionNamePools = move pools;
-                                            let submitted: bool8 = blocks? submit_product(
-                                                @mutable workspace.lowered,
-                                                @mutable scratch.checker,
-                                                @mutable workspace.verdict,
-                                                @ownership,
-                                                @mutable product_arena,
-                                                @mutable names,
-                                                @mutable active,
-                                                @mutable workspace.analysis,
-                                                terms,
-                                                0u64,
-                                                |lowered_program|::extracted_wave_count(@workspace.lowered)
-                                            );
-                                            |build_requests|::companion_name_pools_release(move names);
-                                            submitted
-                                        }
-                                    };
-                                    match complete {
-                                        false -> {
-                                            |stage07_canonical|::release_waves(move active);
-                                            false
-                                        },
-                                        true ->
-                                            |stage07_canonical|::finish_waves(
-                                                @workspace.lowered,
-                                                @workspace.verdict,
-                                                @ownership,
-                                                @mutable product_arena,
-                                                move active
-                                            ).ok
-                                    }
-                                }
+                    match |wave_check|::begin_product_publication(
+                            @workspace.lowered,
+                            @ownership,
+                            |typed_syntax_side_table|::TYPE_NONE,
+                            @mutable workspace.product
+                        ) {
+                        |wave_check|::ProductPublicationStart::Failed -> false,
+                        |wave_check|::ProductPublicationStart::Ready { session as initial } -> {
+                            mutable session: |wave_check|::ProductPublicationSession = move initial;
+                            let complete: bool8 = blocks? submit_product(
+                                @mutable workspace.lowered,
+                                @mutable scratch.checker,
+                                @mutable workspace.verdict,
+                                @ownership,
+                                @mutable workspace.product,
+                                @mutable session,
+                                @mutable workspace.analysis,
+                                terms,
+                                0u64,
+                                |lowered_program|::extracted_wave_count(@workspace.lowered)
+                            );
+                            match complete {
+                                false -> {
+                                    |wave_check|::abort_product_publication(move session);
+                                    false
+                                },
+                                true ->
+                                    |wave_check|::finish_product_publication(
+                                        @workspace.lowered,
+                                        @workspace.verdict,
+                                        @ownership,
+                                        @mutable workspace.product,
+                                        move session
+                                    )
                             }
+                        }
                     }
             }
     };
@@ -104,20 +85,19 @@ public machine stage_product_waves(
         true -> {
             workspace.product_ready = total != 0;
             |lowered_program|::clear_wave(@mutable workspace.lowered);
-            |cverdict|::advance_value_wave(@mutable workspace.verdict, |stage06_check|::checked_instruction_count(@scratch.checker), 0);
+            |cverdict|::advance_value_wave(@mutable workspace.verdict, |wave_check|::checked_instruction_count(@scratch.checker), 0);
         }
     };
-    ready && |stage06_check|::is_admitted(@workspace.verdict)
+    ready && |wave_check|::is_admitted(@workspace.verdict)
 }
 
 machine submit_product(
     lowered: @mutable |lowered_program|::LoweredProgram,
-    checker: @mutable |stage06_check|::MachineCheckScratch,
+    checker: @mutable |wave_check|::MachineCheckScratch,
     checked: @mutable |cverdict|::CheckedProgramVerdict,
-    ownership: @|stage07_canonical|::CanonicalPublicationCustody,
-    publication: @mutable |stage07_canonical|::CanonicalPublishArena,
-    names: @mutable |build_requests|::CompanionNamePools,
-    stream: @mutable |stage07_canonical|::WaveStream,
+    ownership: @|wave_check|::CanonicalPublicationCustody,
+    product: @mutable |wave_check|::OptionalPublishArena,
+    session: @mutable |wave_check|::ProductPublicationSession,
     analysis: @mutable |complexity|::ExtractionWorkspace,
     terms: u64,
     wave_index: u64,
@@ -129,8 +109,7 @@ machine submit_product(
     reaches |vmem|::OsPageMemory + |wait|::WaitWake
 {
     let result: bool8 = match lowered.machine_count < 4u32 {
-        true ->
-            |program_waves|::submit_extracted_waves(lowered, checker, checked, ownership, publication, names, stream, analysis, terms, wave_index, wave_count) in |program_waves|::ExtractedSubmission::Complete,
+        true -> |wave_check|::submit_product_serial(lowered, checker, checked, ownership, product, session, analysis, terms, wave_index, wave_count),
         false ->
             match |wave_team|::create() {
                 |wave_team|::Allocation::Failed -> false,
@@ -142,9 +121,8 @@ machine submit_product(
                         checker,
                         checked,
                         ownership,
-                        publication,
-                        names,
-                        stream,
+                        product,
+                        session,
                         analysis,
                         terms,
                         wave_index,
@@ -161,12 +139,11 @@ machine submit_product(
 machine submit_next(
     team: @mutable |wave_team|::Team,
     lowered: @mutable |lowered_program|::LoweredProgram,
-    checker: @mutable |stage06_check|::MachineCheckScratch,
+    checker: @mutable |wave_check|::MachineCheckScratch,
     checked: @mutable |cverdict|::CheckedProgramVerdict,
-    ownership: @|stage07_canonical|::CanonicalPublicationCustody,
-    publication: @mutable |stage07_canonical|::CanonicalPublishArena,
-    names: @mutable |build_requests|::CompanionNamePools,
-    stream: @mutable |stage07_canonical|::WaveStream,
+    ownership: @|wave_check|::CanonicalPublicationCustody,
+    product: @mutable |wave_check|::OptionalPublishArena,
+    session: @mutable |wave_check|::ProductPublicationSession,
     analysis: @mutable |complexity|::ExtractionWorkspace,
     terms: u64,
     wave_index: u64,
@@ -179,17 +156,18 @@ machine submit_next(
 {
     let complete: bool8 = match {
         wave_index == wave_count -> {
-            |stage06_check|::finish_waves(lowered, checker, checked);
-            |stage06_check|::is_admitted(checked)
+            |wave_check|::finish_checking_waves(lowered, checker, checked);
+            |wave_check|::is_admitted(checked)
         },
         !|extracted_handoff|::load_wave_for_checking(lowered, wave_index) -> false,
         _ -> {
             let accepted: bool8 = blocks? |wave_team|::check(team, lowered, checker, terms, checked);
-            match accepted && |wave_publication|::append_checked(lowered, checked, ownership, publication, stream, names) == |stage07_canonical|::CANONICAL_PUB_OK
-                    && |complexity|::collect_wave(lowered, analysis) {
+            match accepted && |wave_check|::append_checked_product(lowered, checked, ownership, product, session) && |complexity|::collect_wave(
+                    lowered,
+                    analysis
+                ) {
                 false -> false,
-                true ->
-                    blocks? submit_next(team, lowered, checker, checked, ownership, publication, names, stream, analysis, terms, wave_index + 1u64, wave_count)
+                true -> blocks? submit_next(team, lowered, checker, checked, ownership, product, session, analysis, terms, wave_index + 1u64, wave_count)
             }
         }
     };

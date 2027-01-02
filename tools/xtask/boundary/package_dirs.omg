@@ -3,7 +3,7 @@
 use support.omg;
 use {xtask_shared}/byte_buffer.omg;
 
-public const SOURCE_PACKAGE_DIRS_COUNT: u64 = 101u64;
+public const SOURCE_PACKAGE_DIRS_COUNT: u64 = 102u64;
 
 machine directory_group(
     group_index: u64
@@ -21,7 +21,7 @@ machine directory_group(
         "|source/subsystems/interpreter/host/numerics|source/subsystems/interpreter/numeric-imports|source/subsystems/interpreter/instructions/execution/atomics-and-call-args|source/subsystems/package-manager|source/subsystems/package-manager/dependencies/declarations-edit|source/subsystems/package-manager/dependencies/graph-reconcile|source/subsystems/package-manager/dependencies/subject-text-framing|source/subsystems/package-manager/source-acquisition/local/capture-policy-and-identity|source/subsystems/package-manager/lockfile|",
         "|source/subsystems/package-manager/lockfile/publication-transaction|source/subsystems/package-manager/review/build_session|source/subsystems/package-manager/review/compare|source/subsystems/package-manager/review/decision|source/subsystems/package-manager/source-acquisition|source/subsystems/package-manager/transaction/review-and-state|source/subsystems/package-manager/review/evidence|source/foundation/bignum|source/foundation/source-text|source/foundation/wire|",
         "|source/foundation/record-storage|source/foundation/diagnostics|source/foundation/arena|source/subsystems/compiler/psi-to-code/targets/isa-riscv64|source/subsystems/compiler/psi-to-code/verification/numeric-intrinsics|source/subsystems/compiler/psi-to-code/verification/published-objects|source/subsystems/compiler/psi-to-code/verification/native-pcc-verifier|source/foundation/bounded-process/capture_and_syscalls|source/subsystems/compiler/chi|source/subsystems/compiler/chi/internal|",
-        "|source/subsystems/compiler/chi-to-psi|"
+        "|source/subsystems/compiler/chi-to-psi|source/foundation/bounded-process|"
     ];
     transition group_index < 11u64 {
         true -> groups[group_index],
@@ -45,7 +45,7 @@ machine name_group(
         "|interpreter_host_numerics|interpreter_numeric_imports|interpreter_atomics_and_call_args|omega_package_manager|pm_dependency_declarations_edit|pm_dependency_graph_reconcile|package_manager_subject_text_framing|package_manager_local_capture_policy_and_identity|package_manager_lockfile_primitives|",
         "|pm_publication_transaction|package_manager_review_build_session|package_manager_review_compare|package_review_decision|source_acquisition_selection|package_manager_transaction_review_and_state|review_evidence|omega_bignum|omega_source_text|wire|",
         "|omega_record_storage|omega_diagnostics|omega_arena|backend_isa_riscv64|backend_numeric_intrinsics|published_object_verification|native_pcc_verifier|bounded_process_capture_and_syscalls|compiler_chi|compiler_chi_internal|",
-        "|compiler_chi_to_psi|"
+        "|compiler_chi_to_psi|bounded_process|"
     ];
     transition group_index < 11u64 {
         true -> groups[group_index],

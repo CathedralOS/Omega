@@ -1,0 +1,365 @@
+// Public Chi-to-Psi driver surface for hosted parallel Stage 06 wave checking
+// and Stage 07 wave publication. Application drivers and hosted wave teams
+// route through nominal driver outcomes and machines instead of importing or
+// destructuring private pipeline stage types.
+
+use driver/complexity.omg;
+use driver/program_waves.omg;
+use driver/wave_publication.omg;
+use {checked_program}/checked_program_verdict.omg as verdict;
+use {checked_program_to_psi}/production/build_requests.omg as requests;
+use {checked_program_to_psi}/publish_canonical_psiart.omg as stage07;
+use {lowered_program_names}/lowered_program_ir.omg as lowered;
+use {lowered_program_to_checked_program}/check_lowered.omg as stage06;
+use {stage06_discharge_knowledge_index}/discharge.omg as stage06_discharge;
+use {stage06_discharge_knowledge_index}/machine.omg as stage06_machine;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public data MachineCheckScratch = |stage06|::MachineCheckScratch;
+public data MachineCheckPolicy = |stage06_machine|::MachineCheckPolicy;
+public data SymbolicDischargeSession = |stage06_discharge|::SymbolicDischargeSession;
+public data StripCheckOutcome = |stage06_discharge|::StripCheckOutcome;
+public data CanonicalPublicationCustody = |stage07|::CanonicalPublicationCustody;
+public data OptionalPublishArena = |stage07|::OptionalPublishArena;
+
+public data ScratchAllocation {
+    case Ok(scratch: MachineCheckScratch);
+    case Failed;
+}
+
+public data WorkerSessionAllocation {
+    case Ok(session: SymbolicDischargeSession);
+    case Failed;
+}
+
+public data ParallelWavePreparation [copy] {
+    case Unavailable;
+    case Ready(policy: MachineCheckPolicy);
+}
+
+public data ProductPublicationSession [linear] {
+    stream: |stage07|::WaveStream;
+    names: |requests|::CompanionNamePools;
+}
+
+public data ProductPublicationStart {
+    case Failed;
+    case Ready(session: ProductPublicationSession);
+}
+
+public machine scratch_create(
+) -> ScratchAllocation
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: ScratchAllocation = match |stage06|::machine_check_scratch_create() {
+        |stage06|::MachineCheckScratchCreateOutcome::Failed -> ScratchAllocation::Failed,
+        |stage06|::MachineCheckScratchCreateOutcome::Ok { scratch } -> ScratchAllocation::Ok { scratch: move scratch }
+    };
+    move outcome
+}
+
+public machine scratch_release(
+    scratch: MachineCheckScratch
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |stage06|::machine_check_scratch_release(move scratch);
+}
+
+public machine worker_session_create(
+) -> WorkerSessionAllocation
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: WorkerSessionAllocation = match |stage06_discharge|::symbolic_discharge_session_create() {
+        |stage06_discharge|::SymbolicDischargeSessionCreateOutcome::Failed -> WorkerSessionAllocation::Failed,
+        |stage06_discharge|::SymbolicDischargeSessionCreateOutcome::Ok { session } -> WorkerSessionAllocation::Ok { session: move session }
+    };
+    move outcome
+}
+
+public machine worker_session_release(
+    session: SymbolicDischargeSession
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |stage06_discharge|::symbolic_discharge_session_release(move session);
+}
+
+public machine empty_strip_outcome(
+) -> StripCheckOutcome
+    reaches none
+{
+    |stage06_discharge|::StripCheckOutcome { .. }
+}
+
+public machine strip_ok(
+    outcome: @StripCheckOutcome
+) -> bool8
+    reaches none
+{
+    outcome.summary.ok
+}
+
+public machine strip_machines_checked(
+    outcome: @StripCheckOutcome
+) -> u64
+    reaches none
+{
+    outcome.summary.machines_checked
+}
+
+public machine strip_instructions(
+    outcome: @StripCheckOutcome
+) -> u32
+    reaches none
+{
+    outcome.instructions
+}
+
+public machine set_floor_only(
+    scratch: @mutable MachineCheckScratch,
+    floor_only: bool8
+) {
+    |stage06|::set_floor_only(scratch, floor_only);
+}
+
+public machine checked_instruction_count(
+    scratch: @MachineCheckScratch
+) -> u64 {
+    |stage06|::checked_instruction_count(scratch)
+}
+
+public machine is_admitted(
+    checked: @|verdict|::CheckedProgramVerdict
+) -> bool8 {
+    |stage06|::is_admitted(checked)
+}
+
+public machine check_wave(
+    program: @|lowered|::LoweredProgram,
+    scratch: @mutable MachineCheckScratch,
+    index_expansion_terms: u64,
+    start: u64,
+    limit: u64,
+    checked: @mutable |verdict|::CheckedProgramVerdict
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |stage06|::check_wave(program, scratch, index_expansion_terms, start, limit, checked);
+}
+
+public machine finish_checking_waves(
+    program: @|lowered|::LoweredProgram,
+    scratch: @mutable MachineCheckScratch,
+    checked: @mutable |verdict|::CheckedProgramVerdict
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |stage06|::finish_waves(program, scratch, checked);
+}
+
+public machine prepare_parallel_wave(
+    program: @|lowered|::LoweredProgram,
+    checker: @mutable MachineCheckScratch,
+    terms: u64,
+    start: u64,
+    limit: u64,
+    checked: @mutable |verdict|::CheckedProgramVerdict
+) -> ParallelWavePreparation
+    reaches |virtual_memory|::OsPageMemory
+{
+    checker.session.dispatch = |stage06_discharge|::WaveDispatch::Prepare;
+    |stage06|::check_wave(program, checker, terms, start, limit, checked);
+    let dispatch: |stage06_discharge|::WaveDispatch = checker.session.dispatch;
+    checker.session.dispatch = |stage06_discharge|::WaveDispatch::Serial;
+    transition dispatch {
+        |stage06_discharge|::WaveDispatch::Serial -> ParallelWavePreparation::Unavailable,
+        |stage06_discharge|::WaveDispatch::Prepare -> ParallelWavePreparation::Unavailable,
+        |stage06_discharge|::WaveDispatch::Ready { policy } -> ParallelWavePreparation::Ready { policy: policy }
+    }
+}
+
+public machine check_worker_strip(
+    program: @|lowered|::LoweredProgram,
+    session: @mutable SymbolicDischargeSession,
+    checked: @mutable |verdict|::CheckedProgramVerdict,
+    policy: MachineCheckPolicy,
+    terms: u64,
+    first: u64,
+    limit: u64
+) -> StripCheckOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    |stage06_discharge|::check_worker_strip(program, session, checked, policy, terms, first, limit)
+}
+
+public machine check_strip_inline(
+    program: @|lowered|::LoweredProgram,
+    checker: @mutable MachineCheckScratch,
+    policy: MachineCheckPolicy,
+    checked: @mutable |verdict|::CheckedProgramVerdict,
+    first_machine: u64,
+    end_machine: u64
+) -> StripCheckOutcome
+    requires first_machine <= end_machine
+    requires end_machine <= (program.machine_count as u64)
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable rows: [|stage06_machine|::MachineCheckOutcome; 0] = [];
+    |stage06_discharge|::check_strip_symbolic(program, @mutable checker.session, policy, checked, first_machine, end_machine, @mutable rows[..])
+}
+
+public machine merge_strip_into_checker(
+    program: @|lowered|::LoweredProgram,
+    checker: @mutable MachineCheckScratch,
+    checked: @mutable |verdict|::CheckedProgramVerdict,
+    worker: @mutable SymbolicDischargeSession,
+    private_verdict: @mutable |verdict|::CheckedProgramVerdict,
+    first: u64,
+    limit: u64,
+    prefix: StripCheckOutcome,
+    strip: StripCheckOutcome
+) -> StripCheckOutcome
+    requires first <= limit && limit <= (program.machine_count as u64)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |stage06_discharge|::merge_strip_symbolic(program, @mutable checker.session, checked, worker, private_verdict, first, limit, prefix, strip)
+}
+
+public machine advance_worker_wave(
+    program: @|lowered|::LoweredProgram,
+    session: @mutable SymbolicDischargeSession,
+    checked: @mutable |verdict|::CheckedProgramVerdict,
+    instructions: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |stage06_discharge|::advance_worker_wave(program, session, checked, instructions)
+}
+
+public machine commit_checker_wave(
+    program: @|lowered|::LoweredProgram,
+    checker: @mutable MachineCheckScratch,
+    checked: @mutable |verdict|::CheckedProgramVerdict,
+    wave_start: u64,
+    wave_limit: u64,
+    strip: StripCheckOutcome
+) -> bool8
+    requires wave_start <= wave_limit && wave_limit <= (program.machine_count as u64)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |stage06_discharge|::commit_wave_symbolic(program, @mutable checker.session, checked, wave_start, wave_limit, strip).ok
+}
+
+public machine begin_product_publication(
+    program: @|lowered|::LoweredProgram,
+    custody: @CanonicalPublicationCustody,
+    receiver_type: u32,
+    product: @mutable OptionalPublishArena
+) -> ProductPublicationStart
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: ProductPublicationStart = match product {
+        |stage07|::OptionalPublishArena::Absent -> ProductPublicationStart::Failed,
+        |stage07|::OptionalPublishArena::Present { arena as product_arena } ->
+            match |stage07|::begin_waves(program, custody, 0, receiver_type, |stage07|::CallablePurpose::Product, @mutable product_arena) {
+                |stage07|::WaveStart::Refused { .. } -> ProductPublicationStart::Failed,
+                |stage07|::WaveStart::Ready { stream } ->
+                    match |requests|::companion_name_pools_create() {
+                        |requests|::CompanionNamePoolsOutcome::Failed -> {
+                            |stage07|::release_waves(move stream);
+                            ProductPublicationStart::Failed
+                        },
+                        |requests|::CompanionNamePoolsOutcome::Ok { pools } ->
+                            ProductPublicationStart::Ready {
+                                session: ProductPublicationSession { stream: move stream, names: move pools }
+                            }
+                    }
+            }
+    };
+    move outcome
+}
+
+public machine submit_product_serial(
+    program: @mutable |lowered|::LoweredProgram,
+    checker: @mutable MachineCheckScratch,
+    checked: @mutable |verdict|::CheckedProgramVerdict,
+    custody: @CanonicalPublicationCustody,
+    product: @mutable OptionalPublishArena,
+    session: @mutable ProductPublicationSession,
+    analysis: @mutable |complexity|::ExtractionWorkspace,
+    terms: u64,
+    wave_index: u64,
+    wave_count: u64
+) -> bool8
+    requires wave_index <= wave_count
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match product {
+        |stage07|::OptionalPublishArena::Absent -> false,
+        |stage07|::OptionalPublishArena::Present { arena as product_arena } ->
+            |program_waves|::submit_extracted_waves(
+                program,
+                checker,
+                checked,
+                custody,
+                @mutable product_arena,
+                @mutable session.names,
+                @mutable session.stream,
+                analysis,
+                terms,
+                wave_index,
+                wave_count
+            ) in |program_waves|::ExtractedSubmission::Complete
+    };
+    outcome
+}
+
+public machine append_checked_product(
+    program: @|lowered|::LoweredProgram,
+    checked: @mutable |verdict|::CheckedProgramVerdict,
+    custody: @CanonicalPublicationCustody,
+    product: @mutable OptionalPublishArena,
+    session: @mutable ProductPublicationSession
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match product {
+        |stage07|::OptionalPublishArena::Absent -> false,
+        |stage07|::OptionalPublishArena::Present { arena as product_arena } ->
+            |wave_publication|::append_checked(program, checked, custody, @mutable product_arena, @mutable session.stream, @mutable session.names) == |stage07|::CANONICAL_PUB_OK
+    };
+    outcome
+}
+
+public machine abort_product_publication(
+    session: ProductPublicationSession
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { stream, names } = move session;
+    |requests|::companion_name_pools_release(move names);
+    |stage07|::release_waves(move stream);
+}
+
+public machine finish_product_publication(
+    program: @|lowered|::LoweredProgram,
+    checked: @|verdict|::CheckedProgramVerdict,
+    custody: @CanonicalPublicationCustody,
+    product: @mutable OptionalPublishArena,
+    session: ProductPublicationSession
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { stream, names } = move session;
+    |requests|::companion_name_pools_release(move names);
+    let ok: bool8 = match product {
+        |stage07|::OptionalPublishArena::Absent -> {
+            |stage07|::release_waves(move stream);
+            false
+        },
+        |stage07|::OptionalPublishArena::Present { arena as product_arena } ->
+            |stage07|::finish_waves(program, checked, custody, @mutable product_arena, move stream).ok
+    };
+    ok
+}

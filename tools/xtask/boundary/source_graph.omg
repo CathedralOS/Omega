@@ -2288,7 +2288,11 @@ machine parse_module_with_scratch(
                         repo_relative_file,
                         "/product.omg"
                     );
-                    let is_entry_manifest: bool8 = is_build_manifest || is_product_file;
+                    let is_stress_manifest: bool8 = |byte_buffer|::bytes_ends_with(repo_relative_file, "_stress.omg") || |byte_buffer|::bytes_ends_with(
+                        repo_relative_file,
+                        "/stress.omg"
+                    );
+                    let is_entry_manifest: bool8 = is_build_manifest || is_product_file || is_stress_manifest;
                     let is_product_manifest: bool8 = is_build_manifest && |byte_buffer|::bytes_starts_with(repo_relative_file, "source/subsystems/");
                     let needs_registrations: bool8 = is_entry_manifest || |byte_buffer|::bytes_contains(source_bytes, "dependency");
                     |dynamic_buffer|::clear::<u64>(@mutable scratch.entry_call_offsets);
@@ -2417,19 +2421,27 @@ public machine read_tree(
                 };
                 let posix_relative: |byte_buffer|::ByteBuffer = |support|::to_posix_slashes(@full_path[relative_start..full_path.length]);
                 let relative_slice: @[u8] = |byte_buffer|::buffer_as_bytes(@posix_relative);
-                match blocks? |host_io|::read_whole_file(full_path) {
-                    |host_io|::FileReadOutcome::Missing -> {
-                        let parts: [@[u8]; 2] = [relative_slice, ": could not read file"];
-                        |support|::push_violation_parts(target_violations, @parts[..]);
-                    },
-                    |host_io|::FileReadOutcome::Failed { kind as _ } -> {
-                        let parts: [@[u8]; 2] = [relative_slice, ": could not read file"];
-                        |support|::push_violation_parts(target_violations, @parts[..]);
-                    },
-                    |host_io|::FileReadOutcome::Ok { contents } -> {
-                        parse_module_with_scratch(target_graph, target_violations, relative_slice, |byte_buffer|::buffer_as_bytes(@contents), scratch);
-                        |byte_buffer|::buffer_release(move contents);
-                    }
+                let is_test_harness_fixture: bool8 = |byte_buffer|::bytes_contains(relative_slice, "/tests/fixtures/worker/") || |byte_buffer|::bytes_contains(
+                    relative_slice,
+                    "/tests/physical/"
+                );
+                match is_test_harness_fixture {
+                    true -> {},
+                    false ->
+                        match blocks? |host_io|::read_whole_file(full_path) {
+                            |host_io|::FileReadOutcome::Missing -> {
+                                let parts: [@[u8]; 2] = [relative_slice, ": could not read file"];
+                                |support|::push_violation_parts(target_violations, @parts[..]);
+                            },
+                            |host_io|::FileReadOutcome::Failed { kind as _ } -> {
+                                let parts: [@[u8]; 2] = [relative_slice, ": could not read file"];
+                                |support|::push_violation_parts(target_violations, @parts[..]);
+                            },
+                            |host_io|::FileReadOutcome::Ok { contents } -> {
+                                parse_module_with_scratch(target_graph, target_violations, relative_slice, |byte_buffer|::buffer_as_bytes(@contents), scratch);
+                                |byte_buffer|::buffer_release(move contents);
+                            }
+                        }
                 };
                 |byte_buffer|::buffer_release(move posix_relative);
             }

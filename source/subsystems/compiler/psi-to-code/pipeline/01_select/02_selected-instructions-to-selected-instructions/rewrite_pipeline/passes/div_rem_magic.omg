@@ -1,6 +1,6 @@
 use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
 use {native_selected_instructions}/conditions.omg;
-use licm.omg;
+use passes/licm.omg;
 
 // This oracle folds divisibility predicates only. A quotient or a live
 // remainder needs a different lowering.

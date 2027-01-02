@@ -303,8 +303,11 @@ public machine forbidden_stage_edge(
             true -> {
                 let owner: i64 = stage_index_of(file_path, half_index);
                 let root: @[u8] = half_root(half_index);
-                (owner >= 0i64 && owner != target) || is_under_subdirectory(file_path, root, "representations") || (half_index == 0u64
-                    && is_under_subdirectory(file_path, root, "source-syntax") && target > 1i64)
+                (owner >= 0i64 && owner != target) || is_under_subdirectory(file_path, root, "representations") || (half_index == 0u64 && is_under_subdirectory(
+                    file_path,
+                    root,
+                    "source-syntax"
+                ) && target > 1i64)
             }
         };
         outcome
@@ -387,15 +390,17 @@ public machine local_dependency(
                             && (|byte_buffer|::bytes_equal(provider, "verification/native-pcc-verifier") || |byte_buffer|::bytes_equal(
                             provider,
                             "verification/native-pcc-verifier/witness"
-                        ))))) || ((|byte_buffer|::bytes_equal(relative_area, "pipeline") || |byte_buffer|::bytes_equal(relative_area, "representations"))
-                            && |byte_buffer|::bytes_equal(provider_area, "representations")) || (|byte_buffer|::bytes_equal(
+                        ) || |byte_buffer|::bytes_equal(provider, "verification/provider_admission"))))) || ((|byte_buffer|::bytes_equal(
                             relative_area,
-                            "compile_time_invocations"
-                        ) && |support|::pipe_contains("|compile_time_invocations|representations|", provider_area)) || (|byte_buffer|::bytes_equal(
-                            relative_area,
-                            "targets"
-                        ) && |byte_buffer|::bytes_equal(provider_area, "targets") && ((|byte_buffer|::bytes_starts_with(relative, "targets/wasm/")
-                            && |byte_buffer|::bytes_starts_with(provider, "targets/wasm/")) || (|byte_buffer|::bytes_starts_with(
+                            "pipeline"
+                        ) || |byte_buffer|::bytes_equal(relative_area, "representations")) && |byte_buffer|::bytes_equal(provider_area, "representations"))
+                            || (|byte_buffer|::bytes_equal(relative_area, "compile_time_invocations") && |support|::pipe_contains(
+                            "|compile_time_invocations|representations|",
+                            provider_area
+                        )) || (|byte_buffer|::bytes_equal(relative_area, "targets") && |byte_buffer|::bytes_equal(provider_area, "targets") && ((|byte_buffer|::bytes_starts_with(
+                            relative,
+                            "targets/wasm/"
+                        ) && |byte_buffer|::bytes_starts_with(provider, "targets/wasm/")) || (|byte_buffer|::bytes_starts_with(
                             relative,
                             "targets/target_abi_driver/"
                         ) && !|byte_buffer|::bytes_starts_with(provider, "targets/wasm/"))))
@@ -572,8 +577,7 @@ public machine check_package_import(
     };
     let chi_stage: i64 = stage_index_of(file, 1u64);
     match chi_stage >= 0i64 {
-        true ->
-            check_stage_representation_boundaries(file, |source_graph|::DEPENDENCY_SITE_LINE, line, chi_stage as u64, 1u64, provider_directory, violations),
+        true -> check_stage_representation_boundaries(file, |source_graph|::DEPENDENCY_SITE_LINE, line, chi_stage as u64, 1u64, provider_directory, violations),
         false -> {}
     };
     let native_stage: i64 = stage_index_of(file, 2u64);
@@ -963,7 +967,7 @@ machine aligned_bucket_allowlist_text(
         "dependencies, driver, facade, lockfile, project, review, source-acquisition, transaction",
         "embedding, engine, host, instructions, memory, numeric-imports",
         "build_execution, declarations, package, source, trees",
-        "codecs, contract_forms, foundation_validation, semantic_module, verification",
+        "codecs, contract_forms, foundation_validation, semantic_module, tests, verification",
         "access, closed-predicates, default-integer-layouts, descriptors, execution, invocations, proofs, references, scalars, storage, storage-bounds, structural, supply, verifiers, work",
         "calls, candidates_and_scopes, constants, demand_order, demanded_values, demands_and_frontier, domain_access_plans, fixed_layouts, orchestration, side_table",
         "compile_product, parse_source_batch, rewrite_analysis, source_batch",
@@ -971,13 +975,13 @@ machine aligned_bucket_allowlist_text(
         "definitions, expressions, selection, storage, type_records",
         "assembly, contracts, declarations, errors, expressions, literals, parameters, patterns, statements, token_input, transitions, types",
         "constants, declarations, deferred_bodies, lookup, lowering, names, prelude, resolve, selections",
-        "declarations, expressions, lowerer, patterns, statements, types",
+        "declarations, expressions, lowerer, patterns, queries, statements, types",
         "passes",
         "body, callables, compilation, core, declare, elaboration, lower, read, references",
         "components, wave_obligations",
         "calls, control_flow, discharge, effects, obligations, proofs, publication, reports, storage, verdict",
         "build, production, provider_supply, source",
-        "alpha_native_pipeline, canonical_native_pipeline, front_half_pipeline, lean_native_pipeline, psiart_to_admitted_input, saved_psi_to_native",
+        "alpha_native_pipeline, canonical_native_pipeline, foreign_adapters, front_half_pipeline, lean_native_pipeline, psiart_to_admitted_input, saved_psi_to_native",
         "abstract_lowering, admit_pipeline, calling_policy_plans, execution-scope, native_bindings, native_execution, program_entry, providers, published_application, scalar-applications, target_supply",
         "bytes, call_abi, construction, edge_transfers, inputs, passes, scalar_graph, structural, transport",
         "aegraph, pressure_order, rewrite_pipeline, selected_rewrites",
@@ -1038,10 +1042,10 @@ public machine check(
         true -> {
             check_all_typed_trees(graph, 0u64, |source_graph|::source_graph_module_count(graph), violations);
             match blocks? check_half_layout(root, 0u64, violations) && blocks? check_half_layout(root, 1u64, violations) && blocks? check_half_layout(
-                root,
-                2u64,
-                violations
-            ) {
+                    root,
+                    2u64,
+                    violations
+                ) {
                 false -> false,
                 true -> {
                     check_edges(graph, violations);

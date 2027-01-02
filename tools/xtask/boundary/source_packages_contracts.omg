@@ -130,10 +130,37 @@ machine permits_interpreter_owner(
 ) -> bool8
     reaches none
 {
-    let outcome: bool8 = |byte_buffer|::bytes_equal(owner, "source/subsystems/interpreter") && |byte_buffer|::bytes_equal(
-        provider,
-        "source/subsystems/compiler/psi/semantics/work"
-    ) && reads_any(has_imported, imported, "|meter.omg|schedule.omg|");
+    let outcome: bool8 = match {
+        |byte_buffer|::bytes_equal(owner, "source/subsystems/interpreter") ->
+            |byte_buffer|::bytes_equal(provider, "source/subsystems/compiler/psi/semantics/work") && reads_any(
+                has_imported,
+                imported,
+                "|meter.omg|schedule.omg|"
+            ),
+        |byte_buffer|::bytes_equal(owner, "source/subsystems/interpreter/host") ->
+            !has_imported && |support|::pipe_contains(
+                "|source/subsystems/interpreter/host/native_sponsor|source/subsystems/interpreter/host/native_worker|",
+                provider
+            ),
+        |byte_buffer|::bytes_equal(owner, "source/subsystems/interpreter/host/native_sponsor") ->
+            match {
+                |byte_buffer|::bytes_equal(provider, "source/foundation/bounded-process") -> reads_one(has_imported, imported, "duplex.omg"),
+                |byte_buffer|::bytes_equal(provider, "source/subsystems/interpreter/host/native_worker") ->
+                    reads_any(has_imported, imported, "|install.omg|ipc_wire.omg|"),
+                |byte_buffer|::bytes_equal(provider, "source/subsystems/compiler/psi-to-code/driver/foreign_adapters") ->
+                    reads_one(has_imported, imported, "foreign_adapters.omg") || fixture_reads(file_path, has_imported, imported, "|tests/fixture.omg|"),
+                |support|::pipe_contains("|source/subsystems/compiler/psi-to-code/targets/calling-conventions|source/subsystems/compiler/psi-to-code/targets/target|", provider) ->
+                    !has_imported,
+                _ -> false
+            },
+        |byte_buffer|::bytes_equal(owner, "source/subsystems/interpreter/memory/storage-access") ->
+            |byte_buffer|::bytes_equal(provider, "source/subsystems/compiler/psi/access/validated-placements") && reads_one(
+                has_imported,
+                imported,
+                "device_access.omg"
+            ),
+        _ -> false
+    };
     outcome
 }
 
@@ -220,6 +247,17 @@ machine permits_facade_contracts(
             },
         |byte_buffer|::bytes_equal(consumer, "facade") ->
             match {
+                |byte_buffer|::bytes_equal(input, "foundation") ->
+                    reads_from(
+                        owner,
+                        file_path,
+                        has_imported,
+                        imported,
+                        "|/publication/installed_publication.omg|/publication/native_image.omg|",
+                        "|native_bindings.omg|"
+                    ),
+                |byte_buffer|::bytes_equal(input, "psi/verify") ->
+                    reads_from(owner, file_path, has_imported, imported, "|/compile_request.omg|/compile_request_test.omg|", "|verify.omg|refusals.omg|"),
                 |byte_buffer|::bytes_equal(input, "source-to-chi") ->
                     reads_from(
                         owner,
@@ -228,10 +266,11 @@ machine permits_facade_contracts(
                         imported,
                         "|/rewrite.omg|",
                         "|source_to_chi_envelope.omg|driver/source_batch/rewrite/analysis.omg|"
-                    ),
+                    ) || reads_from(owner, file_path, has_imported, imported, "|/publication/installed_publication.omg|", "|source_to_chi_envelope.omg|")
+                        || reads_from(owner, file_path, has_imported, imported, "|/source/source_declarations_test.omg|", "|source-syntax/scalar_syntax.omg|"),
                 |byte_buffer|::bytes_equal(input, "psi-to-code") -> reads_one(has_imported, imported, "driver/psi_to_native.omg"),
                 |byte_buffer|::bytes_equal(input, "psi-to-code/driver/canonical_native_pipeline") ->
-                    reads_any(has_imported, imported, "|canonical_native_pipeline.omg|psiart_to_canonical_native.omg|"),
+                    reads_any(has_imported, imported, "|canonical_native_pipeline.omg|psiart_to_canonical_native.omg|components.omg|shared_request.omg|"),
                 _ -> false
             },
         |byte_buffer|::bytes_equal(consumer, "facade/build_entry") ->
@@ -267,8 +306,7 @@ machine permits_facade_contracts(
         |byte_buffer|::bytes_equal(consumer, "facade/alpha") ->
             match {
                 |byte_buffer|::bytes_equal(input, "chi/internal") -> reads_one(has_imported, imported, "wave_limits.omg"),
-                |byte_buffer|::bytes_equal(input, "chi-to-psi/representations/lowered-program") ->
-                    reads_one(has_imported, imported, "lowered_program_ir.omg"),
+                |byte_buffer|::bytes_equal(input, "chi-to-psi/representations/lowered-program") -> reads_one(has_imported, imported, "lowered_program_ir.omg"),
                 |byte_buffer|::bytes_equal(input, "foundation") -> reads_one(has_imported, imported, "optimization-selections/selections.omg"),
                 |byte_buffer|::bytes_equal(input, "facade/lowered_to_admitted_input") -> reads_one(has_imported, imported, "lowered_to_admitted_input.omg"),
                 |byte_buffer|::bytes_equal(input, "facade/standalone_request") -> reads_one(has_imported, imported, "standalone_request.omg"),
@@ -364,6 +402,22 @@ machine permits_psi_and_provider_contracts(
                 |byte_buffer|::bytes_equal(input, "psi/semantics/scalars/proof-bearing-scalar") -> reads_one(has_imported, imported, "proof_bearing_scalar.omg"),
                 _ -> false
             },
+        |byte_buffer|::bytes_equal(consumer, "psi/semantics/proofs/bounded/bounded_denotation/bounded_denotation_core") ->
+            |byte_buffer|::bytes_equal(input, "psi/semantics/proofs/bounded") && reads_any(
+                has_imported,
+                imported,
+                "|floating_point/float_meaning_and_denotation.omg|floating_point/ieee_order_chains.omg|"
+            ),
+        |byte_buffer|::bytes_equal(consumer, "psi/semantics/proofs/bounded/proof/elaboration_driver") ->
+            (|byte_buffer|::bytes_equal(input, "psi/semantics/proofs/bounded") && reads_any(
+                has_imported,
+                imported,
+                "|floating_point/float_meaning_and_denotation.omg|floating_point/ieee_order_chains.omg|"
+            )) || (|byte_buffer|::bytes_equal(input, "psi/semantics/proofs/bounded/bounded_denotation/bounded_denotation_core") && reads_one(
+                has_imported,
+                imported,
+                "bounded_denotation_core.omg"
+            )),
         |byte_buffer|::bytes_equal(consumer, "psi/artifact/codec") ->
             match {
                 |byte_buffer|::bytes_equal(input, "psi/semantics/scalars/proof-bearing-scalar") -> reads_one(has_imported, imported, "canonical_goal.omg"),
@@ -433,6 +487,16 @@ machine permits_source_and_build_contracts(
                     ),
                 |byte_buffer|::bytes_equal(input, "psi/interfaces/service-surface") ->
                     reads_from(owner, file_path, has_imported, imported, "|/driver/source_batch/entry/entry_methods.omg|", "|commitment.omg|"),
+                _ -> false
+            },
+        |byte_buffer|::bytes_equal(consumer, "source-to-chi/pipeline/01_analyze/04_typed-trees-to-prepared-typed-trees") ->
+            |byte_buffer|::bytes_equal(input, "source-to-chi/compile_time_invocations") && reads_one(has_imported, imported, "side_table/constants.omg"),
+        |byte_buffer|::bytes_equal(consumer, "build/publication") ->
+            match {
+                |byte_buffer|::bytes_equal(input, "psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/native-artifact") ->
+                    reads_any(has_imported, imported, "|publication/package_publication.omg|publication/publication_and_identities.omg|"),
+                |byte_buffer|::bytes_equal(input, "psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-macho") ->
+                    reads_one(has_imported, imported, "code_signature.omg") || fixture_reads(file_path, has_imported, imported, "|isa.omg|"),
                 _ -> false
             },
         |byte_buffer|::bytes_equal(consumer, "build") ->
@@ -516,6 +580,10 @@ machine permits_source_and_build_contracts(
                 |byte_buffer|::bytes_equal(input, "psi/artifact/wire/codecs/machines/block_wire") -> reads_one(has_imported, imported, "block_wire.omg"),
                 |byte_buffer|::bytes_equal(input, "psi/artifact/wire/codecs/storage/storage_operations") ->
                     reads_one(has_imported, imported, "storage_operations.omg"),
+                |byte_buffer|::bytes_equal(input, "psi/artifact/wire/codecs/named_mathematical_exports/signature") ->
+                    reads_any(has_imported, imported, "|core.omg|io.omg|"),
+                |byte_buffer|::bytes_equal(input, "psi/artifact/publication") ->
+                    reads_any(has_imported, imported, "|machine_provenance.omg|published_entry.omg|metadata_arena.omg|"),
                 _ -> false
             },
         publication_input ->
@@ -579,6 +647,14 @@ machine permits_native_contracts(
                 "|/encoding/scalar_float_and_system_forms.omg|",
                 "|aarch64_logical_immediate.omg|"
             ),
+        |byte_buffer|::bytes_equal(consumer, "psi-to-code/targets/isa-riscv64") ->
+            |byte_buffer|::bytes_equal(input, "psi-to-code/representations/abstract-operations") && reads_one(
+                has_imported,
+                imported,
+                "abstract_operation_program.omg"
+            ),
+        |byte_buffer|::bytes_equal(consumer, "psi-to-code/verification/native-pcc-verifier") ->
+            |byte_buffer|::bytes_equal(input, "psi/artifact/wire/codecs/calls/call_operations") && reads_one(has_imported, imported, "call_operations.omg"),
         |byte_buffer|::bytes_equal(consumer, "psi-to-code/driver/canonical_native_pipeline") ->
             |byte_buffer|::bytes_equal(input, "psi/artifact/wire/codecs/machines/block_wire") && fixture_reads(
                 file_path,
@@ -624,7 +700,7 @@ public machine permits(
     reaches none
 {
     let compiler_prefix: @[u8] = "source/subsystems/compiler/";
-    let outcome: bool8 = match |support|::pipe_contains("|source/subsystems/interpreter|", owner) {
+    let outcome: bool8 = match |support|::under(owner, "source/subsystems/interpreter") {
         true -> permits_interpreter_owner(owner, provider, file_path, has_imported, imported),
         false ->
             match owner.length >= compiler_prefix.length && |byte_buffer|::bytes_starts_with(owner, compiler_prefix) {

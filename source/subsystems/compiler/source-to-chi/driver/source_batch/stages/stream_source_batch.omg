@@ -18,7 +18,7 @@ use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {prepared_typed_trees_to_chi}/lower/lower_syntax.omg as stage05;
 use {chi_to_lowered_program}/chi_to_lowered.omg;
 use {prepared_typed_trees_to_chi}/lower/symbolic_contracts/catalog.omg as symbolic_catalog_lower;
-use {chi_to_lowered_program}/wave_obligations/builder.omg as wave_obligations_builder;
+use {lowered_program_names}/wave_obligations/builder.omg as wave_obligations_builder;
 use source-syntax/source_syntax.omg as syntax;
 use driver/source_batch/stages/resolve_source_batch.omg as resolve_batch;
 use driver/source_batch/stages/type_source_batch.omg as type_batch;

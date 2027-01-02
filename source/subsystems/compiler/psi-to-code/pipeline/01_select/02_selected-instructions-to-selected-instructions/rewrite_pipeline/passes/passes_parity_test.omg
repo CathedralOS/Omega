@@ -1,7 +1,7 @@
 use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
-use licm.omg;
-use if_convert.omg;
-use div_rem_magic.omg as magic;
+use passes/licm.omg;
+use passes/if_convert.omg;
+use passes/div_rem_magic.omg as magic;
 
 public trait PassesParityTests {
     machine run()
