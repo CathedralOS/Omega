@@ -333,7 +333,9 @@ machine check_surface(
     let outcome: bool8 = match {
         decoded.status != |codec|::CODEC_OK || decoded.offset != schema.end -> false,
         size > local.length || size > members.length || row.members_start > row.end || row.end > bytes.length -> false,
-        decoded.header.value.declaration != row.schema_declaration || decoded.header.value.application != row.schema_application -> false,
+        // The catalog matched the export to this row's keys. The defining
+        // row's prefix can name a different declaration of the same surface.
+        schema.declaration != row.schema_declaration || schema.application != row.schema_application -> false,
         (decoded.method_count as u64) != row.member_count -> false,
         _ -> {
             let identities: @[|surface|::ByteSpan] = @local[..size];

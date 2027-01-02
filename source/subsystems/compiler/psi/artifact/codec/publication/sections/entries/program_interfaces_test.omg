@@ -1,0 +1,79 @@
+use publication/sections/entries/program_interfaces.omg as interfaces;
+use publication/providers/provider_selections.omg as providers;
+use {psi_wire_service_schema_wire}/service_schema_wire.omg as wire;
+use {wire}/codec_bytes.omg as bytes;
+
+public trait ProgramInterfaceTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine share_only_matching_service_surfaces()
+    satisfies ProgramInterfaceTests::run
+    crashes? Trap
+{
+    // A complete input surface with one local name, one receiver and no methods.
+    mutable pool: [u8; 43];
+    pool[0] = 1;
+    pool[4] = 1;
+    pool[8] = 1;
+    pool[12] = 65;
+    pool[14] = 1;
+    pool[18] = 1;
+    pool[22] = 1;
+    mutable schemas: [|interfaces|::ServiceSchema; 2];
+    schemas[0].application = |wire|::ByteSpan { start: 12, len: 1 };
+    schemas[0].surface = |wire|::ByteSpan { start: 0, len: 43 };
+    schemas[1] = schemas[0];
+    mutable keys: [|interfaces|::SchemaKey; 2];
+    keys[0] = |interfaces|::SchemaKey { declaration: 2, application: 3 };
+    keys[1] = |interfaces|::SchemaKey { declaration: 4, application: 3 };
+    mutable entries: [|interfaces|::EntryContract; 0];
+    mutable providers_list: [|providers|::Selection; 0];
+    mutable selections: [|wire|::ProviderSelectionCore; 0];
+    mutable names: [|wire|::ByteSpan; 1];
+    mutable indices: [u32; 1];
+    mutable output: [u8; 79];
+    let shared: |bytes|::WriteResult = |interfaces|::write_slice(
+        @mutable output[..],
+        0,
+        @pool[..],
+        @schemas[..],
+        @keys[..],
+        @entries[..],
+        @providers_list[..],
+        @selections[..],
+        @mutable names[..],
+        @mutable indices[..],
+        0
+    );
+    let valid: bool8 = shared.ok && shared.next_pos == output.length && output[55] == 4 && output[59] == 3 && |wire|::read_u32_le(@output[..], 63).value == 0
+        && |wire|::read_u32_le(@output[..], 67).value == 0;
+    schemas[1].application.start = 0;
+    let wrong: |bytes|::WriteResult = |interfaces|::write_slice(
+        @mutable output[..],
+        0,
+        @pool[..],
+        @schemas[..],
+        @keys[..],
+        @entries[..],
+        @providers_list[..],
+        @selections[..],
+        @mutable names[..],
+        @mutable indices[..],
+        0
+    );
+    transition valid && !wrong.ok {
+        true -> done(),
+        false -> fail()
+    }
+
+    machine done() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}

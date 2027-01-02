@@ -67,6 +67,8 @@ public data CatalogResult [copy] {
 }
 
 public data ServiceSchemaRow [copy] {
+    // Full defining row. When nonzero, reference_start locates this row's own keys.
+    reference_start: u64;
     start: u64;
     end: u64;
     declaration: u32;
@@ -719,12 +721,67 @@ machine decode_service_schema_rows(
     let outcome: u8 = match row_index == row_count {
         true -> |codec|::CODEC_OK,
         false -> {
-            let status: u8 = decode_service_schema_row(wire_reader, bytes, @mutable output[row_index], identity_scratch);
+            let start: u64 = wire_reader.offset;
+            let status: u8 = match {
+                start > bytes.length || bytes.length - start < 12 -> |codec|::CODEC_ERR_UNEXPECTED_END,
+                |schema_wire|::read_u32_le(bytes, start + 8).value == 0 -> decode_reference(wire_reader, bytes, output, row_index),
+                _ -> {
+                    let parsed: u8 = decode_service_schema_row(wire_reader, bytes, @mutable output[row_index], identity_scratch);
+                    match parsed == |codec|::CODEC_OK && repeated_definition(bytes, @output[..row_index], output[row_index], 0) {
+                        true -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
+                        false -> parsed
+                    }
+                }
+            };
             match status == |codec|::CODEC_OK {
                 false -> status,
                 true -> decode_service_schema_rows(wire_reader, bytes, output, identity_scratch, row_index + 1u64, row_count)
             }
         }
+    };
+    outcome
+}
+
+machine decode_reference(
+    wire_reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    rows: @mutable [ServiceSchemaRow],
+    index: u64
+) -> u8 {
+    let start: u64 = wire_reader.offset;
+    let definition: |schema_wire|::ReadU32 = |schema_wire|::read_u32_le(bytes, start +| 12);
+    let owner: u64 = definition.value as u64;
+    let status: u8 = match {
+        definition.code != |schema_wire|::OK -> |codec|::CODEC_ERR_UNEXPECTED_END,
+        index >= rows.length || owner >= index || owner >= rows.length || rows[owner].reference_start != 0 -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
+        _ -> {
+            mutable row: ServiceSchemaRow = rows[owner];
+            row.reference_start = start;
+            row.declaration = |schema_wire|::read_u32_le(bytes, start).value;
+            row.application = |schema_wire|::read_u32_le(bytes, start +| 4).value;
+            rows[index] = row;
+            wire_reader.offset = definition.offset;
+            |codec|::CODEC_OK
+        }
+    };
+    status
+}
+
+machine repeated_definition(
+    bytes: @[u8],
+    prior: @[ServiceSchemaRow],
+    row: ServiceSchemaRow,
+    index: u64
+) -> bool8
+    requires index <= prior.length
+    terminates by prior.length - index
+{
+    let size: u64 = row.end -| row.start;
+    let outcome: bool8 = match {
+        index == prior.length -> false,
+        prior[index].reference_start == 0 && size > 8 && prior[index].end -| prior[index].start == size && |schema_wire|::spans_equal_loop(bytes, prior[index].start +| 8, row.start +| 8, size -| 8) ->
+            true,
+        _ -> repeated_definition(bytes, prior, row, index + 1)
     };
     outcome
 }
@@ -741,6 +798,7 @@ machine decode_service_schema_row(
         false -> read.status,
         true -> {
             wire_reader.offset = read.offset;
+            row.reference_start = 0;
             row.start = start;
             row.end = read.offset;
             row.declaration = read.header.value.declaration;

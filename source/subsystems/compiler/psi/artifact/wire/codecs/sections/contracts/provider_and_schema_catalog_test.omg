@@ -455,6 +455,48 @@ public machine test_service_schema_catalog_positive_and_negative()
     |support|::require_true(row.start == 4u64 && row.end == total_length && row.declaration == 10u32 && row.application == 11u32);
     |support|::require_true(row.trait_name == 1u32 && row.identity_count == 4u64 && row.has_trait_package && row.receiver_count == 1u64 && row.method_count == 1u64);
 
+    // Distinct keys share the definition, not their declaration or application.
+    buffers.encoded[0] = 2;
+    |support|::put_u32(@mutable writer, @mutable buffers.encoded[..], 12);
+    |support|::put_u32(@mutable writer, @mutable buffers.encoded[..], 13);
+    |support|::put_u32(@mutable writer, @mutable buffers.encoded[..], 0);
+    |support|::put_u32(@mutable writer, @mutable buffers.encoded[..], 0);
+    let shared_length: u64 = writer.offset;
+    |support|::require_in_bounds(shared_length, buffers.encoded.length);
+    let shared: |catalog|::CatalogResult = |catalog|::decode_service_schema_catalog(
+        @buffers.encoded[..shared_length],
+        0,
+        @mutable buffers.service_schemas[..],
+        @mutable buffers.identity_scratch[..]
+    );
+    |support|::require_true(shared.status == |codec|::CODEC_OK && shared.count == 2 && shared.next == shared_length);
+    let second: |catalog|::ServiceSchemaRow = buffers.service_schemas[1];
+    |support|::require_true(second.reference_start == total_length && second.start == row.start && second.end == row.end);
+    |support|::require_true(second.declaration == 12 && second.application == 13 && second.method_count == 1);
+    buffers.encoded[0] = 3;
+    |support|::put_u32(@mutable writer, @mutable buffers.encoded[..], 14);
+    |support|::put_u32(@mutable writer, @mutable buffers.encoded[..], 15);
+    |support|::put_u32(@mutable writer, @mutable buffers.encoded[..], 0);
+    |support|::put_u32(@mutable writer, @mutable buffers.encoded[..], 1);
+    let chained: |catalog|::CatalogResult = |catalog|::decode_service_schema_catalog(
+        @buffers.encoded[..],
+        0,
+        @mutable buffers.service_schemas[..],
+        @mutable buffers.identity_scratch[..]
+    );
+    |support|::require_true(chained.status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER && chained.count == 0 && chained.next == 0);
+    buffers.encoded[0] = 2;
+    writer.offset = total_length;
+    write_sample_service_schema_row(@mutable writer, @mutable buffers.encoded[..]);
+    let repeated: |catalog|::CatalogResult = |catalog|::decode_service_schema_catalog(
+        @buffers.encoded[..],
+        0,
+        @mutable buffers.service_schemas[..],
+        @mutable buffers.identity_scratch[..]
+    );
+    |support|::require_true(repeated.status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER && repeated.count == 0);
+    buffers.encoded[0] = 1;
+
     // Small row buffer and small identity scratch both refuse with CODEC_ERR_COLLECTION_TOO_LONG.
     let small_rows: |catalog|::CatalogResult = |catalog|::decode_service_schema_catalog(
         @buffers.encoded[0..total_length],
@@ -508,8 +550,9 @@ public machine test_service_schema_catalog_positive_and_negative()
     |support|::put_u32(@mutable zero_package_writer, @mutable buffers.encoded[..], 1u32);
     |support|::put_u32(@mutable zero_package_writer, @mutable buffers.encoded[..], 1u32);
     |support|::put_u32(@mutable zero_package_writer, @mutable buffers.encoded[..], 2u32);
-    |support|::put_u32(@mutable zero_package_writer, @mutable buffers.encoded[..], 0u32);
-    |support|::put_u32(@mutable zero_package_writer, @mutable buffers.encoded[..], 0u32);
+    |support|::put_u32(@mutable zero_package_writer, @mutable buffers.encoded[..], 1u32);
+    |support|::put_u32(@mutable zero_package_writer, @mutable buffers.encoded[..], 1u32);
+    |support|::put_string(@mutable zero_package_writer, @mutable buffers.encoded[..], "Service");
     |support|::put_optional_filled_digest(@mutable zero_package_writer, @mutable buffers.encoded[..], true, 0u8);
     |support|::put_u32(@mutable zero_package_writer, @mutable buffers.encoded[..], 0u32);
     |support|::put_u32(@mutable zero_package_writer, @mutable buffers.encoded[..], 0u32);
