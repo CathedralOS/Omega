@@ -1438,10 +1438,13 @@ pub(in super::super) fn compile_product_for_extent_target(
             extra_root_symbols.push(spec.policy_member_symbol.raw());
         }
     }
-    // Full package review retains declarations for every admitted target, including
-    // their callback registration sites. Keep the same ABI and supply evidence
-    // for those sites. Executable products still select their requested targets.
-    if !review_all && !fallback_targets.is_empty() {
+    // Full package review and declaration-only package products retain
+    // declarations and concrete conformance members for every admitted target
+    // (see `if review_all || declaration_only` above), including inactive-target
+    // native call sites and callback registrations. Keep the same ABI and supply
+    // evidence for those sites; executable products still select their requested
+    // targets.
+    if !review_all && !declaration_only && !fallback_targets.is_empty() {
         prepared_product
             .native_supplies
             .retain(|supply| fallback_targets.contains(&supply.selection.target.canonical_name()));

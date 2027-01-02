@@ -544,7 +544,7 @@ fn shipped_format_332_stdlib_psi_verifies_accelerates_and_fails_closed() {
         edited_library.join("packages.tsv"),
     )
     .unwrap();
-    for subdir in ["build", "core", "system"] {
+    for subdir in ["build", "compiler", "core", "system"] {
         copy_directory_tree(&library_root.join(subdir), &edited_library.join(subdir));
     }
     let edited_build_omg = edited_library.join("system/build.omg");

@@ -1499,3 +1499,77 @@ fn struct_stored_view_fields_with_windows_enforce_backing_domain_policies() {
         },
     );
 }
+
+#[test]
+fn declaration_only_package_retains_inactive_target_native_call_checks() {
+    // A declaration-only package retains every target's concrete provider
+    // conformance bodies. Inactive-target native calls must keep their ABI and
+    // supply evidence so ungoverned shared/mutable byte-slice wrappers pass
+    // while writer-sealed backings still fail closed.
+    let page_policy = sealed_page_policy("public ", "PagePolicy", "seal_page");
+    let source_template = format!(
+        "{ACCESS_IMPORTS}\
+         public data Page {{ bytes: [u8; 4]; }}\n\
+         {page_policy}\n\
+         machine seal_page() -> Page in Page::Sealed {{ Page {{ bytes: [0, 0, 0, 0] }} as + Page::Sealed }}\n\
+         public data Pages {{ fixed: Page in Page::Sealed; scratch: [u8; 4]; }}\n\
+         public data SharedBytesArg<'bytes> [copy] {{ bytes: @'bytes [u8]; }}\n\
+         public data MutableBytesArg<'bytes> {{ bytes: @'bytes mutable [u8]; }}\n\
+         public boundary trait NativeIo {{}}\n\
+         public boundary trait CallHost {{\n\
+             machine call_bytes_mut_bytes(input: @[u8], output: @mutable [u8], extra: u64) -> u64 reaches NativeIo;\n\
+         }}\n\
+         boundary trait LinuxCalls {{\n\
+             machine call_bytes_mut_bytes<'input, 'output>(input: @SharedBytesArg<'input>, output: @mutable MutableBytesArg<'output>, extra: u64) -> u64 reaches NativeIo;\n\
+         }}\n\
+         boundary trait WindowsArm64Calls {{\n\
+             machine call_bytes_mut_bytes<'input, 'output>(input: @SharedBytesArg<'input>, output: @mutable MutableBytesArg<'output>, extra: u64) -> u64 reaches NativeIo;\n\
+         }}\n\
+         public LinuxHost satisfies CallHost {{\n\
+             machine call_bytes_mut_bytes(input: @[u8], output: @mutable [u8], extra: u64) -> u64 reaches NativeIo {{\n\
+                 let input_view: SharedBytesArg = SharedBytesArg {{ bytes: input }};\n\
+                 mutable output_view: MutableBytesArg = MutableBytesArg {{ bytes: output }};\n\
+                 LinuxCalls::call_bytes_mut_bytes(@input_view, @mutable output_view, extra)\n\
+             }}\n\
+         }}\n\
+         public WindowsArm64Host satisfies CallHost {{\n\
+             machine call_bytes_mut_bytes(input: @[u8], output: @mutable [u8], extra: u64) -> u64 reaches NativeIo {{\n\
+                 let input_view: SharedBytesArg = SharedBytesArg {{ bytes: input }};\n\
+                 mutable output_view: MutableBytesArg = MutableBytesArg {{ bytes: output }};\n\
+                 WindowsArm64Calls::call_bytes_mut_bytes(@input_view, @mutable output_view, extra)\n\
+             }}\n\
+         }}\n\
+         public machine exercise_inactive(input: @[u8], pages: @mutable Pages) -> u64 reaches NativeIo {{\n\
+             WindowsArm64Host::call_bytes_mut_bytes(input, @mutable pages.ARRAY[..], 0u64)\n\
+         }}\n"
+    );
+    let manifest = "\
+use main.omg as app;\n\
+use {omega}/language/core/process/external_binding.omg as native;\n\
+machine build(builder: @mutable BuildPlan) {\n\
+    builder.product = BuildProduct::Package { name: \"inactive_native_calls\" };\n\
+    Build::select_provider::<|app|::CallHost, |app|::LinuxHost>(builder, linux_x86_64);\n\
+    Build::select_provider::<|app|::CallHost, |app|::WindowsArm64Host>(builder, windows_arm64);\n\
+    Build::bind_native::<|app|::LinuxCalls::call_bytes_mut_bytes>(builder, linux_x86_64, |native|::ForeignBinding::DllImport { import: |native|::DllImport::ElfVersioned { object: \"libc.so.6\", symbol: \"omega_linux_call\", version: \"\" } });\n\
+    Build::bind_native::<|app|::WindowsArm64Calls::call_bytes_mut_bytes>(builder, windows_arm64, |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName { library: \"kernel32.dll\", export: \"omega_win_arm64_call\" } });\n\
+}\n";
+    for (label, field_path, expect_ok) in [
+        ("inactive-writable-slice", "scratch", true),
+        ("inactive-sealed-slice", "fixed.bytes", false),
+    ] {
+        let source = source_template.replace("ARRAY", field_path);
+        let (succeeded, report) = project::check(
+            label,
+            &[("main.omg", &source), ("build.omg", manifest)],
+            &["--check", "--target", "linux_x86_64", "build.omg"],
+        );
+        assert_eq!(succeeded, expect_ok, "{label}: {report}");
+        if !expect_ok {
+            assert!(
+                report.contains("not allowed to write")
+                    || report.contains("memory accesses are unresolved"),
+                "{label}: {report}"
+            );
+        }
+    }
+}
