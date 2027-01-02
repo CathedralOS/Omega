@@ -13134,7 +13134,8 @@ public machine test_boundary_let_assumption_elaboration_and_closure_twins()
         type_parameters: |relocation|::PageHandleSpan { count: 2u32, .. },
         parameters: |relocation|::PageHandleSpan { count: 1u32, .. },
         result: |relocation|::PageHandle { .. },
-        body: |math|::Body::Assumption
+        body: |math|::Body::Assumption,
+        ..
     };
     mutable program: |lowered_program|::LoweredProgram = |support|::create_program();
     |syntax_lowerer|::init_lowered_program(@mutable program);
