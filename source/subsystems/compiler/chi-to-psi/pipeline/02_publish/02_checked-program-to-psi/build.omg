@@ -1,3 +1,4 @@
+use production/native_selections_test.omg as exports;
 use streaming_columns_test.omg as streaming_tests;
 use array_publication_test.omg as array_tests;
 use cleanup_test.omg as cleanup_tests;
@@ -38,6 +39,7 @@ machine build(
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../../psi/artifact/codec" }), @vm_services[..]);
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../representations/lowered-program" }), @vm_services[..]);
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../representations/checked-program" }), @vm_services[..]);
+    _ = builder.tests.group::<|exports|::ExportPublicationTests::run>();
     _ = builder.tests.group::<|streaming_tests|::StreamingTests::run>();
     _ = builder.tests.group::<|array_tests|::ArrayPublicationTests::run>();
     _ = builder.tests.group::<|cleanup_tests|::CleanupTests::run>();

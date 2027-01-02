@@ -1,0 +1,83 @@
+use production/native_selections.omg as selections;
+use {compiler_foundation}/native_bindings.omg as native;
+use {psi_publication_records}/metadata_arena.omg as metadata;
+use {psi_publication_records}/published_entry.omg as publication;
+use {system}/virtual_memory/dynamic_buffer.omg as buffers;
+use {system}/virtual_memory/virtual_memory.omg as memory;
+
+public trait ExportPublicationTests {
+    machine run()
+        reaches |memory|::OsPageMemory
+        crashes? Trap;
+}
+
+machine check(
+    condition: bool8
+)
+    crashes? Trap
+    ensures condition
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine checked_export_records()
+    satisfies ExportPublicationTests::run
+    reaches |memory|::OsPageMemory
+    crashes? Trap
+{
+    match |metadata|::create() {
+        |metadata|::Allocation::Failed -> {
+            crash Trap;
+        },
+        |metadata|::Allocation::Ok { arena } -> {
+            mutable records: |metadata|::MetadataArena = move arena;
+            match |buffers|::allocate::<|native|::Export>(0) {
+                |buffers|::CreateOutcome::Failed -> {
+                    |metadata|::release(move records);
+                    crash Trap;
+                },
+                |buffers|::CreateOutcome::Ok { buffer } -> {
+                    mutable requests: |buffers|::DynamicBuffer<|native|::Export> = move buffer;
+                    let target: |native|::Span = |native|::Span { start: 0, end: 12 };
+                    let data_name: |native|::Span = |native|::Span { start: 12, end: 17 };
+                    let method: |native|::Span = |native|::Span { start: 17, end: 20 };
+                    let pool: @[u8] = "linux_x86_64tableaddZ";
+                    let rows: [|native|::Export; 2] = [
+                        |native|::Export {
+                            target: target,
+                            declaration: data_name,
+                            symbol: data_name,
+                            alignment: 1,
+                            initializer: |native|::Span { start: 20, end: 21 },
+                            ..
+                        },
+                        |native|::Export {
+                            target: target,
+                            declaration: method,
+                            symbol: method,
+                            machine_id: 2,
+                            ..
+                        }
+                    ];
+                    check(!|selections|::publish_exports(@rows[..], pool, 1, @mutable requests, @mutable records));
+                    check(!|selections|::publish_exports(@rows[..], @pool[..20], 2, @mutable requests, @mutable records));
+                    check(|selections|::publish_exports(@rows[..], pool, 2, @mutable requests, @mutable records));
+                    let objects: @[|publication|::ExportedDataObject] = |buffers|::as_slice::<|publication|::ExportedDataObject>(@records.exported_data);
+                    let functions: @[|publication|::ExportedMachine] = |buffers|::as_slice::<|publication|::ExportedMachine>(@records.exported_machines);
+                    let bytes: @[u8] = |buffers|::as_slice::<u8>(@records.pool);
+                    check(objects.length == 1 && objects[0].bytes.start == 20 && objects[0].bytes.len == 1 && bytes.length == 21 && bytes[20] == 90);
+                    check(functions.length == 1 && functions[0].machine == 2 && requests.length == 2);
+                    check(|selections|::publish_exports(@rows[..0], "", 2, @mutable requests, @mutable records));
+                    check(requests.length == 0 && records.pool.length == 0 && records.exported_data.length == 0 && records.exported_machines.length == 0);
+                    |buffers|::release::<|native|::Export>(move requests);
+                    |metadata|::release(move records);
+                }
+            };
+        }
+    };
+}

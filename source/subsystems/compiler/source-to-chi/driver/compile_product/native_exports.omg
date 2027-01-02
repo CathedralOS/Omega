@@ -145,17 +145,7 @@ machine materialize(
                     let storage: @mutable [u8] = |buffers|::as_mut_slice::<u8>(pool);
                     let ok: bool8 = match start < end && end < limit && limit <= storage.length {
                         false -> false,
-                        true ->
-                            encode(
-                                typed,
-                                |prepared|::aggregate_operands_slice(facts),
-                                plans,
-                                plan,
-                                value.u64_val - 1,
-                                @mutable storage[start..end],
-                                @mutable storage[end..limit],
-                                0
-                            )
+                        true -> encode(typed, |prepared|::aggregate_operands_slice(facts), plans, plan, value.u64_val - 1, @mutable storage[start..limit], 0)
                     };
                     |buffers|::truncate::<u8>(pool, end);
                     row.initializer = |native|::Span { start: start, end: end };
@@ -175,7 +165,6 @@ machine encode(
     plan: |layouts|::Plan,
     first: u64,
     bytes: @mutable [u8],
-    occupied: @mutable [u8],
     index: u64
 ) -> bool8
     requires index <= plan.field_count
@@ -207,13 +196,16 @@ machine encode(
                                 true -> field.byte_size *| 8,
                                 false -> scalar.width
                             };
-                            scalar.width != 0 && width >= scalar.width && |encoder|::write_field(
+                            let written: bool8 = scalar.width != 0 && width >= scalar.width && |encoder|::write_field(
                                 @plans.placements[begin..end],
                                 plan.target.little_endian,
                                 |encoder|::Scalar { raw: scalar.raw, width: width },
-                                bytes,
-                                occupied
-                            ) && encode(typed, operands, plans, plan, first, bytes, occupied, index + 1)
+                                bytes
+                            );
+                            match written {
+                                false -> false,
+                                true -> encode(typed, operands, plans, plan, first, bytes, index + 1)
+                            }
                         }
                     }
                 }
