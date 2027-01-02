@@ -3,6 +3,7 @@ use {system}/virtual_memory/dynamic_buffer.omg;
 // typed_trees_methods.rs::trait_requirement_callable_identity_parts.
 // A requirement's key includes its complete ordered signature. A formal's
 // key uses its authored path and its descriptive type is qualified.
+use product/declarations/requirement_declarations.omg as requirements;
 use product/queries/query_answers.omg as answers;
 use product/queries/query_domains.omg as domains;
 use product/queries/query_identities.omg as identities;
@@ -747,8 +748,7 @@ public machine prepare_reason(
             let source: @[u8] = @source_pool[file.source.start..file.source.start + file.source.len];
             match {
                 requirement == 0 || requirement > product.symbol_count || index >= |symbols|::SYMBOL_HANDLE_LIMIT || index >= typed.sym_types.length -> 7u8,
-                |symbols|::symbol_kind_get(product, index) != |symbols|::KIND_STATE || |symbols|::type_parameters_get(product, index).count != 0 || |symbols|::generic_binders_get(product, index).lifetimes != 0 ->
-                    8u8,
+                |symbols|::symbol_kind_get(product, index) != |symbols|::KIND_STATE || |symbols|::type_parameters_get(product, index).count != 0 -> 8u8,
                 at >= (parameters.used as u64) || at >= parameters.items.length || |symbols|::find_child_by_decl_and_kind(product, requirement, at as u32, |symbols|::KIND_PARAMETER) != selected ->
                     9u8,
                 _ -> {
@@ -773,7 +773,9 @@ public machine prepare_reason(
                             let start: u64 = (span.start.arena_index as u64) -| 1;
                             let parameter: |machines|::StateParameterNode = |machines|::param_items_get(parameters, at);
                             match {
-                                !signature.bodyless || signature.native_callback_parameters.count != 0 || signature.generics.type_parameters.count != 0 || signature.generics.lifetime_parameters.count != 0 ->
+                                // Lifetime binders are not part of the callable key. Their
+                                // count must still agree with the resolved requirement.
+                                !signature.bodyless || signature.native_callback_parameters.count != 0 || signature.generics.type_parameters.count != 0 || |requirements|::binders(signature, |symbols|::type_parameters_get(product, index), |symbols|::generic_binders_get(product, index).lifetimes, first.generation) in |requirements|::Requirement::Invalid ->
                                     15u8,
                                 signature.path.count != 1 || signature.path.start.arena_index == 0 || signature.path.start.generation != first.generation || leaf >= members.length ->
                                     16u8,

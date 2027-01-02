@@ -353,9 +353,12 @@ public machine test_range_fact_compares_a_single_call_against_both_bounds()
     expect_parse_complete(@mutable file, "machine f() requires enabled && value in D::<T> { x }");
     match |machine_declarations|::clause_facts_get(@file.roots.clauses, 0) {
         |machine_declarations|::ProofFact::Expression { value } -> {
+            check(value.arena_index > 0u32);
             match |values|::expr_nodes_get(@file.roots.tables.expressions, (value.arena_index - 1u32) as u64) {
                 |values|::ExpressionNode::Binary { expression } -> {
                     check(expression.operator in |values|::BinaryOperator::And);
+                    check(expression.left.arena_index > 0u32);
+                    check(expression.right.arena_index > 0u32);
                     check(|values|::expr_nodes_get(@file.roots.tables.expressions, (expression.left.arena_index - 1u32) as u64) in |values|::ExpressionNode::Name);
                     check(|values|::expr_nodes_get(@file.roots.tables.expressions, (expression.right.arena_index - 1u32) as u64) in |values|::ExpressionNode::Membership);
                 },
