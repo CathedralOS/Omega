@@ -3088,6 +3088,8 @@ machine load_group_1(
             false,
         entry.roots_qualifiers_rows.len > 0 && !|slice|::copy_range::<|qualifiers|::FileQualifier>(|dynamic_buffer|::as_slice::<|qualifiers|::FileQualifier>(@block.roots_qualifiers_rows), |dynamic_buffer|::as_mut_slice::<|qualifiers|::FileQualifier>(@mutable page.roots.qualifiers.rows), entry.roots_qualifiers_rows.start, 0u64, entry.roots_qualifiers_rows.len) ->
             false,
+        entry.trees_retired_members_values.len > 0 && !|trees|::ensure_retired_len(@mutable page.roots.tables.retired_members, entry.trees_retired_members_values.len) ->
+            false,
         entry.trees_retired_members_values.len > 0 && !|slice|::copy_range::<u64>(|dynamic_buffer|::as_slice::<u64>(@block.trees_retired_members_values), |trees|::retired_values_mut_slice(@mutable page.roots.tables.retired_members), entry.trees_retired_members_values.start, 0u64, entry.trees_retired_members_values.len) ->
             false,
         _ -> {
@@ -3160,6 +3162,8 @@ machine load_group_2(
     reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match {
+        entry.trees_retired_payload_fields_values.len > 0 && !|trees|::ensure_retired_len(@mutable page.roots.tables.retired_payload_fields, entry.trees_retired_payload_fields_values.len) ->
+            false,
         entry.trees_retired_payload_fields_values.len > 0 && !|slice|::copy_range::<u64>(|dynamic_buffer|::as_slice::<u64>(@block.trees_retired_payload_fields_values), |trees|::retired_values_mut_slice(@mutable page.roots.tables.retired_payload_fields), entry.trees_retired_payload_fields_values.start, 0u64, entry.trees_retired_payload_fields_values.len) ->
             false,
         entry.trees_generics_lifetimes.len > 0 && !|slice|::copy_range::<|identifiers|::Identifier>(|dynamic_buffer|::as_slice::<|identifiers|::Identifier>(@block.trees_generics_lifetimes), |decl|::gen_lifetimes_mut_slice(@mutable page.roots.tables.generics), entry.trees_generics_lifetimes.start, 0u64, entry.trees_generics_lifetimes.len) ->
@@ -3170,9 +3174,15 @@ machine load_group_2(
             false,
         entry.trees_mathematics_parameters.len > 0 && !|slice|::copy_range::<|math|::Parameter>(|dynamic_buffer|::as_slice::<|math|::Parameter>(@block.trees_mathematics_parameters), |math|::math_parameters_mut_slice(@mutable page.roots.tables.mathematics), entry.trees_mathematics_parameters.start, 0u64, entry.trees_mathematics_parameters.len) ->
             false,
+        entry.trees_data_members.len > 0 && !|trees|::ensure_data_member_len(@mutable page.roots.tables, entry.trees_data_members.len) ->
+            false,
         entry.trees_data_members.len > 0 && !|slice|::copy_range::<|declarations|::DataMember>(|dynamic_buffer|::as_slice::<|declarations|::DataMember>(@block.trees_data_members), |trees|::tables_data_members_mut_slice(@mutable page.roots.tables), entry.trees_data_members.start, 0u64, entry.trees_data_members.len) ->
             false,
+        entry.trees_inline_data_defs.len > 0 && !|trees|::ensure_inline_definition_len(@mutable page.roots.tables, entry.trees_inline_data_defs.len) ->
+            false,
         entry.trees_inline_data_defs.len > 0 && !|slice|::copy_range::<|declarations|::DataDefinition>(|dynamic_buffer|::as_slice::<|declarations|::DataDefinition>(@block.trees_inline_data_defs), |trees|::tables_inline_data_defs_mut_slice(@mutable page.roots.tables), entry.trees_inline_data_defs.start, 0u64, entry.trees_inline_data_defs.len) ->
+            false,
+        entry.trees_inline_data_members.len > 0 && !|trees|::ensure_inline_member_len(@mutable page.roots.tables, entry.trees_inline_data_members.len) ->
             false,
         entry.trees_inline_data_members.len > 0 && !|slice|::copy_range::<|declarations|::DataMember>(|dynamic_buffer|::as_slice::<|declarations|::DataMember>(@block.trees_inline_data_members), |trees|::tables_inline_data_members_mut_slice(@mutable page.roots.tables), entry.trees_inline_data_members.start, 0u64, entry.trees_inline_data_members.len) ->
             false,
@@ -3241,6 +3251,8 @@ machine load_group_3(
     reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match {
+        entry.trees_payload_fields.len > 0 && !|trees|::ensure_payload_field_len(@mutable page.roots.tables, entry.trees_payload_fields.len) ->
+            false,
         entry.trees_payload_fields.len > 0 && !|slice|::copy_range::<|declarations|::DataField>(|dynamic_buffer|::as_slice::<|declarations|::DataField>(@block.trees_payload_fields), |trees|::tables_payload_fields_mut_slice(@mutable page.roots.tables), entry.trees_payload_fields.start, 0u64, entry.trees_payload_fields.len) ->
             false,
         entry.trees_nested_machines_items.len > 0 && !|slice|::copy_range::<|machines|::Machine>(|dynamic_buffer|::as_slice::<|machines|::Machine>(@block.trees_nested_machines_items), |machines|::mach_items_mut_slice(@mutable page.roots.tables.nested_machines), entry.trees_nested_machines_items.start, 0u64, entry.trees_nested_machines_items.len) ->

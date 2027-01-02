@@ -8,6 +8,7 @@ use {system}/virtual_memory/dynamic_buffer.omg;
 // syntax_trees.rs::SyntaxTreeTables. Declarations and their nested types
 // and expressions refer to the same file's pages by one-based handles.
 use storage/owner.omg;
+use storage/page_growth.omg;
 use storage/string_pool.omg;
 use storage/relocation.omg;
 use names/identifiers.omg;
@@ -20,9 +21,8 @@ use statements/control_flow.omg as flow;
 use statements/assembly.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
-// Fields and variants share one page across all declarations. Match the
-// type page size, but keep a separate limit for payload-free variants.
-// The compiler uses 165 members in expressions/values.omg alone.
+// Fields and variants share one page across all declarations. This is its
+// starting size. ensure_data_member_len grows it for larger files.
 public const DATA_MEMBER_CAPACITY: u64 = 1024u64;
 
 // Keep tombstones out of live member and field ranges. A variant can
@@ -643,6 +643,63 @@ public machine syntax_tree_tables_release(
         move statements,
         move type_references
     );
+}
+
+// The page sizes above are starting sizes. One file may declare any number of
+// members, so each writer and the packed-page loader grow its table first.
+public machine ensure_retired_len(
+    retired: @mutable RetiredIdentities,
+    length: u64
+) -> bool8
+    ensures retired.count == old(retired.count)
+    ensures !result || length <= retired.values.length
+    reaches |virtual_memory|::OsPageMemory
+{
+    |page_growth|::ensure_len::<u64>(@mutable retired.values, length) && length <= retired.values.length
+}
+
+public machine ensure_data_member_len(
+    tables: @mutable SyntaxTreeTables,
+    length: u64
+) -> bool8
+    ensures tables.data_member_count == old(tables.data_member_count)
+    ensures !result || length <= tables.data_members.length
+    reaches |virtual_memory|::OsPageMemory
+{
+    |page_growth|::ensure_len::<|declarations|::DataMember>(@mutable tables.data_members, length) && length <= tables.data_members.length
+}
+
+public machine ensure_payload_field_len(
+    tables: @mutable SyntaxTreeTables,
+    length: u64
+) -> bool8
+    ensures tables.payload_field_count == old(tables.payload_field_count)
+    ensures !result || length <= tables.payload_fields.length
+    reaches |virtual_memory|::OsPageMemory
+{
+    |page_growth|::ensure_len::<|declarations|::DataField>(@mutable tables.payload_fields, length) && length <= tables.payload_fields.length
+}
+
+public machine ensure_inline_definition_len(
+    tables: @mutable SyntaxTreeTables,
+    length: u64
+) -> bool8
+    ensures tables.inline_data_count == old(tables.inline_data_count), tables.data_members.length == old(tables.data_members.length), tables.inline_data_members.length == old(tables.inline_data_members.length)
+    ensures !result || length <= tables.inline_data_defs.length
+    reaches |virtual_memory|::OsPageMemory
+{
+    |page_growth|::ensure_len::<|declarations|::DataDefinition>(@mutable tables.inline_data_defs, length) && length <= tables.inline_data_defs.length
+}
+
+public machine ensure_inline_member_len(
+    tables: @mutable SyntaxTreeTables,
+    length: u64
+) -> bool8
+    ensures tables.inline_data_member_count == old(tables.inline_data_member_count), tables.data_members.length == old(tables.data_members.length), tables.inline_data_defs.length == old(tables.inline_data_defs.length)
+    ensures !result || length <= tables.inline_data_members.length
+    reaches |virtual_memory|::OsPageMemory
+{
+    |page_growth|::ensure_len::<|declarations|::DataMember>(@mutable tables.inline_data_members, length) && length <= tables.inline_data_members.length
 }
 
 public machine tables_data_members_slice(
