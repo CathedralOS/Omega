@@ -254,6 +254,7 @@ machine start_multiline_list(
     close_token_index: u64,
     base: u64,
     item_count: u64,
+    preserve_singleton_comma: bool8,
     indent: u64,
     frames: @mutable [PrintFrame],
     frame_stack_pointer: @mutable u64,
@@ -270,7 +271,10 @@ machine start_multiline_list(
         out_buffer,
         PrintFrame {
             kind: FRM_ML_LIST_ITEMS,
-            flags: 0,
+            flags: match preserve_singleton_comma {
+                true -> 1,
+                _ -> 0
+            },
             subkind: 0,
             a: saved_top,
             b: close_token_index,
@@ -387,7 +391,7 @@ machine start_machine_declaration(
         _ -> {}
     };
 
-    let block_open_plus_one: u64 = |scan_mod|::find_decl_body_or_semi(tokens, delim_match, after_parameters, end);
+    let block_open_plus_one: u64 = |scan_mod|::find_decl_body_or_semi(source_bytes, tokens, delim_match, after_parameters, end);
     let header_end: u64 = match block_open_plus_one > 0 {
         true -> block_open_plus_one - 1,
         _ -> end
@@ -576,7 +580,7 @@ machine start_declaration_block_item(
     out_buffer: @mutable |printer_emit|::OutBuf
 ) -> u64 {
     |printer_emit|::start_line(output_bytes, out_buffer, indent);
-    let left_brace_plus_one: u64 = |scan_mod|::find_decl_body_or_semi(tokens, delim_match, start, end);
+    let left_brace_plus_one: u64 = |scan_mod|::find_decl_body_or_semi(source_bytes, tokens, delim_match, start, end);
     let outcome: u64 = match left_brace_plus_one == 0 {
         true -> start_statement(source_bytes, tokens, delim_match, start, end, indent, frames, frame_stack_pointer, out_buffer),
         _ -> {
@@ -811,6 +815,7 @@ machine start_bracket_list(
                         scratch,
                         items.base,
                         items.len,
+                        false,
                         indent,
                         output_bytes,
                         out_buffer
@@ -848,6 +853,7 @@ machine start_bracket_list(
                         rbracket,
                         items.base,
                         items.len,
+                        false,
                         indent,
                         frames,
                         frame_stack_pointer,
@@ -931,6 +937,7 @@ machine start_record_or_block_brace(
                                 scratch,
                                 items.base,
                                 items.len,
+                                false,
                                 indent,
                                 output_bytes,
                                 out_buffer
@@ -950,6 +957,7 @@ machine start_record_or_block_brace(
                                 rbrace,
                                 items.base,
                                 items.len,
+                                false,
                                 indent,
                                 frames,
                                 frame_stack_pointer,
@@ -991,6 +999,7 @@ machine start_parenthesized_expression(
         },
         _ -> {}
     };
+    let preserve_singleton_comma: bool8 = items.len == 1;
     let flat: u64 = |scan_mod|::measure_inline_width(source_bytes, tokens, token_count, comments, generic_close, lparen, rp_next);
     let has_comments: bool8 = |scan_mod|::range_has_internal_comments(tokens, lparen, rp_next);
     let has_multiline: bool8 = |scan_mod|::expr_wants_multiline(tokens, comments, lp_next, rparen);
@@ -1009,6 +1018,7 @@ machine start_parenthesized_expression(
                 scratch,
                 items.base,
                 items.len,
+                preserve_singleton_comma,
                 indent,
                 output_bytes,
                 out_buffer
@@ -1069,6 +1079,7 @@ machine start_parenthesized_expression(
                 rparen,
                 items.base,
                 items.len,
+                preserve_singleton_comma,
                 indent,
                 frames,
                 frame_stack_pointer,
@@ -2443,7 +2454,7 @@ public machine print(
                     out_buffer,
                     PrintFrame {
                         kind: FRM_ML_LIST_ITEMS,
-                        flags: 0,
+                        flags: frame.flags,
                         subkind: 0,
                         a: saved_top,
                         b: close_token_index,
@@ -2460,7 +2471,7 @@ public machine print(
                     out_buffer,
                     PrintFrame {
                         kind: FRM_LIST_EPILOGUE,
-                        flags: match is_last {
+                        flags: match is_last && frame.flags == 0 {
                             true -> 1,
                             _ -> 0
                         },
@@ -2493,19 +2504,7 @@ public machine print(
                 );
             },
             _ -> {
-                |printer_emit|::emit_leading_comments_and_blank(
-                    source_bytes,
-                    tokens,
-                    comments,
-                    rules,
-                    close_token_index,
-                    item_ind,
-                    false,
-                    output_bytes,
-                    out_buffer
-                );
-                |printer_emit|::start_line(output_bytes, out_buffer, outer_ind);
-                |printer_emit|::emit_token_text(source_bytes, tokens, comments, close_token_index, output_bytes, out_buffer);
+                |printer_emit|::emit_closing_delimiter(source_bytes, tokens, comments, rules, close_token_index, item_ind, outer_ind, output_bytes, out_buffer);
                 $scratch_top = saved_top;
             }
         };
@@ -2530,9 +2529,7 @@ public machine print(
         let rbrace: u64 = frame.a;
         let body_ind: u64 = frame.b;
         let indent: u64 = frame.indent;
-        |printer_emit|::emit_leading_comments_and_blank(source_bytes, tokens, comments, rules, rbrace, body_ind, false, output_bytes, out_buffer);
-        |printer_emit|::start_line(output_bytes, out_buffer, indent);
-        |printer_emit|::emit_token_text(source_bytes, tokens, comments, rbrace, output_bytes, out_buffer);
+        |printer_emit|::emit_closing_delimiter(source_bytes, tokens, comments, rules, rbrace, body_ind, indent, output_bytes, out_buffer);
         match (frame.flags & 1) != 0 {
             true -> |printer_emit|::emit_trailing_comment(source_bytes, tokens, comments, rbrace, output_bytes, out_buffer),
             _ -> {}

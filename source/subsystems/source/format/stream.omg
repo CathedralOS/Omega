@@ -859,22 +859,27 @@ public machine build_token_model(
         source_bytes[byte_index]
     }
 
-    // Strip a single trailing `\r` from CRLF `//` line comments so CRLF inputs
-    // format identically to LF inputs without emitting mixed line endings.
+    // Strip trailing horizontal whitespace (`' '`, `'\t'`, `'\r'`) from `//`
+    // line comments so CRLF inputs and trailing spaces normalize cleanly and
+    // agree with `push_newline` during verification.
     machine strip_trailing_cr(
         source_bytes: @[u8],
         min_end: u64,
         comment_end: u64
-    ) -> u64 {
-        let outcome: u64 = match comment_end > min_end && comment_end <= source_bytes.length {
-            true ->
-                match source_bytes[comment_end - 1] == 13 {
-                    true -> comment_end - 1,
-                    false -> comment_end
-                },
-            false -> comment_end
+    ) -> u64
+        terminates by comment_end
+    {
+        let last_is_ws: bool8 = match comment_end > min_end && comment_end <= source_bytes.length {
+            true -> {
+                let last_byte: u8 = source_bytes[comment_end - 1];
+                last_byte == 13 || last_byte == 32 || last_byte == 9
+            },
+            false -> false
         };
-        outcome
+        transition last_is_ws {
+            true -> strip_trailing_cr(source_bytes, min_end, comment_end - 1),
+            false -> comment_end
+        }
     }
 
     machine on_comment(

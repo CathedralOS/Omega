@@ -17,13 +17,19 @@ impl<'a> Printer<'a> {
         self.output.len() - self.output_line_start_byte_offset
     }
 
-    // Trim trailing spaces before pushing `\n` so blank lines and flushed comments never leave
-    // trailing whitespace.
+    // Trim trailing spaces and tabs before pushing `\n` so blank lines and
+    // flushed comments never leave trailing whitespace.
     pub(super) fn push_newline(&mut self) {
-        let trimmed_len = self.output.trim_end_matches(' ').len();
+        let trimmed_len = self.output.trim_end_matches([' ', '\t']).len();
         self.output.truncate(trimmed_len);
         self.output.push('\n');
         self.output_line_start_byte_offset = self.output.len();
+    }
+
+    pub(super) fn line_has_only_indent(&self) -> bool {
+        self.output.as_bytes()[self.output_line_start_byte_offset..]
+            .iter()
+            .all(|&byte| byte == b' ')
     }
 
     pub(super) fn push_indent(&mut self, mut indent: usize) {
@@ -84,6 +90,22 @@ impl<'a> Printer<'a> {
 
     pub(super) fn emit_inline_comments_before(&mut self, token_index: usize) {
         let inline_comments = self.formatter_tokens.inline_comments_before(token_index);
+        if inline_comments.is_empty() {
+            return;
+        }
+        // When a code token begins a fresh line (for example the first statement
+        // after `{` in `machine f() {/* c */ x = 1;}`), promote its same-line
+        // block comments onto their own indented lines immediately so pass 1
+        // matches pass 2's leading-comment layout.
+        if self.line_has_only_indent() {
+            let line_indent = self.output_byte_column();
+            for comment in inline_comments {
+                self.output.push_str(comment.text);
+                self.push_newline();
+                self.push_indent(line_indent);
+            }
+            return;
+        }
         for comment in inline_comments {
             if !self.output.is_empty() && !self.output.ends_with([' ', '\n', '(', '[']) {
                 self.output.push(' ');
@@ -91,6 +113,27 @@ impl<'a> Printer<'a> {
             self.output.push_str(comment.text);
             self.output.push(' ');
         }
+    }
+
+    /// Emit leading and inline comments attached to a multiline closing delimiter
+    /// at `inner_indent`, then emit the closing delimiter itself at `outer_indent`.
+    pub(super) fn emit_closing_delimiter(
+        &mut self,
+        close_token_index: usize,
+        inner_indent: usize,
+        outer_indent: usize,
+    ) {
+        self.emit_leading_comments_and_blank_lines(close_token_index, inner_indent, false);
+        for comment in self
+            .formatter_tokens
+            .inline_comments_before(close_token_index)
+        {
+            self.start_line(inner_indent);
+            self.output.push_str(comment.text);
+            self.push_newline();
+        }
+        self.start_line(outer_indent);
+        self.output.push_str(self.tokens[close_token_index].text);
     }
 
     pub(super) fn emit_trailing_comment(&mut self, token_index: usize) {

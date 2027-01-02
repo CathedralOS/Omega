@@ -592,3 +592,48 @@ public machine fmt_asm_machine_verbatim_and_implicit_normal_completion(
     let implicit_return_expected: @[u8] = "asm machine inc(\n    value: u32\n) -> u32\n    registers eax = value\n{\n    add eax, 1;\n}\n";
     require_true(check_format_exact(buffers, implicit_return_input, implicit_return_expected));
 }
+
+public machine fmt_trims_line_comment_trailing_whitespace_and_preserves_patterns(
+    buffers: @mutable FormatTestBufs
+)
+    satisfies FormatTests::run
+    crashes? Trap
+{
+    let comment_input: @[u8] = "// lead  \t\nmachine f() { // after brace   \n    // note \n    let x: u8 = 1; // trailing\t \r\n}\n// eof   \n";
+    let comment_expected: @[u8] = "// lead\nmachine f() { // after brace\n    // note\n    let x: u8 = 1; // trailing\n}\n// eof\n";
+    require_true(check_format_exact(buffers, comment_input, comment_expected));
+
+    let binding_input: @[u8] = "machine f(p: P, pair: Pair) -> u8 {\n    let (x,) = p;\n    let (a, b,) = pair;\n    let z: u8 = (x);\n    let sum: u8 = add(a, b,);\n    z + sum\n}\n";
+    let binding_expected: @[u8] = "machine f(\n    p: P,\n    pair: Pair\n) -> u8 {\n    let (x,) = p;\n    let (a, b) = pair;\n    let z: u8 = (x);\n    let sum: u8 = add(a, b);\n    z + sum\n}\n";
+    require_true(check_format_exact(buffers, binding_input, binding_expected));
+
+    let contract_input: @[u8] = "machine f(p: P) ensures match p { (x,) -> x } { }\n";
+    let contract_expected: @[u8] = "machine f(\n    p: P\n)\n    ensures match p { (x,) -> x }\n{\n}\n";
+    require_true(check_format_exact(buffers, contract_input, contract_expected));
+
+    let multiline_pattern_input: @[u8] = "machine f(\n    p: P\n) -> u8 {\n    let (\n        // field\n        x,\n    ) = p;\n    x\n}\n";
+    require_true(check_format_exact(buffers, multiline_pattern_input, multiline_pattern_input));
+}
+
+public machine fmt_block_comments_at_block_boundaries_idempotent(
+    buffers: @mutable FormatTestBufs
+)
+    satisfies FormatTests::run
+    crashes? Trap
+{
+    let first_stmt_input: @[u8] = "machine f() {/* c */ x = 1;}\n";
+    let first_stmt_expected: @[u8] = "machine f() {\n    /* c */\n    x = 1;\n}\n";
+    require_true(check_format_exact(buffers, first_stmt_input, first_stmt_expected));
+
+    let before_close_input: @[u8] = "machine f() { x = 1; /* c */ }\n";
+    let before_close_expected: @[u8] = "machine f() {\n    x = 1;\n    /* c */\n}\n";
+    require_true(check_format_exact(buffers, before_close_input, before_close_expected));
+
+    let between_stmt_input: @[u8] = "machine f() { x = 1; /* c */ y = 2; }\n";
+    let between_stmt_expected: @[u8] = "machine f() {\n    x = 1;\n    /* c */\n    y = 2;\n}\n";
+    require_true(check_format_exact(buffers, between_stmt_input, between_stmt_expected));
+
+    let empty_body_input: @[u8] = "machine f() { /* c */ }\n";
+    let empty_body_expected: @[u8] = "machine f() {\n    /* c */\n}\n";
+    require_true(check_format_exact(buffers, empty_body_input, empty_body_expected));
+}

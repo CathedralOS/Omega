@@ -95,12 +95,72 @@ public machine verify_preserved(
         let outcome: bool8 = match orig_token_count >= 2 && orig_tokens.length >= 2 && token_index <= orig_token_count - 2 && token_index <= orig_tokens.length - 2 {
             true -> {
                 let next_token_kind: u8 = orig_tokens[token_index + 1].kind;
-                orig_tokens[token_index].kind == |stream|::FK_COMMA && (next_token_kind == |stream|::FK_RPAREN || next_token_kind == |stream|::FK_RBRACKET
-                    || next_token_kind == |stream|::FK_RBRACE)
+                match {
+                    orig_tokens[token_index].kind != |stream|::FK_COMMA -> false,
+                    next_token_kind == |stream|::FK_RBRACKET || next_token_kind == |stream|::FK_RBRACE -> true,
+                    next_token_kind == |stream|::FK_RPAREN -> !is_singleton_bare_paren_comma(orig_tokens, token_index),
+                    _ -> false
+                }
             },
             _ -> false
         };
         outcome
+
+        machine is_singleton_bare_paren_comma(
+            orig_tokens: @[|stream|::CodeToken],
+            comma_index: u64
+        ) -> bool8 {
+            transition comma_index > 0 && comma_index < orig_tokens.length {
+                true -> scan_open_paren(orig_tokens, comma_index - 1, 0, 0, 0),
+                _ -> false
+            }
+
+            machine scan_open_paren(
+                orig_tokens: @[|stream|::CodeToken],
+                scan_index: u64,
+                paren_depth: u64,
+                bracket_depth: u64,
+                brace_depth: u64
+            ) -> bool8
+                requires scan_index < orig_tokens.length
+                terminates by scan_index
+            {
+                let kind: u8 = orig_tokens[scan_index].kind;
+                let flat: bool8 = paren_depth == 0 && bracket_depth == 0 && brace_depth == 0;
+                let outcome: bool8 = match {
+                    flat && kind == |stream|::FK_COMMA -> false,
+                    flat && kind == |stream|::FK_LPAREN ->
+                        match scan_index > 0 {
+                            true -> {
+                                let prev_kind: u8 = orig_tokens[scan_index - 1].kind;
+                                !(prev_kind == |stream|::FK_IDENT || prev_kind == |stream|::FK_KW_MACHINE || prev_kind == |stream|::FK_RPAREN
+                                    || prev_kind == |stream|::FK_RBRACKET || prev_kind == |stream|::FK_GT)
+                            },
+                            _ -> true
+                        },
+                    scan_index == 0 -> false,
+                    _ -> {
+                        let next_paren: u64 = match {
+                            kind == |stream|::FK_RPAREN && paren_depth < 1024 -> paren_depth + 1,
+                            kind == |stream|::FK_LPAREN && paren_depth > 0 -> paren_depth - 1,
+                            _ -> paren_depth
+                        };
+                        let next_bracket: u64 = match {
+                            kind == |stream|::FK_RBRACKET && bracket_depth < 1024 -> bracket_depth + 1,
+                            kind == |stream|::FK_LBRACKET && bracket_depth > 0 -> bracket_depth - 1,
+                            _ -> bracket_depth
+                        };
+                        let next_brace: u64 = match {
+                            kind == |stream|::FK_RBRACE && brace_depth < 1024 -> brace_depth + 1,
+                            kind == |stream|::FK_LBRACE && brace_depth > 0 -> brace_depth - 1,
+                            _ -> brace_depth
+                        };
+                        scan_open_paren(orig_tokens, scan_index - 1, next_paren, next_bracket, next_brace)
+                    }
+                };
+                outcome
+            }
+        }
     }
 
     machine is_redundant_import_alias(

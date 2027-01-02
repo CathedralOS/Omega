@@ -136,11 +136,12 @@ impl<'a> FormatterTokenStream<'a> {
                 TokenKind::Comment(comment_kind) => {
                     has_trivia_since_previous_code_token = true;
                     // The lexer stops a `//` comment before `\n`, leaving any
-                    // CRLF `\r` attached to the comment slice. Strip that
-                    // trailing `\r` so CRLF inputs format identically to LF
-                    // inputs without emitting mixed line endings.
+                    // trailing spaces, tabs, or CRLF `\r` attached to the comment
+                    // slice. Strip trailing horizontal whitespace so CRLF inputs
+                    // and trailing spaces in line comments normalize cleanly and
+                    // agree with `push_newline` during verification.
                     let comment_text = if comment_kind == CommentKind::Line {
-                        token_text.strip_suffix('\r').unwrap_or(token_text)
+                        token_text.trim_end_matches([' ', '\t', '\r'])
                     } else {
                         token_text
                     };

@@ -170,14 +170,46 @@ impl<'a> Printer<'a> {
         let mut parenthesis_depth = 0usize;
         let mut bracket_depth = 0usize;
         let mut brace_depth = 0usize;
+        let mut pending_control_brace = false;
         while scan_token_index < item_token_limit_index {
             let token_kind = self.tokens[scan_token_index].kind;
             if parenthesis_depth == 0 && bracket_depth == 0 && brace_depth == 0 {
+                if token_kind == TokenKind::Punctuation(PunctuationKind::Semicolon) {
+                    return Some(scan_token_index);
+                }
+                if token_kind == TokenKind::Punctuation(PunctuationKind::LeftBrace) {
+                    let one_based_closing_token_index =
+                        self.matching_delimiter_indexes[scan_token_index];
+                    if one_based_closing_token_index != 0 {
+                        let closing_token_index = (one_based_closing_token_index - 1) as usize;
+                        if closing_token_index < item_token_limit_index {
+                            let preceded_by_arrow = scan_token_index
+                                > declaration_start_token_index
+                                && self.tokens[scan_token_index - 1].kind
+                                    == TokenKind::Punctuation(PunctuationKind::Arrow);
+                            let followed_by_clause_continuation = closing_token_index + 1
+                                < item_token_limit_index
+                                && is_header_clause_brace_continuation(
+                                    self.tokens[closing_token_index + 1].kind,
+                                    self.tokens[closing_token_index + 1].text,
+                                );
+                            if pending_control_brace
+                                || preceded_by_arrow
+                                || followed_by_clause_continuation
+                            {
+                                pending_control_brace = false;
+                                scan_token_index = closing_token_index + 1;
+                                continue;
+                            }
+                        }
+                    }
+                    return Some(scan_token_index);
+                }
                 if matches!(
                     token_kind,
-                    TokenKind::Punctuation(PunctuationKind::LeftBrace | PunctuationKind::Semicolon)
+                    TokenKind::Keyword(KeywordKind::Match | KeywordKind::Transition)
                 ) {
-                    return Some(scan_token_index);
+                    pending_control_brace = true;
                 }
                 if matches!(
                     token_kind,
@@ -347,12 +379,19 @@ impl<'a> Printer<'a> {
                         && self.tokens[scan_token_index - 1].kind == TokenKind::Identifier))
                     || token_kind == TokenKind::Punctuation(PunctuationKind::Arrow);
                 if starts_header_clause {
-                    // Don't split on `->` inside `terminates by x -> Nat::Descending`.
+                    // Don't split on `->` inside `terminates by x -> Nat::Descending`
+                    // or outcome-specific `ensures Outcome::Success -> { ... }`.
                     let is_termination_order_arrow = self.tokens[clause_start_token_index].text
                         == "terminates"
                         && token_kind == TokenKind::Punctuation(PunctuationKind::Arrow);
+                    let is_outcome_ensures_arrow = self.tokens[clause_start_token_index].text
+                        == "ensures"
+                        && token_kind == TokenKind::Punctuation(PunctuationKind::Arrow)
+                        && scan_token_index + 1 < header_token_limit_index
+                        && self.tokens[scan_token_index + 1].kind
+                            == TokenKind::Punctuation(PunctuationKind::LeftBrace);
                     // Don't split on `reaches` inside a machine-type parameter.
-                    if !is_termination_order_arrow {
+                    if !is_termination_order_arrow && !is_outcome_ensures_arrow {
                         self.scratch_clause_token_ranges
                             .push((clause_start_token_index, scan_token_index));
                         clause_start_token_index = scan_token_index;
@@ -1102,6 +1141,41 @@ pub(super) fn has_valid_token_after_generic_close(
                 .first()
                 .is_some_and(u8::is_ascii_uppercase)
         }
+        TokenKind::NumericLiteral(_)
+        | TokenKind::StringLiteral
+        | TokenKind::Keyword(_)
+        | TokenKind::Punctuation(_)
+        | TokenKind::Whitespace
+        | TokenKind::Comment(_) => false,
+    }
+}
+
+pub(super) fn is_header_clause_brace_continuation(kind: TokenKind, text: &str) -> bool {
+    match kind {
+        TokenKind::Punctuation(
+            PunctuationKind::Semicolon
+            | PunctuationKind::Comma
+            | PunctuationKind::Dot
+            | PunctuationKind::LeftBracket
+            | PunctuationKind::EqualEqual
+            | PunctuationKind::ExclamationEqual
+            | PunctuationKind::Less
+            | PunctuationKind::LessEqual
+            | PunctuationKind::Greater
+            | PunctuationKind::GreaterEqual
+            | PunctuationKind::AndAnd
+            | PunctuationKind::PipePipe
+            | PunctuationKind::Plus
+            | PunctuationKind::Minus
+            | PunctuationKind::Asterisk
+            | PunctuationKind::Slash
+            | PunctuationKind::Percent
+            | PunctuationKind::Ampersand
+            | PunctuationKind::Pipe
+            | PunctuationKind::Caret,
+        ) => true,
+        TokenKind::Keyword(KeywordKind::As) => true,
+        TokenKind::Identifier => text == "in",
         TokenKind::NumericLiteral(_)
         | TokenKind::StringLiteral
         | TokenKind::Keyword(_)

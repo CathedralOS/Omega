@@ -118,17 +118,76 @@ fn is_code_token_kind(kind: TokenKind) -> bool {
 
 #[inline]
 fn is_trailing_comma(tokens: &[CodeToken<'_>], comma_index: usize) -> bool {
-    tokens[comma_index].kind == TokenKind::Punctuation(PunctuationKind::Comma)
-        && tokens.get(comma_index + 1).is_some_and(|next| {
-            matches!(
-                next.kind,
-                TokenKind::Punctuation(
-                    PunctuationKind::RightParen
-                        | PunctuationKind::RightBracket
-                        | PunctuationKind::RightBrace
-                )
-            )
-        })
+    if tokens[comma_index].kind != TokenKind::Punctuation(PunctuationKind::Comma) {
+        return false;
+    }
+    let Some(next) = tokens.get(comma_index + 1) else {
+        return false;
+    };
+    match next.kind {
+        TokenKind::Punctuation(PunctuationKind::RightBracket | PunctuationKind::RightBrace) => true,
+        TokenKind::Punctuation(PunctuationKind::RightParen) => {
+            !is_singleton_bare_parenthesized_comma(tokens, comma_index)
+        }
+        TokenKind::Identifier
+        | TokenKind::NumericLiteral(_)
+        | TokenKind::StringLiteral
+        | TokenKind::Keyword(_)
+        | TokenKind::Punctuation(_)
+        | TokenKind::Whitespace
+        | TokenKind::Comment(_) => false,
+    }
+}
+
+fn is_singleton_bare_parenthesized_comma(tokens: &[CodeToken<'_>], comma_index: usize) -> bool {
+    let mut scan_index = comma_index;
+    let mut parenthesis_depth = 0usize;
+    let mut bracket_depth = 0usize;
+    let mut brace_depth = 0usize;
+    while scan_index > 0 {
+        scan_index -= 1;
+        match tokens[scan_index].kind {
+            TokenKind::Punctuation(PunctuationKind::RightParen) => parenthesis_depth += 1,
+            TokenKind::Punctuation(PunctuationKind::LeftParen) => {
+                if parenthesis_depth == 0 && bracket_depth == 0 && brace_depth == 0 {
+                    let preceded_by_callee_or_header = scan_index > 0
+                        && matches!(
+                            tokens[scan_index - 1].kind,
+                            TokenKind::Identifier
+                                | TokenKind::Keyword(KeywordKind::Machine)
+                                | TokenKind::Punctuation(
+                                    PunctuationKind::RightParen
+                                        | PunctuationKind::RightBracket
+                                        | PunctuationKind::Greater
+                                )
+                        );
+                    return !preceded_by_callee_or_header;
+                }
+                parenthesis_depth = parenthesis_depth.saturating_sub(1);
+            }
+            TokenKind::Punctuation(PunctuationKind::RightBracket) => bracket_depth += 1,
+            TokenKind::Punctuation(PunctuationKind::LeftBracket) => {
+                bracket_depth = bracket_depth.saturating_sub(1);
+            }
+            TokenKind::Punctuation(PunctuationKind::RightBrace) => brace_depth += 1,
+            TokenKind::Punctuation(PunctuationKind::LeftBrace) => {
+                brace_depth = brace_depth.saturating_sub(1);
+            }
+            TokenKind::Punctuation(PunctuationKind::Comma)
+                if parenthesis_depth == 0 && bracket_depth == 0 && brace_depth == 0 =>
+            {
+                return false;
+            }
+            TokenKind::Identifier
+            | TokenKind::NumericLiteral(_)
+            | TokenKind::StringLiteral
+            | TokenKind::Keyword(_)
+            | TokenKind::Punctuation(_)
+            | TokenKind::Whitespace
+            | TokenKind::Comment(_) => {}
+        }
+    }
+    false
 }
 
 // @Volatile: must stay in sync with `printer::find_redundant_import_alias_keyword`.
@@ -229,5 +288,12 @@ mod tests {
         let tok_err =
             verify_pair("machine f() -> u64 { 1 }\n", "machine f() -> u64 { 2 }\n").unwrap_err();
         assert!(tok_err.contains("token stream diverged"));
+
+        let singleton_pattern_err = verify_pair(
+            "machine f(p: P) ensures match p { (x,) -> x } { }\n",
+            "machine f(p: P) ensures match p { (x) -> x } { }\n",
+        )
+        .unwrap_err();
+        assert!(singleton_pattern_err.contains("token stream diverged"));
     }
 }

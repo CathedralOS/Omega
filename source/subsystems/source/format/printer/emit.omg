@@ -150,9 +150,46 @@ public machine push_newline(
         requires remaining_count <= output_bytes.length
         terminates by remaining_count
     {
-        transition remaining_count > 0 && output_bytes[remaining_count - 1] == 32 {
+        let last_is_ws: bool8 = match remaining_count > 0 {
+            true -> {
+                let byte_val: u8 = output_bytes[remaining_count - 1];
+                byte_val == 32 || byte_val == 9
+            },
+            _ -> false
+        };
+        transition last_is_ws {
             true -> trim_spaces(output_bytes, remaining_count - 1),
             _ -> remaining_count
+        }
+    }
+}
+
+public machine line_has_only_indent(
+    output_bytes: @[u8],
+    out_buffer: @OutBuf
+) -> bool8 {
+    let outcome: bool8 = match out_buffer.line_start <= out_buffer.len && out_buffer.len <= output_bytes.length {
+        true -> scan_spaces(output_bytes, out_buffer.line_start, out_buffer.len),
+        _ -> false
+    };
+    outcome
+
+    machine scan_spaces(
+        output_bytes: @[u8],
+        byte_index: u64,
+        limit: u64
+    ) -> bool8
+        requires byte_index <= limit, limit <= output_bytes.length
+        terminates by limit - byte_index
+    {
+        let is_space: bool8 = match byte_index < limit {
+            true -> output_bytes[byte_index] == 32,
+            _ -> false
+        };
+        transition {
+            byte_index == limit -> true,
+            is_space -> scan_spaces(output_bytes, byte_index + 1, limit),
+            _ -> false
         }
     }
 }
@@ -362,10 +399,55 @@ public machine emit_inline_comments_before(
     match token_index < tokens.length {
         true -> {
             let token_record: |stream|::CodeToken = tokens[token_index];
-            emit_inline_comment_loop(source_bytes, comments, token_record.inline_start as u64, token_record.inline_len as u64, 0, output_bytes, out_buffer)
+            let inline_count: u64 = token_record.inline_len as u64;
+            match inline_count > 0 {
+                true ->
+                    match line_has_only_indent(output_bytes, out_buffer) {
+                        true -> {
+                            let line_indent: u64 = col(out_buffer);
+                            emit_promoted_inline_loop(
+                                source_bytes,
+                                comments,
+                                token_record.inline_start as u64,
+                                inline_count,
+                                0,
+                                line_indent,
+                                output_bytes,
+                                out_buffer
+                            )
+                        },
+                        _ -> emit_inline_comment_loop(source_bytes, comments, token_record.inline_start as u64, inline_count, 0, output_bytes, out_buffer)
+                    },
+                _ -> {}
+            }
         },
         _ -> {}
     };
+
+    machine emit_promoted_inline_loop(
+        source_bytes: @[u8],
+        comments: @[|stream|::Comment],
+        base: u64,
+        item_count: u64,
+        comment_index: u64,
+        line_indent: u64,
+        output_bytes: @mutable [u8],
+        out_buffer: @mutable OutBuf
+    )
+        requires comment_index <= item_count
+        terminates by item_count - comment_index
+    {
+        match comment_index < item_count && base <= comments.length && comment_index < comments.length - base && !out_buffer.overflow {
+            true -> {
+                let comment_record: |stream|::Comment = comments[base + comment_index];
+                push_span(source_bytes, comment_record.start as u64, comment_record.len as u64, output_bytes, out_buffer);
+                push_newline(output_bytes, out_buffer);
+                push_indent(output_bytes, out_buffer, line_indent);
+                emit_promoted_inline_loop(source_bytes, comments, base, item_count, comment_index + 1, line_indent, output_bytes, out_buffer)
+            },
+            _ -> {}
+        };
+    }
 
     machine emit_inline_comment_loop(
         source_bytes: @[u8],
@@ -391,6 +473,65 @@ public machine emit_inline_comments_before(
                 push_span(source_bytes, comment_record.start as u64, comment_record.len as u64, output_bytes, out_buffer);
                 push_byte(output_bytes, out_buffer, 32);
                 emit_inline_comment_loop(source_bytes, comments, base, item_count, comment_index + 1, output_bytes, out_buffer)
+            },
+            _ -> {}
+        };
+    }
+}
+
+public machine emit_closing_delimiter(
+    source_bytes: @[u8],
+    tokens: @[|stream|::CodeToken],
+    comments: @[|stream|::Comment],
+    rules: |rules_mod|::FormatRules,
+    close_token_index: u64,
+    inner_indent: u64,
+    outer_indent: u64,
+    output_bytes: @mutable [u8],
+    out_buffer: @mutable OutBuf
+) {
+    emit_leading_comments_and_blank(source_bytes, tokens, comments, rules, close_token_index, inner_indent, false, output_bytes, out_buffer);
+    match close_token_index < tokens.length {
+        true -> {
+            let token_record: |stream|::CodeToken = tokens[close_token_index];
+            emit_closing_inline_loop(
+                source_bytes,
+                comments,
+                token_record.inline_start as u64,
+                token_record.inline_len as u64,
+                0,
+                inner_indent,
+                output_bytes,
+                out_buffer
+            );
+            start_line(output_bytes, out_buffer, outer_indent);
+            push_span(source_bytes, token_record.start as u64, token_record.len as u64, output_bytes, out_buffer);
+        },
+        _ -> {
+            start_line(output_bytes, out_buffer, outer_indent);
+        }
+    };
+
+    machine emit_closing_inline_loop(
+        source_bytes: @[u8],
+        comments: @[|stream|::Comment],
+        base: u64,
+        item_count: u64,
+        comment_index: u64,
+        inner_indent: u64,
+        output_bytes: @mutable [u8],
+        out_buffer: @mutable OutBuf
+    )
+        requires comment_index <= item_count
+        terminates by item_count - comment_index
+    {
+        match comment_index < item_count && base <= comments.length && comment_index < comments.length - base && !out_buffer.overflow {
+            true -> {
+                let comment_record: |stream|::Comment = comments[base + comment_index];
+                start_line(output_bytes, out_buffer, inner_indent);
+                push_span(source_bytes, comment_record.start as u64, comment_record.len as u64, output_bytes, out_buffer);
+                push_newline(output_bytes, out_buffer);
+                emit_closing_inline_loop(source_bytes, comments, base, item_count, comment_index + 1, inner_indent, output_bytes, out_buffer)
             },
             _ -> {}
         };
@@ -818,6 +959,7 @@ public machine emit_inline_list_items(
     scratch: @[|scan_mod|::ListItem],
     base: u64,
     item_count: u64,
+    preserve_singleton_comma: bool8,
     indent: u64,
     output_bytes: @mutable [u8],
     out_buffer: @mutable OutBuf
@@ -832,6 +974,7 @@ public machine emit_inline_list_items(
         scratch,
         base,
         item_count,
+        preserve_singleton_comma,
         0,
         indent,
         output_bytes,
@@ -848,6 +991,7 @@ public machine emit_inline_list_items(
         scratch: @[|scan_mod|::ListItem],
         base: u64,
         item_count: u64,
+        preserve_singleton_comma: bool8,
         token_index: u64,
         indent: u64,
         output_bytes: @mutable [u8],
@@ -876,7 +1020,7 @@ public machine emit_inline_list_items(
                     output_bytes,
                     out_buffer
                 );
-                match current_item.comma > 0 && (token_index + 1 < item_count || rules.trailing_comma != |rules_mod|::TRAILING_COMMA_NEVER) {
+                match current_item.comma > 0 && (token_index + 1 < item_count || preserve_singleton_comma || rules.trailing_comma != |rules_mod|::TRAILING_COMMA_NEVER) {
                     true -> emit_token_text(source_bytes, tokens, comments, (current_item.comma - 1) as u64, output_bytes, out_buffer),
                     _ -> {}
                 };
@@ -890,6 +1034,7 @@ public machine emit_inline_list_items(
                     scratch,
                     base,
                     item_count,
+                    preserve_singleton_comma,
                     token_index + 1,
                     indent,
                     output_bytes,
@@ -1571,9 +1716,7 @@ public machine format_machine_params(
                 output_bytes,
                 out_buffer
             );
-            emit_leading_comments_and_blank(source_bytes, tokens, comments, rules, rparen, item_ind, false, output_bytes, out_buffer);
-            start_line(output_bytes, out_buffer, indent);
-            emit_token_text(source_bytes, tokens, comments, rparen, output_bytes, out_buffer);
+            emit_closing_delimiter(source_bytes, tokens, comments, rules, rparen, item_ind, indent, output_bytes, out_buffer);
             $scratch_top = saved_top;
         }
     };

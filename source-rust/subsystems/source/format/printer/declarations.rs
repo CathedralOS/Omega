@@ -323,13 +323,11 @@ impl<'a> Printer<'a> {
                         body_kind,
                     );
                 }
-                self.emit_leading_comments_and_blank_lines(
+                self.emit_closing_delimiter(
                     close_brace_index,
                     indent + self.rules.indent_width,
-                    false,
+                    indent,
                 );
-                self.start_line(indent);
-                self.emit_token_text(close_brace_index);
                 self.emit_trailing_comment(close_brace_index);
                 self.push_newline();
                 close_brace_index + 1
@@ -397,11 +395,13 @@ impl<'a> Printer<'a> {
         item_limit_token_index: usize,
         following_comma_index: Option<usize>,
         is_last_item: bool,
+        preserve_trailing_comma: bool,
         indent: usize,
     ) {
         if let Some(comma_token_index) = following_comma_index {
-            let keep_comma =
-                !is_last_item || !matches!(self.rules.trailing_comma, TrailingComma::Never);
+            let keep_comma = !is_last_item
+                || preserve_trailing_comma
+                || !matches!(self.rules.trailing_comma, TrailingComma::Never);
             let item_has_trailing_comment = item_limit_token_index > item_start_token_index
                 && self.tokens[item_limit_token_index - 1].has_trailing_comment();
             let comma_has_leading_comments = self.tokens[comma_token_index].has_leading_comments();
@@ -503,17 +503,16 @@ impl<'a> Printer<'a> {
                         parameter_limit_token_index,
                         following_comma_token_index,
                         is_last_parameter,
+                        false,
                         parameter_indent_columns,
                     );
                     self.push_newline();
                 }
-                self.emit_leading_comments_and_blank_lines(
+                self.emit_closing_delimiter(
                     parameter_close_paren_index,
                     parameter_indent_columns,
-                    false,
+                    indent,
                 );
-                self.start_line(indent);
-                self.emit_token_text(parameter_close_paren_index);
             }
         }
         self.scratch_item_token_ranges
@@ -751,13 +750,11 @@ impl<'a> Printer<'a> {
                 BlockKind::DeclarationBody,
             );
         }
-        self.emit_leading_comments_and_blank_lines(
+        self.emit_closing_delimiter(
             closing_brace_token_index,
             indent + self.rules.indent_width,
-            false,
+            indent,
         );
-        self.start_line(indent);
-        self.emit_token_text(closing_brace_token_index);
         self.emit_trailing_comment(closing_brace_token_index);
         self.push_newline();
         closing_brace_token_index + 1
