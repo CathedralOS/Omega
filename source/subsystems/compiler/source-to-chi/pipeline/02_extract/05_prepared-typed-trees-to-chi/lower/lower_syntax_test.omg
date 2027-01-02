@@ -15676,15 +15676,20 @@ public machine test_increasing_to_and_ranged_bounded_distance_progress_twins()
     |ranking_inputs|::progress(@tables, @resolved, @typed, @prepared, @decl_inc, 0u64, @mutable program, 0u32, 3u64);
     |support|::require_ok(|lowered_program|::is_ok(@program) && |lowered_program|::progress_at(@program, 3u64).rank_count == 0u32);
 
-    // Negative twin E: tuple ranking with no view (`ranking_view.count == 0`) fails closed.
-    mutable decl_tuple_range: |machine_declarations|::Machine = |machine_declarations|::Machine {
+    // Positive E: 2-subject tuple ranking with no view (`ranking_view.count == 0`) emits 2 components.
+    mutable decl_tuple: |machine_declarations|::Machine = |machine_declarations|::Machine {
         terminates_guarantee: true,
         parameters: |relocation|::PageHandleSpan { count: 2u32, .. },
         ranking_subjects: |support|::make_span(0u64, 2u64),
         ..
     };
-    |ranking_inputs|::progress(@tables, @resolved, @typed, @prepared, @decl_tuple_range, 0u64, @mutable program, 0u32, 4u64);
-    |support|::require_ok(|lowered_program|::is_ok(@program) && |lowered_program|::progress_at(@program, 4u64).rank_count == 0u32);
+    |ranking_inputs|::progress(@tables, @resolved, @typed, @prepared, @decl_tuple, 0u64, @mutable program, 0u32, 4u64);
+    |support|::require_ok(|lowered_program|::is_ok(@program) && |lowered_program|::progress_at(@program, 4u64).rank_count == 2u32);
+
+    // Negative twin F: view arguments without an explicit view fail closed with rank_count == 0.
+    decl_tuple.ranking_view_arguments = |support|::make_span(2u64, 1u64);
+    |ranking_inputs|::progress(@tables, @resolved, @typed, @prepared, @decl_tuple, 0u64, @mutable program, 0u32, 5u64);
+    |support|::require_ok(|lowered_program|::is_ok(@program) && |lowered_program|::progress_at(@program, 5u64).rank_count == 0u32);
 
     |support|::release_tables_and_program(move tables, move resolved, move typed, move prepared, move program);
 }

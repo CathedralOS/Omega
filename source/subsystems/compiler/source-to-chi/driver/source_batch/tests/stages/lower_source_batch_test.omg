@@ -3240,16 +3240,19 @@ public machine test_lower_selected_rankings()
     expect("machine walk(a: u8) terminates by (a as u16) {}", 1, false);
     expect("machine walk(a: u8) terminates by a + (255 + 1) {}", 0, true);
     expect("machine walk(a: u8) terminates by a * (256 - 255) {}", 1, false);
-    expect("machine signed(n: i32) terminates by n {}", 0, true);
+    expect("machine signed(n: i32) terminates by n {}", 1, false);
+    expect("machine signed_wide(n: i128) terminates by n {}", 0, true);
     expect("machine triple(n: u64, m: u8, k: u32) terminates by (n, m, k) {}", 1, false);
-    expect("machine pair(n: u64, m: i32) terminates by (n, m) {}", 0, true);
+    expect("machine pair(n: u64, m: i32) terminates by (n, m) {}", 1, false);
+    expect("machine pair_wide(n: u64, m: i128) terminates by (n, m) {}", 0, true);
     expect("machine pair(n: u64, m: u8) terminates by (n, m | 1u8) {}", 0, true);
     expect("machine scalar(n: u64) terminates by n -> Slice::Length {}", 0, true);
     expect("machine pair(xs: @[u8], ys: @[u8]) terminates by (xs, ys) -> Slice::Length {}", 0, true);
     expect("machine arg(xs: @[u8]) terminates by xs -> Slice::Length(2u64) {}", 0, true);
     expect("machine walk(n: u64) terminates by n -> Nat::Descending {} machine Nat::Descending(n: u64) -> u64 { n }", 0, true);
     expect("machine bogus(n: u64) terminates by n -> Order {} machine Order(n: u64) -> u64 { n }", 0, true);
-    expect("machine caller() { machine helper(n: i32) terminates by n {} }", 1, true);
+    expect("machine caller() { machine helper(n: i32) terminates by n {} }", 2, false);
+    expect("machine caller() { machine helper(n: i128) terminates by n {} }", 1, true);
 
     machine expect(
         source: @[u8],

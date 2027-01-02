@@ -533,6 +533,51 @@ fn positive_signed_rank_crossing_zero_across_mutual_states() {
     );
 }
 
+#[test]
+fn positive_direct_signed_rank_crossing_zero() {
+    let step = counter_guarded_state(
+        "step",
+        "counter: @mutable u64, current: i32",
+        "requires current > -2i32 && current <= 3i32 terminates by current",
+        None,
+        "countdown_signed(current - 1i32, counter)",
+    );
+    let declarations = format!(
+        "machine countdown_signed(remaining: i32, visits: @mutable u64)\n\
+         requires remaining >= -2i32 && remaining <= 3i32 terminates by remaining {{\n\
+             transition remaining > -2i32 {{ true -> step(visits, remaining), false -> {{}} }}\n\
+         {step}}}"
+    );
+    // 3 -> 2 -> 1 -> 0 -> -1 -> -2 : 5 steps.
+    assert_positive_trap_check(
+        "torture_direct_signed_rank_crossing_zero",
+        &declarations,
+        "    mutable visits: u64 = 0u64;\n    countdown_signed(3i32, @mutable visits);",
+        "visits == 5u64",
+    );
+}
+
+#[test]
+fn negative_direct_signed_rank_non_decreasing() {
+    let source = r#"
+machine bad_signed_countdown(remaining: i32) -> i32
+    requires remaining >= -2i32 && remaining <= 3i32
+    terminates by remaining
+{
+    transition remaining > -2i32 {
+        true -> bad_signed_countdown(remaining),
+        false -> remaining
+    }
+}
+machine main() { let _: i32 = bad_signed_countdown(3i32); }
+"#;
+    assert_negative_rejected_cleanly(
+        "torture_neg_direct_signed_rank_non_decreasing",
+        source,
+        &["terminates by", "decrease", "rank", "cycle"],
+    );
+}
+
 // ============================================================================
 // NEGATIVE TWINS (MUST BE SOUNDLY REJECTED: 0 exit-0 escapes, 0 ICEs)
 // ============================================================================

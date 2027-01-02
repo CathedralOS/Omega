@@ -600,7 +600,14 @@ public machine test_plain_bool_and_contract_fact_errors_rewind()
     refused(@mutable file, "machine read(x: u8,) {}", 19, 20, "expected identifier, found punctuation `)`");
     refused(@mutable file, "machine read() requires true : false {}", 29, 30, "expected `;`, `,`, or end of proof facts");
     refused(@mutable file, "machine read() requires true -> false {}", 29, 31, "expected `;`, `,`, or end of proof facts");
-    refused(@mutable file, "machine bad() requires 1 in 2 {}", 28, 29, "`in` range proof facts require a range separator");
+    refused(@mutable file, "machine bad() requires 1 in 2 {}", 28, 29, "expected identifier, found numeric literal `2`");
+    refused(
+        @mutable file,
+        "machine bad(n: u64) terminates by n in 0..=10 {}",
+        36,
+        38,
+        "ranking intervals (`in lo..hi`) are retired: express bounds with `requires`/`ensures` or a private helper"
+    );
     |source_syntax|::parsed_text_release(move file);
 
     machine refused(
