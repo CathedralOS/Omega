@@ -208,6 +208,7 @@ pub struct SideTableExtractRequest<'a> {
         &'a [terminal_check_tables::mathematics::MathematicalExportSelection],
     pub publication: terminal_codec::TerminalPublication,
     pub collect_mathematics: bool,
+    pub allow_external_chi_boundaries: bool,
     pub prelude_declarations: Option<&'a BuildPreludeDeclarations>,
 }
 
@@ -258,6 +259,7 @@ pub fn extract_side_table_bodies_with_tail_plan(
         selected_mathematical_exports,
         publication,
         collect_mathematics,
+        allow_external_chi_boundaries,
         prelude_declarations,
     } = request;
     let sources = *sources;
@@ -322,6 +324,7 @@ pub fn extract_side_table_bodies_with_tail_plan(
             target,
             publication,
             scope,
+            allow_external_chi_boundaries: *allow_external_chi_boundaries,
             prelude_declarations,
         },
         orchestration::SideTableRootSelections {
@@ -534,6 +537,7 @@ mod test_helpers {
             selected_mathematical_exports: request.selected_mathematical_exports,
             publication: request.publication,
             collect_mathematics: request.collect_mathematics,
+            allow_external_chi_boundaries: false,
             prelude_declarations: request.prelude_reuse.declarations,
         };
         let extracted = extract_side_table_bodies(input, &extract_req)?;
@@ -578,6 +582,7 @@ mod test_helpers {
             selected_mathematical_exports: request.selected_mathematical_exports,
             publication: request.publication,
             collect_mathematics: request.collect_mathematics,
+            allow_external_chi_boundaries: false,
             prelude_declarations: request.prelude_reuse.declarations,
         };
         let (extracted, pending) = extract_side_table_bodies_with_tail_plan(input, &extract_req)?;

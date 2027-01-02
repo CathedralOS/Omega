@@ -93,6 +93,102 @@ fn record_inline_machine_requires(
     Ok(())
 }
 
+fn resolved_inline_mathematical_definition<'a>(
+    context: &'a SideTableContext<'a>,
+    scope: &ClauseScope<'_>,
+    call_expression: ExpressionHandle,
+    call: &syntax_trees::expression::TableCallExpression,
+) -> Option<&'a syntax_trees::item::MathematicalDefinition> {
+    let is_math_def = |symbol: &symbol_resolved_trees::side_table::SymbolId| {
+        context
+            .resolved
+            .mathematical_definitions
+            .iter()
+            .any(|(candidate, _)| candidate == symbol)
+    };
+    let math_symbol = context
+        .dense_index
+        .expression_slot(call_expression)
+        .and_then(|slot| context.typed.call_target_for_expression(slot))
+        .and_then(symbol_resolved_trees::side_table::SymbolId::new)
+        .filter(is_math_def)
+        .or_else(|| {
+            context
+                .resolved
+                .expression_symbol(context.dense_index, call_expression)
+                .filter(is_math_def)
+        })
+        .or_else(|| {
+            call.callee
+                .is_valid()
+                .then(|| {
+                    context
+                        .resolved
+                        .expression_symbol(context.dense_index, call.callee)
+                })
+                .flatten()
+                .filter(is_math_def)
+        })
+        .or_else(|| {
+            let name = if !call.target.as_str(context.syntax).is_empty() {
+                call.target.as_str(context.syntax)
+            } else if call.callee.is_valid()
+                && let ExpressionNode::Name { members, .. } =
+                    context.syntax.expressions.expression(call.callee)
+                && let [ident] = context.syntax.expressions.identifier_path_members(*members)
+            {
+                ident.as_str(context.syntax)
+            } else {
+                return None;
+            };
+            scope
+                .relation_bindings
+                .iter()
+                .rev()
+                .find_map(|(bound_name, sym)| (bound_name.as_ref() == name).then_some(*sym))
+        })?;
+    let &(_, handle) = context
+        .resolved
+        .mathematical_definitions
+        .iter()
+        .find(|(candidate, _)| *candidate == math_symbol)?;
+    Some(context.syntax.items.mathematical_definition(handle))
+}
+
+fn record_inline_definition_requires(
+    context: &SideTableContext<'_>,
+    caller_scope: &ClauseScope<'_>,
+    inlined_scope: &ClauseScope<'_>,
+    definition: &syntax_trees::item::MathematicalDefinition,
+    call_expression: ExpressionHandle,
+    out: &mut Vec<terminal_check_tables::program::ClauseCall>,
+) -> Checked<()> {
+    let source =
+        crate::SourceOrigin::of(context.syntax.expressions.source_span(call_expression)).span();
+    for contract in context
+        .syntax
+        .items
+        .capability_contracts(definition.contracts)
+    {
+        if contract.kind != CapabilityContractKind::Requires {
+            continue;
+        }
+        for fact in context.syntax.items.proof_facts(contract.facts) {
+            let mut req_clauses = Vec::new();
+            lower_proof_fact(context, inlined_scope, fact.clone(), &mut req_clauses)?;
+            for requirement in req_clauses {
+                out.push(terminal_check_tables::program::ClauseCall {
+                    premises: caller_scope.premises.clone(),
+                    requirement,
+                    at_completion: caller_scope.at_completion,
+                    source,
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn collect_clause_calls_in_fact(
     context: &SideTableContext<'_>,
     scope: &ClauseScope<'_>,
@@ -189,7 +285,56 @@ fn collect_clause_calls_in_expr(
             for argument in &arguments {
                 collect_clause_calls_in_expr(context, scope, *argument, out)?;
             }
-            if let Some(machine) = resolved_inline_machine(
+            if let Some(definition) =
+                resolved_inline_mathematical_definition(context, scope, expression, &call)
+            {
+                let parameters: Vec<Arc<str>> = context
+                    .syntax
+                    .items
+                    .mathematical_parameters(definition.parameters)
+                    .iter()
+                    .map(|&param_handle| {
+                        Arc::from(
+                            context
+                                .syntax
+                                .items
+                                .mathematical_parameter(param_handle)
+                                .name
+                                .as_str(context.syntax),
+                        )
+                    })
+                    .collect();
+                if parameters.len() == arguments.len() {
+                    let bindings = parameters
+                        .into_iter()
+                        .zip(arguments.iter().copied())
+                        .collect();
+                    if let Some(mut inlined_scope) = scope.push_arg_substitutions(bindings) {
+                        bind_definition_constants(
+                            context,
+                            scope,
+                            &mut inlined_scope,
+                            definition.type_parameters,
+                            &call,
+                        )?;
+                        bind_definition_type_params(
+                            context,
+                            scope,
+                            &mut inlined_scope,
+                            definition.type_parameters,
+                            &call,
+                        );
+                        record_inline_definition_requires(
+                            context,
+                            scope,
+                            &inlined_scope,
+                            definition,
+                            expression,
+                            out,
+                        )?;
+                    }
+                }
+            } else if let Some(machine) = resolved_inline_machine(
                 context,
                 scope.conformance,
                 scope.spec_type_args,
@@ -262,8 +407,12 @@ fn collect_clause_calls_in_expr(
                             continue;
                         }
                         let mut arm_scope = scope.clone();
+                        let mut arm_unreachable = false;
                         for prior in &prior_conditions {
                             let mut negated = negate_proposition_for_premise(prior);
+                            if matches!(negated, Proposition::Falsehood) {
+                                arm_unreachable = true;
+                            }
                             push_flattened_proposition(&mut negated, &mut arm_scope.premises);
                         }
                         match patterns.first() {
@@ -273,6 +422,9 @@ fn collect_clause_calls_in_expr(
                                     context, &arm_scope, &subject, *val_expr,
                                 ) {
                                     prior_conditions.push(matched.clone());
+                                    if matches!(matched, Proposition::Falsehood) {
+                                        arm_unreachable = true;
+                                    }
                                     push_flattened_proposition(
                                         &mut matched.clone(),
                                         &mut arm_scope.premises,
@@ -282,10 +434,16 @@ fn collect_clause_calls_in_expr(
                             Some(MatchPattern::Wildcard) | None => {}
                             Some(MatchPattern::Destructure(_)) => continue,
                         }
+                        if arm_unreachable {
+                            continue;
+                        }
                         if arm.guard.is_valid() {
                             collect_clause_calls_in_expr(context, &arm_scope, arm.guard, out)?;
                             if let Ok(mut guard) = lower_proposition(context, &arm_scope, arm.guard)
                             {
+                                if matches!(guard, Proposition::Falsehood) {
+                                    continue;
+                                }
                                 push_flattened_proposition(&mut guard, &mut arm_scope.premises);
                             }
                         }
@@ -375,26 +533,40 @@ fn resolve_inline_struct_field_chain<'a>(
         };
         bind_definition_constants(context, &current_scope, &mut inlined_scope, generics, call)?;
         bind_definition_type_params(context, &current_scope, &mut inlined_scope, generics, call);
-        if let Some(out) = clause_calls_out.as_deref_mut()
-            && let Some(machine) = resolved_inline_machine(
+        if let Some(out) = clause_calls_out.as_deref_mut() {
+            if let Some(definition) = resolved_inline_mathematical_definition(
+                context,
+                &current_scope,
+                current_expression,
+                call,
+            ) {
+                record_inline_definition_requires(
+                    context,
+                    &current_scope,
+                    &inlined_scope,
+                    definition,
+                    current_expression,
+                    out,
+                )?;
+            } else if let Some(machine) = resolved_inline_machine(
                 context,
                 current_scope.conformance,
                 current_scope.spec_type_args,
                 current_expression,
                 call,
-            )
-            && let [entry] = context.syntax.items.state_handles(machine.states)
-        {
-            let state = context.syntax.items.state(*entry);
-            record_inline_machine_requires(
-                context,
-                &current_scope,
-                &inlined_scope,
-                machine,
-                state,
-                current_expression,
-                out,
-            )?;
+            ) && let [entry] = context.syntax.items.state_handles(machine.states)
+            {
+                let state = context.syntax.items.state(*entry);
+                record_inline_machine_requires(
+                    context,
+                    &current_scope,
+                    &inlined_scope,
+                    machine,
+                    state,
+                    current_expression,
+                    out,
+                )?;
+            }
         }
         current_scope = inlined_scope;
         current_expression = field_expression;
@@ -541,7 +713,14 @@ pub(in super::super) fn resolved_inline_machine<'a>(
             },
         );
     }
-    context.machine_decl(context.machine_source_for_symbol(symbol.raw())?)
+    let source = context.machine_source_for_symbol(symbol.raw())?;
+    if matches!(
+        source,
+        crate::side_table_lowering::context::MachineSource::MathematicalEquation { .. }
+    ) {
+        return None;
+    }
+    context.machine_decl(source)
 }
 
 pub(super) fn try_eval_const_int_expr(
@@ -949,90 +1128,37 @@ pub(super) fn resolve_inline_callable_body(
     call_expression: ExpressionHandle,
     call: &syntax_trees::expression::TableCallExpression,
 ) -> Option<InlineBody> {
-    // Build and product scopes can each contain the same mathematical source.
-    // Only expand the definition selected for this occurrence by Stage 02.
-    let math_symbol = context
-        .resolved
-        .expression_symbol(context.dense_index, call_expression)
-        .filter(|symbol| {
-            context
-                .resolved
-                .mathematical_definitions
-                .iter()
-                .any(|(candidate, _)| candidate == symbol)
-        })
-        .or_else(|| {
-            let name = if !call.target.as_str(context.syntax).is_empty() {
-                call.target.as_str(context.syntax)
-            } else if call.callee.is_valid()
-                && let ExpressionNode::Name { members, .. } =
-                    context.syntax.expressions.expression(call.callee)
-                && let [ident] = context.syntax.expressions.identifier_path_members(*members)
-            {
-                ident.as_str(context.syntax)
-            } else {
-                return None;
-            };
-            scope
-                .relation_bindings
-                .iter()
-                .rev()
-                .find_map(|(bound_name, sym)| (bound_name.as_ref() == name).then_some(*sym))
-        });
-    if let Some(symbol) = math_symbol
-        && let Some(&(_, handle)) = context
-            .resolved
-            .mathematical_definitions
-            .iter()
-            .find(|(candidate, _)| *candidate == symbol)
-    {
-        let definition = context.syntax.items.mathematical_definition(handle);
-        let MathematicalDefinitionBody::Definition(body) = definition.body else {
-            return None;
-        };
-        if !body.is_valid() {
-            return None;
-        }
-        let parameters = context
-            .syntax
-            .items
-            .mathematical_parameters(definition.parameters)
-            .iter()
-            .map(|&parameter| {
-                Arc::from(
-                    context
-                        .syntax
-                        .items
-                        .mathematical_parameter(parameter)
-                        .name
-                        .as_str(context.syntax),
-                )
-            })
-            .collect();
-        return Some(InlineBody {
-            parameters,
-            expression: body,
-            generics: definition.type_parameters,
-        });
-    }
-    // Check pure single-expression helpers (root, conformance member, or nested).
-    let machine = resolved_inline_machine(
-        context,
-        scope.conformance,
-        scope.spec_type_args,
-        call_expression,
-        call,
-    )?;
-    let state_handles = context.syntax.items.state_handles(machine.states);
-    if state_handles.len() != 1 {
+    // Only transparent mathematical definitions unfold their equation body in
+    // contracts and proofs; braced machines stay opaque behind their published
+    // contracts (`wiki/spec/proofs/mathematical_bindings.md`).
+    let definition =
+        resolved_inline_mathematical_definition(context, scope, call_expression, call)?;
+    let MathematicalDefinitionBody::Definition(body) = definition.body else {
+        return None;
+    };
+    if !body.is_valid() {
         return None;
     }
-    let state = context.syntax.items.state(state_handles[0]);
-    let expression = inline_state_expression(context, state, None)?;
+    let parameters = context
+        .syntax
+        .items
+        .mathematical_parameters(definition.parameters)
+        .iter()
+        .map(|&parameter| {
+            Arc::from(
+                context
+                    .syntax
+                    .items
+                    .mathematical_parameter(parameter)
+                    .name
+                    .as_str(context.syntax),
+            )
+        })
+        .collect();
     Some(InlineBody {
-        parameters: inline_parameter_names(context, state),
-        expression,
-        generics: machine.type_parameters,
+        parameters,
+        expression: body,
+        generics: definition.type_parameters,
     })
 }
 
@@ -1408,15 +1534,6 @@ pub(super) fn try_inline_proposition_call(
             .expressions
             .expression_handles(call.arguments);
         if params.len() == arguments.len() {
-            if let Some(machine) = resolved_inline_machine(
-                context,
-                scope.conformance,
-                scope.spec_type_args,
-                call_expression,
-                call,
-            ) {
-                check_inlined_machine_argument_domains(context, scope, machine, arguments)?;
-            }
             let bindings: Vec<(Arc<str>, ExpressionHandle)> =
                 params.into_iter().zip(arguments.iter().copied()).collect();
             if let Some(mut inlined_scope) = scope.push_arg_substitutions(bindings) {
@@ -1438,7 +1555,9 @@ pub(super) fn try_inline_proposition_call(
             .expressions
             .expression_handles(call.arguments);
         check_inlined_machine_argument_domains(context, scope, machine, arguments)?;
-        return lower_inlined_machine_proposition(context, scope, machine, arguments, call);
+        // Braced machines are opaque in proofs and contracts; callers use their
+        // published contract rather than unfolding the implementation body.
+        return Ok(None);
     }
     if !call.receiver.is_valid() && call.target.as_str(context.syntax) == "no_wrap" {
         let arguments = context
@@ -1480,14 +1599,24 @@ pub(super) fn try_inline_scalar_call(
         .syntax
         .expressions
         .expression_handles(call.arguments);
-    enum ScalarBody<'a> {
-        Machine(&'a Machine, &'a State),
-        Definition(
-            ExpressionHandle,
-            arena::HandleSpan<syntax_trees::item::TypeParameter>,
-        ),
+    if let Some(InlineBody {
+        parameters: params,
+        expression,
+        generics,
+    }) = resolve_inline_callable_body(context, scope, call_expr, call)
+    {
+        if params.len() != args.len() {
+            return Ok(None);
+        }
+        let bindings = params.into_iter().zip(args.iter().copied()).collect();
+        let Some(mut inlined_scope) = scope.push_arg_substitutions(bindings) else {
+            return Ok(None);
+        };
+        bind_definition_constants(context, scope, &mut inlined_scope, generics, call)?;
+        bind_definition_type_params(context, scope, &mut inlined_scope, generics, call);
+        return lower_scalar_term(context, &inlined_scope, expression, expected_scalar).map(Some);
     }
-    let (params, body) = if let Some(machine) = resolved_inline_machine(
+    if let Some(machine) = resolved_inline_machine(
         context,
         scope.conformance,
         scope.spec_type_args,
@@ -1498,73 +1627,48 @@ pub(super) fn try_inline_scalar_call(
             return Ok(None);
         };
         let state = context.syntax.items.state(*entry);
-        (
-            inline_parameter_names(context, state),
-            ScalarBody::Machine(machine, state),
-        )
-    } else if let Some(InlineBody {
-        parameters: params,
-        expression,
-        generics,
-    }) = resolve_inline_callable_body(context, scope, call_expr, call)
-    {
-        (params, ScalarBody::Definition(expression, generics))
-    } else {
-        return Ok(None);
-    };
-    if params.len() != args.len() {
-        return Ok(None);
-    }
-    let bindings = params.into_iter().zip(args.iter().copied()).collect();
-    let Some(mut inlined_scope) = scope.push_arg_substitutions(bindings) else {
-        return Ok(None);
-    };
-    let expression = match body {
-        ScalarBody::Definition(expression, generics) => {
-            bind_definition_constants(context, scope, &mut inlined_scope, generics, call)?;
-            expression
-        }
-        ScalarBody::Machine(machine, state) => {
-            bind_inlined_machine_type_params(context, scope, &mut inlined_scope, machine, call);
-            check_inlined_machine_argument_domains(context, scope, machine, args)?;
-            // Admission precedes branch selection. Each route is a conjunction,
-            // so at least one fact on every possible route must be disproved.
-            for contract in context
-                .syntax
-                .items
-                .capability_contracts(machine.contracts)
-                .iter()
-                .chain(context.syntax.items.capability_contracts(state.contracts))
-            {
-                if let CapabilityContractKind::Crashes { modality, .. } = contract.kind {
-                    let facts = context.syntax.items.proof_facts(contract.facts);
-                    if modality == language_core::OperationalModality::Must
-                        || !facts.iter().any(|fact| {
-                            matches!(fact, ProofFact::Expression(guard)
-                        if try_eval_const_bool_expr(context, &inlined_scope, *guard) == Some(false))
-                        })
-                    {
-                        return Err(crate::reject(
-                            scope.machine_id,
-                            crate::SourceOrigin::of(
-                                context.syntax.expressions.source_span(call_expr),
-                            ),
-                            format!(
-                                "call `{}` has no observation-free, reach-free, crash-free value denotation",
-                                machine.name.as_str(context.syntax)
-                            ),
-                        ));
+        let params = inline_parameter_names(context, state);
+        if params.len() == args.len() {
+            let bindings = params.into_iter().zip(args.iter().copied()).collect();
+            if let Some(mut inlined_scope) = scope.push_arg_substitutions(bindings) {
+                bind_inlined_machine_type_params(context, scope, &mut inlined_scope, machine, call);
+                check_inlined_machine_argument_domains(context, scope, machine, args)?;
+                // Admission precedes branch selection. Each route is a conjunction,
+                // so at least one fact on every possible route must be disproved.
+                for contract in context
+                    .syntax
+                    .items
+                    .capability_contracts(machine.contracts)
+                    .iter()
+                    .chain(context.syntax.items.capability_contracts(state.contracts))
+                {
+                    if let CapabilityContractKind::Crashes { modality, .. } = contract.kind {
+                        let facts = context.syntax.items.proof_facts(contract.facts);
+                        if modality == language_core::OperationalModality::Must
+                            || !facts.iter().any(|fact| {
+                                matches!(fact, ProofFact::Expression(guard)
+                            if try_eval_const_bool_expr(context, &inlined_scope, *guard) == Some(false))
+                            })
+                        {
+                            return Err(crate::reject(
+                                scope.machine_id,
+                                crate::SourceOrigin::of(
+                                    context.syntax.expressions.source_span(call_expr),
+                                ),
+                                format!(
+                                    "call `{}` has no observation-free, reach-free, crash-free value denotation",
+                                    machine.name.as_str(context.syntax)
+                                ),
+                            ));
+                        }
                     }
                 }
             }
-            let Some(expression) = inline_state_expression(context, state, Some(&inlined_scope))
-            else {
-                return Ok(None);
-            };
-            expression
         }
-    };
-    lower_scalar_term(context, &inlined_scope, expression, expected_scalar).map(Some)
+        // Braced machines stay opaque behind their published contract.
+        return Ok(None);
+    }
+    Ok(None)
 }
 
 pub(super) fn scalar_term_from_prepared_const(

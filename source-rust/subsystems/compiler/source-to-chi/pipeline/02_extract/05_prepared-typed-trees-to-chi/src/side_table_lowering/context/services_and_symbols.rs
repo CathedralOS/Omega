@@ -1471,7 +1471,7 @@ impl<'a> SideTableContext<'a> {
                 self.boundary_requirement_for_member(item, symbol.raw(), member_index, name)
             }
             MachineSource::TraitDefault { .. } => self.boundary_requirement(item, name),
-            MachineSource::Item(_) => return None,
+            MachineSource::Item(_) | MachineSource::MathematicalEquation { .. } => return None,
         };
         Some((symbol, requirement))
     }
@@ -2240,6 +2240,13 @@ impl<'a> SideTableContext<'a> {
         if symbol_id == 0 {
             return None;
         }
+        if let Some(index) = self
+            .equations
+            .iter()
+            .position(|equation| equation.symbol.raw() == symbol_id)
+        {
+            return Some(MachineSource::MathematicalEquation { index });
+        }
         self.symbol_to_conformance_member
             .get(symbol_id)
             .copied()
@@ -2267,6 +2274,12 @@ impl<'a> SideTableContext<'a> {
         {
             return (index == 0).then(|| &self.defaults[default_index].state);
         }
+        if let MachineSource::MathematicalEquation {
+            index: equation_index,
+        } = source
+        {
+            return (index == 0).then(|| &self.equations[equation_index].state);
+        }
         let machine = self.machine_decl(source)?;
         let handle = *self.syntax.items.state_handles(machine.states).get(index)?;
         Some(self.syntax.items.state(handle))
@@ -2275,6 +2288,9 @@ impl<'a> SideTableContext<'a> {
     pub(crate) fn machine_decl(&self, source: MachineSource) -> Option<&'a Machine> {
         match source {
             MachineSource::TraitDefault { index, .. } => Some(&self.defaults.get(index)?.machine),
+            MachineSource::MathematicalEquation { index } => {
+                Some(&self.equations.get(index)?.machine)
+            }
             MachineSource::Item(item_handle) => match self.syntax.items.item(item_handle) {
                 Item::Machine(machine_decl) => Some(machine_decl),
                 _ => None,

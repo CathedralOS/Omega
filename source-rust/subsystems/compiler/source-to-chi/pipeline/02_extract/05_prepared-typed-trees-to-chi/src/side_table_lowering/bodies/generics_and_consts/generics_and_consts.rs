@@ -50,7 +50,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     }
                 }
             }
-            MachineSource::Item(_) => {
+            MachineSource::Item(_) | MachineSource::MathematicalEquation { .. } => {
                 if let Some(machine_decl) = self.context.machine_decl(self.source) {
                     for param in self
                         .context

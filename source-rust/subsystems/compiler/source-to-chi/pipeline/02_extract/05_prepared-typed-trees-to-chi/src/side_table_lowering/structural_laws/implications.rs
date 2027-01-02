@@ -235,20 +235,40 @@ pub(in crate::side_table_lowering) fn append(
     for group in ordered_groups {
         if group.len() > 1 {
             if group.iter().any(|&(_, _, contract)| contract.is_some()) {
-                let (_, handle, _) = group[0];
-                let definition = syntax.root_mathematical_definition(handle);
+                let (_, source, _) = group[0];
+                let (name, span) = match source {
+                    eligibility::MathDeclarationSource::Definition(handle) => {
+                        let definition = syntax.root_mathematical_definition(handle);
+                        (
+                            definition.name.as_str(syntax),
+                            definition.name.source_span(),
+                        )
+                    }
+                    eligibility::MathDeclarationSource::BoundaryAssumption(handle) => {
+                        match syntax.root_item(handle) {
+                            Item::Machine(machine) => {
+                                (machine.name.as_str(syntax), machine.name.source_span())
+                            }
+                            _ => ("", source_text::SourceSpan::default()),
+                        }
+                    }
+                };
                 return Err(crate::reject(
                     entry,
-                    crate::SourceOrigin::of(definition.name.source_span()),
+                    crate::SourceOrigin::of(span),
                     format!(
-                        "mutually recursive contract mathematical definition `{}` is not supported",
-                        definition.name.as_str(syntax)
+                        "mutually recursive contract mathematical definition `{name}` is not supported"
                     ),
                 ));
             }
             let kernel_group: Vec<_> = group
                 .iter()
-                .map(|&(symbol, handle, _)| (symbol, handle))
+                .filter_map(|&(symbol, source, _)| match source {
+                    eligibility::MathDeclarationSource::Definition(handle) => {
+                        Some((symbol, handle))
+                    }
+                    eligibility::MathDeclarationSource::BoundaryAssumption(_) => None,
+                })
                 .collect();
             let mut reader = Reader {
                 entry,
@@ -270,111 +290,205 @@ pub(in crate::side_table_lowering) fn append(
             reader.elaborate_mutual_group(&kernel_group)?;
             continue;
         }
-        let (symbol, handle, contract_kind) = group[0];
-        let definition = syntax.root_mathematical_definition(handle);
-        let parameters = syntax.items.mathematical_parameters(definition.parameters);
-        let generics_params = syntax.items.type_parameters(definition.type_parameters);
-        let body_and_inner = match definition.body {
-            MathematicalDefinitionBody::Definition(body) => Some((body, &[][..])),
-            MathematicalDefinitionBody::DependentArrow { binders, body } => {
-                Some((body, syntax.items.mathematical_parameters(binders)))
-            }
-            MathematicalDefinitionBody::Assumption => None,
-        };
-        let inner_len = body_and_inner.map_or(0, |(_, inner)| inner.len());
-        let mut binders = Vec::with_capacity(parameters.len() + inner_len);
-        levels.clear();
-        sort_binders.clear();
-        let sites_start = signature.argument_sources.sites.len();
-        let (layout, level_arity, mut result, mut proof, domains) = {
-            let mut reader = Reader {
-                entry,
-                current_definition: symbol,
-                current_layout: 0..0,
-                context,
-                definitions: &mut definitions,
-                levels: &mut levels,
-                sort_binders: &mut sort_binders,
-                layouts: &mut layouts,
-                blocks: &mut blocks,
-                pending_block: &mut pending_block,
-                records: &mut records,
-                signature,
-                scope: None,
-                active_mutual: Vec::new(),
-                allow_self_field_lookup: false,
-            };
-            if let Some((body, kind)) = contract_kind {
-                if selected_exports
-                    .iter()
-                    .any(|selection| selection.symbol.arena_index() == symbol.raw())
-                {
-                    return Err(crate::reject(
-                        entry,
-                        crate::SourceOrigin::of(definition.name.source_span()),
-                        format!(
-                            "mathematical definition `{}` is not representable in the mathematical kernel and cannot be exported as a kernel term",
-                            definition.name.as_str(syntax)
-                        ),
-                    ));
-                }
-                match kind {
-                    eligibility::ContractDefinitionKind::Predicate(result) => {
-                        if let Some(result) = result
-                            && reader.sort(result, IntrinsicDeclaration::Strict)
-                                != Some(Sort::Strict(Level::Constant(0)))
-                        {
-                            return Err(crate::reject(
-                                entry,
-                                crate::SourceOrigin::of(definition.name.source_span()),
-                                "integer predicate requires Strict<0> and cannot be exported as a kernel term"
-                                    .to_owned(),
-                            ));
-                        }
-                        if eligibility::is_scalar_integer_predicate(context, definition) {
-                            crate::side_table_lowering::contracts::check_integer_predicate(
-                                context, entry, definition, body,
-                            )?;
-                        }
+        let (symbol, source, contract_kind) = group[0];
+        let (decl_name, decl_span, layout, level_arity, mut result, mut proof, domains) =
+            match source {
+                eligibility::MathDeclarationSource::BoundaryAssumption(item_handle) => {
+                    if contract_kind.is_some() {
+                        continue;
                     }
-                    eligibility::ContractDefinitionKind::ScalarValue => {}
+                    let Item::Machine(machine) = syntax.root_item(item_handle) else {
+                        continue;
+                    };
+                    let Some(&entry_state) = syntax.items.state_handles(machine.states).first()
+                    else {
+                        continue;
+                    };
+                    let state = syntax.items.state(entry_state);
+                    let parameters = syntax.items.state_parameters(state.parameters);
+                    let generics_params = syntax.items.type_parameters(machine.type_parameters);
+                    let mut binders = Vec::with_capacity(parameters.len());
+                    levels.clear();
+                    sort_binders.clear();
+                    let mut reader = Reader {
+                        entry,
+                        current_definition: symbol,
+                        current_layout: 0..0,
+                        context,
+                        definitions: &mut definitions,
+                        levels: &mut levels,
+                        sort_binders: &mut sort_binders,
+                        layouts: &mut layouts,
+                        blocks: &mut blocks,
+                        pending_block: &mut pending_block,
+                        records: &mut records,
+                        signature,
+                        scope: None,
+                        active_mutual: Vec::new(),
+                        allow_self_field_lookup: false,
+                    };
+                    let mut domains = Vec::new();
+                    let layout = reader
+                        .parameters(&mut binders, &mut domains, generics_params)
+                        .ok_or_else(|| {
+                            Unserved::Type("mathematical assumption static parameters")
+                                .at_machine(entry)
+                        })?;
+                    reader.current_layout = layout.clone();
+                    let level_arity = u32::try_from(reader.levels.len()).map_err(|_| {
+                        Unserved::Type("mathematical assumption level arity").at_machine(entry)
+                    })?;
+                    domains.extend(reader.state_domains(&mut binders, parameters).ok_or_else(
+                        || {
+                            Unserved::Type("mathematical assumption parameter domain")
+                                .at_machine(entry)
+                        },
+                    )?);
+                    let result = reader
+                        .reference_ty(&binders, state.return_type)
+                        .ok_or_else(|| {
+                            Unserved::Type("mathematical assumption result").at_machine(entry)
+                        })?;
+                    (
+                        machine.name.as_str(syntax),
+                        machine.name.source_span(),
+                        layout,
+                        level_arity,
+                        result,
+                        None,
+                        domains,
+                    )
                 }
-                continue;
-            }
-            let mut domains = Vec::new();
-            let layout = reader
-                .parameters(&mut binders, &mut domains, generics_params)
-                .ok_or_else(|| {
-                    Unserved::Type("named implication static parameters").at_machine(entry)
-                })?;
-            reader.current_layout = layout.clone();
-            let level_arity = u32::try_from(reader.levels.len())
-                .map_err(|_| Unserved::Type("named implication level arity").at_machine(entry))?;
-            domains.extend(reader.domains(&mut binders, parameters).ok_or_else(|| {
-                Unserved::Type("named implication parameter domain").at_machine(entry)
-            })?);
-            let result = reader
-                .ty(&mut binders, definition.result)
-                .ok_or_else(|| Unserved::Type("named implication result").at_machine(entry))?;
-            let proof = if let Some((body, inner)) = body_and_inner {
-                let inner_domains = reader.domains(&mut binders, inner).ok_or_else(|| {
-                    Unserved::Type("named implication arrow domain").at_machine(entry)
-                })?;
-                let recursive_definition = inner.is_empty().then_some(symbol);
-                let expected_body = inner.is_empty().then_some(result);
-                let mut proof = reader.term(&binders, body, expected_body, recursive_definition)?;
-                for domain in inner_domains.into_iter().rev() {
-                    proof = reader.signature.arena.insert(Term::Pi {
-                        domain,
-                        codomain: proof,
-                    });
+                eligibility::MathDeclarationSource::Definition(handle) => {
+                    let definition = syntax.root_mathematical_definition(handle);
+                    let parameters = syntax.items.mathematical_parameters(definition.parameters);
+                    let generics_params = syntax.items.type_parameters(definition.type_parameters);
+                    let body_and_inner = match definition.body {
+                        MathematicalDefinitionBody::Definition(body) => Some((body, &[][..])),
+                        MathematicalDefinitionBody::DependentArrow { binders, body } => {
+                            Some((body, syntax.items.mathematical_parameters(binders)))
+                        }
+                        MathematicalDefinitionBody::Assumption => None,
+                    };
+                    let inner_len = body_and_inner.map_or(0, |(_, inner)| inner.len());
+                    let mut binders = Vec::with_capacity(parameters.len() + inner_len);
+                    levels.clear();
+                    sort_binders.clear();
+                    let sites_start = signature.argument_sources.sites.len();
+                    let (layout, level_arity, result, proof, domains) = {
+                        let mut reader = Reader {
+                            entry,
+                            current_definition: symbol,
+                            current_layout: 0..0,
+                            context,
+                            definitions: &mut definitions,
+                            levels: &mut levels,
+                            sort_binders: &mut sort_binders,
+                            layouts: &mut layouts,
+                            blocks: &mut blocks,
+                            pending_block: &mut pending_block,
+                            records: &mut records,
+                            signature,
+                            scope: None,
+                            active_mutual: Vec::new(),
+                            allow_self_field_lookup: false,
+                        };
+                        if let Some((body, kind)) = contract_kind {
+                            if selected_exports
+                                .iter()
+                                .any(|selection| selection.symbol.arena_index() == symbol.raw())
+                            {
+                                return Err(crate::reject(
+                                    entry,
+                                    crate::SourceOrigin::of(definition.name.source_span()),
+                                    format!(
+                                        "mathematical definition `{}` is not representable in the mathematical kernel and cannot be exported as a kernel term",
+                                        definition.name.as_str(syntax)
+                                    ),
+                                ));
+                            }
+                            match kind {
+                                eligibility::ContractDefinitionKind::Predicate(result) => {
+                                    if let Some(result) = result
+                                        && reader.sort(result, IntrinsicDeclaration::Strict)
+                                            != Some(Sort::Strict(Level::Constant(0)))
+                                    {
+                                        return Err(crate::reject(
+                                        entry,
+                                        crate::SourceOrigin::of(definition.name.source_span()),
+                                        "integer predicate requires Strict<0> and cannot be exported as a kernel term"
+                                            .to_owned(),
+                                    ));
+                                    }
+                                    if eligibility::is_scalar_integer_predicate(context, definition)
+                                    {
+                                        crate::side_table_lowering::contracts::check_integer_predicate(
+                                        context, entry, definition, body,
+                                    )?;
+                                    }
+                                }
+                                eligibility::ContractDefinitionKind::ScalarValue => {}
+                            }
+                            continue;
+                        }
+                        let mut domains = Vec::new();
+                        let layout = reader
+                            .parameters(&mut binders, &mut domains, generics_params)
+                            .ok_or_else(|| {
+                                Unserved::Type("named implication static parameters")
+                                    .at_machine(entry)
+                            })?;
+                        reader.current_layout = layout.clone();
+                        let level_arity = u32::try_from(reader.levels.len()).map_err(|_| {
+                            Unserved::Type("named implication level arity").at_machine(entry)
+                        })?;
+                        domains.extend(reader.domains(&mut binders, parameters).ok_or_else(
+                            || {
+                                Unserved::Type("named implication parameter domain")
+                                    .at_machine(entry)
+                            },
+                        )?);
+                        let result =
+                            reader.ty(&mut binders, definition.result).ok_or_else(|| {
+                                Unserved::Type("named implication result").at_machine(entry)
+                            })?;
+                        let proof = if let Some((body, inner)) = body_and_inner {
+                            let inner_domains =
+                                reader.domains(&mut binders, inner).ok_or_else(|| {
+                                    Unserved::Type("named implication arrow domain")
+                                        .at_machine(entry)
+                                })?;
+                            let recursive_definition = inner.is_empty().then_some(symbol);
+                            let expected_body = inner.is_empty().then_some(result);
+                            let mut proof =
+                                reader.term(&binders, body, expected_body, recursive_definition)?;
+                            for domain in inner_domains.into_iter().rev() {
+                                proof = reader.signature.arena.insert(Term::Pi {
+                                    domain,
+                                    codomain: proof,
+                                });
+                            }
+                            Some(proof)
+                        } else {
+                            None
+                        };
+                        (layout, level_arity, result, proof, domains)
+                    };
+                    let declaration_position = signature.declarations.len();
+                    for site in &mut signature.argument_sources.sites[sites_start..] {
+                        site.declaration = declaration_position;
+                    }
+                    (
+                        definition.name.as_str(syntax),
+                        definition.name.source_span(),
+                        layout,
+                        level_arity,
+                        result,
+                        proof,
+                        domains,
+                    )
                 }
-                Some(proof)
-            } else {
-                None
             };
-            (layout, level_arity, result, proof, domains)
-        };
         for domain in domains.into_iter().rev() {
             result = signature.arena.insert(Term::Pi {
                 domain,
@@ -388,9 +502,6 @@ pub(in crate::side_table_lowering) fn append(
             }
         }
         let declaration_position = signature.declarations.len();
-        for site in &mut signature.argument_sources.sites[sites_start..] {
-            site.declaration = declaration_position;
-        }
         let index = u32::try_from(declaration_position)
             .map_err(|_| Unserved::Type("named implication declaration index").at_machine(entry))?;
         let position = definitions
@@ -405,7 +516,7 @@ pub(in crate::side_table_lowering) fn append(
                     proof_term,
                 ));
                 signature.entries.push(SignatureEntry {
-                    name: definition.name.as_str(syntax).into(),
+                    name: decl_name.into(),
                     kind: SignatureEntryKind::Function {
                         machine: SymbolHandle::from_parts(symbol.raw(), 1),
                         cases: None,
@@ -417,13 +528,13 @@ pub(in crate::side_table_lowering) fn append(
                     .declarations
                     .push(Declaration::assumption(level_arity, result));
                 signature.entries.push(SignatureEntry {
-                    name: definition.name.as_str(syntax).into(),
+                    name: decl_name.into(),
                     kind: SignatureEntryKind::Assumption {
                         declaration: SymbolHandle::from_parts(symbol.raw(), 1),
                     },
                 });
                 if let Some(sources) = context.sources {
-                    let span = definition.name.source_span();
+                    let span = decl_span;
                     let file = sources.get(span.source_id);
                     let logical_path =
                         file.and_then(|source_file| source_file.logical_filename().ok());
@@ -437,7 +548,7 @@ pub(in crate::side_table_lowering) fn append(
                             AssumptionIdentity::Declared {
                                 package_identity: source_file.package_identity,
                                 module_path: module_path.into_boxed_str(),
-                                canonical_name: definition.name.as_str(syntax).into(),
+                                canonical_name: decl_name.into(),
                                 source_content_digest,
                             },
                         ));
@@ -710,6 +821,31 @@ impl<'syntax> Reader<'_, 'syntax> {
                 .parameter_symbol(parameter.name.source_span())?;
             binders.push(Binder {
                 symbol: Some(binder),
+                pattern_name: Some(parameter.name.as_str(self.context.syntax)),
+                ty: domain,
+                kind: BinderKind::Parameter,
+            });
+            self.bind_name(domain, Some(parameter.name.as_str(self.context.syntax)));
+            domains.push(domain);
+        }
+        Some(domains)
+    }
+
+    fn state_domains(
+        &mut self,
+        binders: &mut Vec<Binder<'syntax>>,
+        parameters: &[syntax_trees::item::StateParameterHandle],
+    ) -> Option<Vec<TermHandle>> {
+        let mut domains = Vec::with_capacity(parameters.len());
+        for &handle in parameters {
+            let parameter = self.context.syntax.items.state_parameter(handle);
+            let domain = self.reference_ty(binders, parameter.type_reference)?;
+            let binder = self
+                .context
+                .resolved
+                .parameter_symbol(parameter.name.source_span());
+            binders.push(Binder {
+                symbol: binder,
                 pattern_name: Some(parameter.name.as_str(self.context.syntax)),
                 ty: domain,
                 kind: BinderKind::Parameter,

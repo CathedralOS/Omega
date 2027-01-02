@@ -200,6 +200,7 @@ pub(crate) fn lower_side_table_compilation(
         selected_mathematical_exports: request.selected_mathematical_exports,
         publication: request.publication,
         collect_mathematics: request.collect_mathematics,
+        allow_external_chi_boundaries: false,
         prelude_declarations: request.prelude_reuse.declarations,
     };
     let (extracted, pending) = extract_side_table_bodies_with_tail_plan(input, &extract_request)?;

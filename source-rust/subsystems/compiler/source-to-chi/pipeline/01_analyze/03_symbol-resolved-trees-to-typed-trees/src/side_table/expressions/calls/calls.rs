@@ -1309,9 +1309,36 @@ impl<'input> SideTableTyper<'input> {
             // If Stage 02 resolved the call to a builtin / proof-kernel symbol (not a user Machine),
             // type its arguments cleanly without emitting a spurious NotCallable refusal.
             if let Some(target) = target_symbol {
+                let math_def_params = self
+                    .resolved
+                    .mathematical_definitions
+                    .iter()
+                    .find(|(symbol, _)| *symbol == target)
+                    .map(|&(_, math_handle)| {
+                        self.ast.items.mathematical_parameters(
+                            self.ast
+                                .root_mathematical_definition(math_handle)
+                                .parameters,
+                        )
+                    });
                 let mut typed_arguments = Vec::with_capacity(argument_handles.len());
-                for &arg in argument_handles {
-                    typed_arguments.push((arg, self.type_expression(arg, None)));
+                for (position, &arg) in argument_handles.iter().enumerate() {
+                    let arg_is_erased = math_def_params
+                        .and_then(|params| params.get(position))
+                        .is_some_and(|&param_handle| {
+                            self.ast
+                                .items
+                                .mathematical_parameter(param_handle)
+                                .relevance
+                                == language_core::BindingRelevance::Erased
+                        });
+                    let previous_in_math = self.in_mathematical_definition;
+                    if arg_is_erased {
+                        self.in_mathematical_definition = true;
+                    }
+                    let arg_ty = self.type_expression(arg, None);
+                    self.in_mathematical_definition = previous_in_math;
+                    typed_arguments.push((arg, arg_ty));
                 }
                 if matches!(
                     route.map(|route| route.kind),
@@ -1414,19 +1441,20 @@ impl<'input> SideTableTyper<'input> {
                         Some(TypeId::BOOL)
                     }
                     Some(
-                        IntrinsicDeclaration::ProofAbsurd
+                        intrinsic @ (IntrinsicDeclaration::ProofAbsurd
                         | IntrinsicDeclaration::ProofBoxIntro
                         | IntrinsicDeclaration::ProofUnbox
                         | IntrinsicDeclaration::ProofOpenBox
                         | IntrinsicDeclaration::ProofSquashIntro
                         | IntrinsicDeclaration::ProofOpenSquash
                         | IntrinsicDeclaration::ProofReflexivity
-                        | IntrinsicDeclaration::ProofEliminateIdentity,
+                        | IntrinsicDeclaration::ProofEliminateIdentity),
                     ) => {
                         if !self.in_contract && !self.in_mathematical_definition {
                             self.record_refusal(TypeRefusalKind::NotCallable, span, None, None);
                             return None;
                         }
+                        let mut static_type_args = Vec::new();
                         if call.callee.is_valid()
                             && let ExpressionNode::Name {
                                 application: Some(application),
@@ -1434,16 +1462,44 @@ impl<'input> SideTableTyper<'input> {
                             } = self.ast.expressions.expression(call.callee)
                         {
                             for static_argument in application.arguments.iter() {
-                                if static_argument.type_reference.is_valid() {
-                                    let _ = self
-                                        .lower_type_reference(static_argument.type_reference, span);
+                                if static_argument.type_reference.is_valid()
+                                    && let Some(ty) = self
+                                        .lower_type_reference(static_argument.type_reference, span)
+                                {
+                                    static_type_args.push(ty);
                                 }
                             }
                         }
                         for static_argument in call.machine_arguments.iter() {
-                            if static_argument.type_reference.is_valid() {
-                                let _ =
-                                    self.lower_type_reference(static_argument.type_reference, span);
+                            if static_argument.type_reference.is_valid()
+                                && let Some(ty) =
+                                    self.lower_type_reference(static_argument.type_reference, span)
+                            {
+                                static_type_args.push(ty);
+                            }
+                        }
+                        if matches!(
+                            intrinsic,
+                            IntrinsicDeclaration::ProofSquashIntro
+                                | IntrinsicDeclaration::ProofBoxIntro
+                        ) {
+                            let data_name = if intrinsic == IntrinsicDeclaration::ProofSquashIntro {
+                                "Squash"
+                            } else {
+                                "Box"
+                            };
+                            let inner_ty = static_type_args
+                                .last()
+                                .copied()
+                                .or_else(|| typed_arguments.first().and_then(|&(_, ty)| ty));
+                            if let (Some(data_sym), Some(inner)) =
+                                (self.lookup_data_symbol_by_name(data_name), inner_ty)
+                            {
+                                return Some(
+                                    self.typed
+                                        .type_pool
+                                        .intern_generic_instance(data_sym, &[inner.raw()]),
+                                );
                             }
                         }
                         Some(TypeId::BOOL)
@@ -1512,6 +1568,8 @@ impl<'input> SideTableTyper<'input> {
                         let saved_math_locals = self.local_bindings.len();
                         let math_parameters =
                             self.ast.items.mathematical_parameters(math_def.parameters);
+                        let mut formal_param_types = Vec::with_capacity(math_parameters.len());
+                        let mut formal_param_erased = Vec::with_capacity(math_parameters.len());
                         for &param_handle in math_parameters {
                             let param = self.ast.items.mathematical_parameter(param_handle);
                             let param_type = if param.ty.is_valid() {
@@ -1520,6 +1578,9 @@ impl<'input> SideTableTyper<'input> {
                             } else {
                                 TypeId::UNIT
                             };
+                            formal_param_types.push(param_type);
+                            formal_param_erased
+                                .push(param.relevance == language_core::BindingRelevance::Erased);
                             self.local_bindings.push(LocalBindingEntry {
                                 type_reference: TypeReferenceHandle::invalid(),
                                 symbol_id: self.resolved.parameter_symbol(param.name.source_span()),
@@ -1529,6 +1590,22 @@ impl<'input> SideTableTyper<'input> {
                                 domain_unknown: false,
                                 is_parameter: true,
                             });
+                        }
+                        if !owner_params.is_empty() {
+                            for (&formal_ty, &(_, actual_ty)) in
+                                formal_param_types.iter().zip(typed_arguments.iter())
+                            {
+                                if let Some(actual) = actual_ty {
+                                    infer_generic_bindings(
+                                        &mut self.typed.type_pool,
+                                        &self.generic_params,
+                                        math_owner,
+                                        formal_ty,
+                                        actual,
+                                        &mut math_bindings,
+                                    );
+                                }
+                            }
                         }
                         let result_ty = if math_def.result.is_valid() {
                             match self.ast.items.mathematical_type(math_def.result) {
@@ -1585,6 +1662,31 @@ impl<'input> SideTableTyper<'input> {
                                     syntax_trees::item::CapabilityContractKind::Requires
                                 )
                             });
+                        let is_executable_context =
+                            !self.in_contract && !self.in_mathematical_definition;
+                        let is_full_application = argument_handles.len() == math_parameters.len();
+                        if is_executable_context
+                            && is_full_application
+                            && let Some(slot) = call_slot
+                        {
+                            self.write_call_target(slot, target.raw());
+                            for param in &owner_params {
+                                if let Some(&(_, bound_ty)) =
+                                    math_bindings.iter().find(|&&(key, _)| {
+                                        key == param.param_index
+                                            || param
+                                                .param_symbol
+                                                .is_some_and(|sym| key == sym.raw())
+                                    })
+                                {
+                                    self.write_applied_call_argument(
+                                        slot,
+                                        param.param_index,
+                                        bound_ty,
+                                    );
+                                }
+                            }
+                        }
                         let final_type = if argument_handles.len() < math_parameters.len() {
                             if has_requires {
                                 self.local_bindings.truncate(saved_math_locals);
@@ -1617,6 +1719,32 @@ impl<'input> SideTableTyper<'input> {
                         };
                         self.local_bindings.truncate(saved_math_locals);
                         self.active_generic_params.truncate(saved_generics);
+                        if is_executable_context && is_full_application {
+                            for (&(arg_handle, actual_ty), (&formal_ty, &erased)) in typed_arguments
+                                .iter()
+                                .zip(formal_param_types.iter().zip(formal_param_erased.iter()))
+                            {
+                                if erased {
+                                    continue;
+                                }
+                                let expected_param = if math_bindings.is_empty() {
+                                    formal_ty
+                                } else {
+                                    substitute_type(
+                                        &mut self.typed.type_pool,
+                                        formal_ty,
+                                        &math_bindings,
+                                    )
+                                };
+                                if matches!(
+                                    actual_ty,
+                                    Some(TypeId::UNTYPED_INT | TypeId::UNTYPED_FLOAT)
+                                ) && expected_param != TypeId::UNIT
+                                {
+                                    let _ = self.type_expression(arg_handle, Some(expected_param));
+                                }
+                            }
+                        }
                         let substituted = if math_bindings.is_empty() {
                             final_type
                         } else {

@@ -12,6 +12,12 @@ impl<'input> SideTableTyper<'input> {
     ) -> Option<TypeId> {
         let expected = self.refine_type_with_active_secrecy(expected);
         let actual = self.refine_type_with_active_secrecy(actual);
+        if self.in_mathematical_definition
+            && actual == TypeId::BOOL
+            && self.is_type_witness_type(expected)
+        {
+            return Some(expected);
+        }
         if expected == actual {
             if !self.receiving.machine.is_empty()
                 && matches!(destination, Destination::Field { .. })

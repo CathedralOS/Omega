@@ -1736,18 +1736,52 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 }
                 if !self.erased_context
                     && let Some(symbol) = symbol
-                    && self
+                {
+                    if let Some(&(_, def_handle)) = self
                         .context
                         .resolved
                         .mathematical_definitions
                         .iter()
-                        .any(|(candidate, _)| *candidate == symbol)
-                {
-                    return Err(crate::reject(
-                        self.machine_id,
-                        source,
-                        "mathematical binding has no executable realization",
-                    ));
+                        .find(|(candidate, _)| *candidate == symbol)
+                    {
+                        let def = self.context.syntax.root_mathematical_definition(def_handle);
+                        let name = def.name.as_str(self.context.syntax);
+                        let message = match def.body {
+                            syntax_trees::item::MathematicalDefinitionBody::Assumption => {
+                                format!(
+                                    "mathematical assumption `{name}` has no executable realization"
+                                )
+                            }
+                            syntax_trees::item::MathematicalDefinitionBody::Definition(_)
+                            | syntax_trees::item::MathematicalDefinitionBody::DependentArrow {
+                                ..
+                            } => {
+                                format!(
+                                    "transparent machine equation `{name}` has no executable realization"
+                                )
+                            }
+                        };
+                        return Err(crate::reject(self.machine_id, source, message));
+                    }
+                    if let Some(item_handle) = self.context.item_for_symbol(symbol.raw())
+                        && let syntax_trees::item::Item::Machine(machine_decl) =
+                            self.context.syntax.items.item(item_handle)
+                        && !self.context.allow_external_chi_boundaries
+                        && crate::side_table_lowering::declarations::is_standalone_mathematical_assumption(
+                            &self.context,
+                            symbol.raw(),
+                            machine_decl,
+                        )
+                    {
+                        return Err(crate::reject(
+                            self.machine_id,
+                            source,
+                            format!(
+                                "mathematical assumption `{}` has no executable realization",
+                                machine_decl.name.as_str(self.context.syntax)
+                            ),
+                        ));
+                    }
                 }
                 let mut error =
                     Unserved::Expression("unresolved identifier in side-table lowering")

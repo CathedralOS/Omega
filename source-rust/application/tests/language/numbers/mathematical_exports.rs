@@ -855,3 +855,93 @@ public let uses_b(present: |proof|::Squash<bool>): bool = choose_b(present);
         "{forged_err:?}"
     );
 }
+
+#[test]
+fn transparent_machine_equation_exports_and_rejects_private_braced_and_assumption_roots() {
+    let math_module = r#"use {omega}/language/core/proof/foundation.omg as proof;
+
+machine private_id<u: |proof|::Level, A: |proof|::Type<u>>(x: A) -> A = x;
+
+public machine poly_id<u: |proof|::Level, A: |proof|::Type<u>>(x: A) -> A =
+    private_id::<u, A>(x);
+
+public machine braced_id(x: u32) -> u32 {
+    x
+}
+
+public boundary machine assumed_id<u: |proof|::Level, A: |proof|::Type<u>>(x: A) -> A;
+"#;
+    let valid_build = r#"use math.omg as math;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Package { name: "equation_export_pkg" };
+    Build::export_mathematics::<|math|::poly_id>(builder);
+}
+"#;
+    let scratch = project::stage(
+        "equation-math-export",
+        &[("math.omg", math_module), ("build.omg", valid_build)],
+    );
+    let dir = scratch.path();
+    let emit = project::omega(
+        dir,
+        &[
+            "--emit-psi",
+            dir.join("eq_export.psi").to_str().unwrap(),
+            "build.omg",
+        ],
+    );
+    assert!(
+        emit.status.success(),
+        "emit-psi for transparent machine equation failed: stdout={} stderr={}",
+        String::from_utf8_lossy(&emit.stdout),
+        String::from_utf8_lossy(&emit.stderr),
+    );
+    let bytes = fs::read(dir.join("eq_export.psi")).unwrap();
+    let artifact = CanonicalTerminalArtifact::from_bytes(&bytes).unwrap();
+    let exports = artifact
+        .named_mathematical_exports()
+        .expect("PSIMEX section must be present for transparent public machine equation");
+    assert_eq!(exports.roots.len(), 1);
+    assert_eq!(exports.roots[0].canonical_name.as_ref(), "poly_id");
+    let (_, verified) = verify_named_mathematical_exports_from_bytes(
+        &bytes,
+        PsiLoadLimits::default(),
+        &[ExpectedMathematicalExport {
+            package_identity: exports.roots[0].package_identity,
+            module_path: exports.roots[0].module_path.clone(),
+            canonical_name: Box::from("poly_id"),
+            expected_level_arity: 1,
+            expected_statement: expected_poly_identity_statement(),
+            allowed_assumptions: Box::new([]),
+        }],
+        &mut Budget::default(),
+    )
+    .expect("fresh kernel must verify exported transparent public machine equation");
+    assert!(verified.roots[0].assumptions.is_empty());
+
+    // Negative twins: private equation, braced machine, and assumption roots must all be rejected.
+    for (label, bad_root) in [
+        ("private-equation", "|math|::private_id"),
+        ("braced-machine", "|math|::braced_id"),
+        ("assumption-root", "|math|::assumed_id"),
+    ] {
+        let bad_build = valid_build.replace("|math|::poly_id", bad_root);
+        let bad_scratch = project::stage(
+            &format!("equation-math-export-bad-{label}"),
+            &[("math.omg", math_module), ("build.omg", &bad_build)],
+        );
+        let bad_dir = bad_scratch.path();
+        let bad_emit = project::omega(
+            bad_dir,
+            &[
+                "--emit-psi",
+                bad_dir.join("bad.psi").to_str().unwrap(),
+                "build.omg",
+            ],
+        );
+        assert!(
+            !bad_emit.status.success(),
+            "expected Build::export_mathematics::<{bad_root}> ({label}) to be rejected"
+        );
+    }
+}

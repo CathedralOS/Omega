@@ -265,35 +265,93 @@ impl<'input> SideTableTyper<'input> {
                                 0,
                             ))
                         }
-                    } else if (self.in_contract || self.in_mathematical_definition)
-                        && let Some(&(_, math_handle)) = self
-                            .resolved
-                            .mathematical_definitions
-                            .iter()
-                            .find(|(definition_symbol, _)| *definition_symbol == symbol)
+                    } else if let Some(&(_, math_handle)) = self
+                        .resolved
+                        .mathematical_definitions
+                        .iter()
+                        .find(|(definition_symbol, _)| *definition_symbol == symbol)
                     {
                         let math_def = self.ast.root_mathematical_definition(math_handle);
-                        let has_requires = self
-                            .ast
-                            .items
-                            .capability_contracts(math_def.contracts)
-                            .iter()
-                            .any(|contract| {
-                                matches!(
-                                    contract.kind,
-                                    syntax_trees::item::CapabilityContractKind::Requires
-                                )
-                            });
-                        if has_requires {
-                            self.record_refusal(
-                                TypeRefusalKind::ContractMismatch,
-                                span,
-                                None,
-                                None,
-                            );
-                            None
+                        if self.in_contract || self.in_mathematical_definition {
+                            let has_requires = self
+                                .ast
+                                .items
+                                .capability_contracts(math_def.contracts)
+                                .iter()
+                                .any(|contract| {
+                                    matches!(
+                                        contract.kind,
+                                        syntax_trees::item::CapabilityContractKind::Requires
+                                    )
+                                });
+                            if has_requires {
+                                self.record_refusal(
+                                    TypeRefusalKind::ContractMismatch,
+                                    span,
+                                    None,
+                                    None,
+                                );
+                                None
+                            } else {
+                                Some(TypeId::BOOL)
+                            }
                         } else {
-                            Some(TypeId::BOOL)
+                            let math_owner = symbol.raw();
+                            let saved_generics =
+                                self.push_generic_parameters(math_owner, math_def.type_parameters);
+                            let mut param_types = Vec::new();
+                            for &param_handle in
+                                self.ast.items.mathematical_parameters(math_def.parameters)
+                            {
+                                let param = self.ast.items.mathematical_parameter(param_handle);
+                                if param.relevance == language_core::BindingRelevance::Erased {
+                                    continue;
+                                }
+                                let param_ty = if param.ty.is_valid() {
+                                    self.lower_mathematical_field_type(param.ty, span)
+                                        .unwrap_or(TypeId::UNIT)
+                                } else {
+                                    TypeId::UNIT
+                                };
+                                param_types.push(param_ty);
+                            }
+                            let result_ty = if math_def.result.is_valid() {
+                                self.lower_mathematical_field_type(math_def.result, span)
+                                    .unwrap_or(TypeId::UNIT)
+                            } else {
+                                TypeId::UNIT
+                            };
+                            self.active_generic_params.truncate(saved_generics);
+                            let machine_ty =
+                                self.typed.type_pool.intern_machine(&param_types, result_ty);
+                            if let Some(application) = application {
+                                let owner_params: Vec<_> =
+                                    self.generic_params.for_owner(math_owner).cloned().collect();
+                                let mut bindings = Vec::new();
+                                for (param, static_arg) in
+                                    owner_params.iter().zip(application.arguments.iter())
+                                {
+                                    if let Some(arg_ty) =
+                                        self.lower_static_machine_argument(static_arg, span)
+                                    {
+                                        bindings.push((param.param_index, arg_ty));
+                                        if let Some(param_sym) = param.param_symbol {
+                                            bindings.push((param_sym.raw(), arg_ty));
+                                        }
+                                    }
+                                }
+                                if bindings.is_empty() {
+                                    Some(machine_ty)
+                                } else {
+                                    Some(substitute_type(
+                                        &mut self.typed.type_pool,
+                                        machine_ty,
+                                        &bindings,
+                                    ))
+                                }
+                            } else {
+                                Some(machine_ty)
+                            }
                         }
                     } else if matches!(
                         self.resolved.intrinsic(symbol.raw()),

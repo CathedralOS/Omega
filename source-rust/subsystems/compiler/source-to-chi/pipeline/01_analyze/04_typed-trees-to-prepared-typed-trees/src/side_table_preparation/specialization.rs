@@ -468,14 +468,24 @@ fn collect_expression_tree<'a>(
             }
         }
         ExpressionNode::Call(call) => {
-            collect_expression_tree(
-                syntax,
-                dense_index,
-                call.callee,
-                out,
-                minimum_slot,
-                maximum_slot,
-            );
+            if call.callee.is_valid()
+                && !matches!(
+                    syntax.expressions.expression(call.callee),
+                    ExpressionNode::Name {
+                        application: None,
+                        ..
+                    }
+                )
+            {
+                collect_expression_tree(
+                    syntax,
+                    dense_index,
+                    call.callee,
+                    out,
+                    minimum_slot,
+                    maximum_slot,
+                );
+            }
             collect_expression_tree(
                 syntax,
                 dense_index,
@@ -677,7 +687,7 @@ pub(super) fn enclosing_conf_params_for<'a>(
                     | Item::TypeAlias(_) => &[],
                 }
             }
-            MachineBodySource::RootItem(_) => &[],
+            MachineBodySource::RootItem(_) | MachineBodySource::MathematicalEquation { .. } => &[],
         }
     }
 }
@@ -841,6 +851,7 @@ enum CallKind<'a> {
         members: arena::HandleSpan<syntax_trees::identifier::Identifier>,
         application: &'a syntax_trees::expression::StaticSymbolApplication,
     },
+    BareEquation,
 }
 
 enum PlannedCall<'a> {
@@ -901,11 +912,21 @@ fn walk_template_into<'a>(
     if let Some(template) = index.machine_by_symbol(symbol)
         && let Some(machine) = index.machine_syntax(syntax, template)
     {
+        if let MachineBodySource::MathematicalEquation { definition, .. } = template.body_source {
+            if let syntax_trees::item::MathematicalDefinitionBody::Definition(body_expr) =
+                syntax.root_mathematical_definition(definition).body
+            {
+                collect_expression_tree(syntax, dense_index, body_expr, out, minimum, maximum);
+            }
+            return;
+        }
         let default_body = match template.body_source {
             MachineBodySource::TraitDefault { signature, .. } => {
                 syntax.items.state_signature(signature).default_body
             }
-            MachineBodySource::RootItem(_) | MachineBodySource::ConformanceMember { .. } => None,
+            MachineBodySource::RootItem(_)
+            | MachineBodySource::ConformanceMember { .. }
+            | MachineBodySource::MathematicalEquation { .. } => None,
         };
         collect_machine_expressions(
             syntax,
@@ -1341,12 +1362,26 @@ fn plan_chunk<'a>(
                     }
                 }
                 let (kind, symbol) = if let ExpressionNode::Call(call) = expr_node {
-                    (
-                        CallKind::Invoke(call),
-                        typed
-                            .call_target_for_expression(global_slot)
-                            .or_else(|| resolved_expression_symbol_by_slot(resolved, global_slot)),
-                    )
+                    let target_symbol = typed
+                        .call_target_for_expression(global_slot)
+                        .or_else(|| resolved_expression_symbol_by_slot(resolved, global_slot));
+                    if let Some(sym) = target_symbol
+                        && let Some(template) = index.machine_by_symbol(sym)
+                        && let MachineBodySource::MathematicalEquation { definition, .. } =
+                            template.body_source
+                    {
+                        let param_count = syntax
+                            .items
+                            .mathematical_parameters(
+                                syntax.root_mathematical_definition(definition).parameters,
+                            )
+                            .len();
+                        let arg_count = syntax.expressions.expression_handles(call.arguments).len();
+                        if arg_count != param_count {
+                            continue;
+                        }
+                    }
+                    (CallKind::Invoke(call), target_symbol)
                 } else if let ExpressionNode::Name {
                     members,
                     application: Some(application),
@@ -1360,6 +1395,18 @@ fn plan_chunk<'a>(
                         },
                         resolved_expression_symbol_by_slot(resolved, global_slot),
                     )
+                } else if let ExpressionNode::Name {
+                    application: None, ..
+                } = expr_node
+                    && let Some(symbol) = resolved_expression_symbol_by_slot(resolved, global_slot)
+                    && let Some(template) = index.machine_by_symbol(symbol)
+                    && matches!(
+                        template.body_source,
+                        MachineBodySource::MathematicalEquation { .. }
+                    )
+                    && template.generic_param_count == 0
+                {
+                    (CallKind::BareEquation, Some(symbol))
                 } else {
                     continue;
                 };
@@ -1786,6 +1833,25 @@ fn close_call_site(
                 application,
                 scratch,
             );
+        }
+        CallKind::BareEquation => {
+            if let Some(template) = indexed.index.machine_by_symbol(site.specialized_symbol)
+                && matches!(
+                    template.body_source,
+                    MachineBodySource::MathematicalEquation { .. }
+                )
+                && template.generic_param_count == 0
+                && let Some(target_spec_id) = prepared.specialize(template, None, &[], &[])
+            {
+                prepared.record_closed_call(
+                    caller.caller_spec,
+                    site.local_index,
+                    PreparedCallTarget::Machine {
+                        spec_id: target_spec_id,
+                    },
+                );
+            }
+            return Some(());
         }
     };
     let CallerSpecializationContext {
@@ -2691,7 +2757,9 @@ fn close_call_site(
             match template_record.body_source {
                 MachineBodySource::TraitDefault { .. }
                 | MachineBodySource::ConformanceMember { .. } => Some(caller_spec),
-                MachineBodySource::RootItem(_) => spec_header.enclosing_method,
+                MachineBodySource::RootItem(_) | MachineBodySource::MathematicalEquation { .. } => {
+                    spec_header.enclosing_method
+                }
             }
         } else {
             None
@@ -3267,7 +3335,9 @@ fn close_call_site(
                     | Item::Trait(_)
                     | Item::TypeAlias(_) => 0,
                 },
-                MachineBodySource::RootItem(_) | MachineBodySource::TraitDefault { .. } => 0,
+                MachineBodySource::RootItem(_)
+                | MachineBodySource::TraitDefault { .. }
+                | MachineBodySource::MathematicalEquation { .. } => 0,
             };
             let provider_spec_arguments: Option<&[u32]> =
                 if provider_template.generic_param_count == call_type_arguments.len() {

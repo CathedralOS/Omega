@@ -9,6 +9,7 @@ pub(crate) struct MachineContractTarget<'a> {
     pub spec_type_args: &'a [u32],
     pub machine_decl: &'a Machine,
     pub state: Option<&'a State>,
+    pub equation_index: Option<usize>,
 }
 
 pub(crate) type MachineContractOutput = (
@@ -69,6 +70,7 @@ fn lower_machine_contracts_inner(
         spec_type_args,
         machine_decl,
         state,
+        equation_index: target_equation_index,
     } = target;
     let enclosing_conf_type_params = enclosing_conformance_type_parameters(context, machine_decl);
     let has_type_params = super::super::declarations::needs_static_arguments(context, machine_decl)
@@ -104,10 +106,25 @@ fn lower_machine_contracts_inner(
             || (state_node.return_type.is_valid()
                 && type_reference_has_non_policy_domain(context, state_node.return_type))
     });
+    let equation_index = target_equation_index.or_else(|| {
+        context
+            .machine_plan(machine_id)
+            .and_then(|plan| match plan.source {
+                crate::side_table_lowering::context::MachineSource::MathematicalEquation {
+                    index,
+                } => Some(index),
+                crate::side_table_lowering::context::MachineSource::Item(_)
+                | crate::side_table_lowering::context::MachineSource::ConformanceMember {
+                    ..
+                }
+                | crate::side_table_lowering::context::MachineSource::TraitDefault { .. } => None,
+            })
+    });
     let has_satisfies = !machine_decl.satisfies.is_empty() || enclosing_conf_type_params.is_some();
     if contracts.is_empty()
         && !has_param_or_return_domains
         && !has_satisfies
+        && equation_index.is_none()
         && !indexed_signature(context, signature)
     {
         maybe_synthesize_pure_boolean_literal_ensures(
@@ -616,6 +633,33 @@ fn lower_machine_contracts_inner(
         signature.crashes = crate::body::CrashCeiling::Authored(authored_crash_routes);
     }
 
+    if let Some(eq_index) = equation_index {
+        let equation = &context.equations[eq_index];
+        let param_count = context
+            .syntax
+            .items
+            .mathematical_parameters(
+                context
+                    .syntax
+                    .root_mathematical_definition(equation.definition)
+                    .parameters,
+            )
+            .len();
+        for param_index in 0..param_count {
+            if let Some((left, right)) =
+                context.erased_equation_identity_endpoints(eq_index, param_index)
+            {
+                let equality = lower_binary_comparison(
+                    context,
+                    &requires_scope,
+                    BinaryOperator::Equal,
+                    left,
+                    right,
+                )?;
+                requires_clauses.push(equality);
+            }
+        }
+    }
     // `crate::canonical::clauses` sorts and merges duplicate propositions, so we
     // re-align authored diagnostic texts by matching each canonical clause back
     // to its pre-canonicalized position.
@@ -661,6 +705,41 @@ fn lower_machine_contracts_inner(
         && let Some(summary) = constructor_result::result_summary(context, &ensures_scope, state)?
     {
         ensures_clauses.push(summary);
+    }
+    if let Some(eq_index) = equation_index {
+        let equation = &context.equations[eq_index];
+        if equation.body_expr.is_valid()
+            && let Some((result_id, result_scalar)) = ensures_scope.result_value
+        {
+            let result_term = ScalarTerm::value(result_id, result_scalar);
+            if let Ok((body_term, body_scalar)) = lower_scalar_term(
+                context,
+                &ensures_scope,
+                equation.body_expr,
+                Some(result_scalar),
+            ) && body_scalar == result_scalar
+            {
+                ensures_clauses.push(crate::canonical::equal(result_term, body_term, machine_id)?);
+            } else if result_scalar.is_boolean()
+                && let Ok(body_prop) =
+                    lower_proposition(context, &ensures_scope, equation.body_expr)
+            {
+                let result_true =
+                    crate::canonical::equal(result_term, ScalarTerm::Boolean(true), machine_id)?;
+                let forward = Proposition::Implication {
+                    premise: Box::new(result_true.clone()),
+                    conclusion: Box::new(body_prop.clone()),
+                };
+                let backward = Proposition::Implication {
+                    premise: Box::new(body_prop),
+                    conclusion: Box::new(result_true),
+                };
+                ensures_clauses.push(crate::canonical::conjunction(
+                    vec![forward, backward],
+                    machine_id,
+                )?);
+            }
+        }
     }
     if !ensures_clauses.is_empty() {
         let authored_ensures = ensures_clauses.clone();

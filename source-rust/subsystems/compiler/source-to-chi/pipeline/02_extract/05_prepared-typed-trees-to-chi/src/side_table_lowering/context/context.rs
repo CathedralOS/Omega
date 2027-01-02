@@ -95,6 +95,8 @@ pub(crate) enum MachineSource {
         conformance_item: ItemHandle,
         member_index: usize,
     },
+    /// Demanded transparent machine equation (`machine name(...) -> T = expr;`).
+    MathematicalEquation { index: usize },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -259,7 +261,7 @@ pub(crate) struct SyntheticConformanceSpec {
 impl MachineSource {
     pub(super) fn conformance(self) -> Option<ItemHandle> {
         match self {
-            Self::Item(_) => None,
+            Self::Item(_) | Self::MathematicalEquation { .. } => None,
             Self::TraitDefault {
                 conformance_item, ..
             }
@@ -268,6 +270,135 @@ impl MachineSource {
             } => Some(conformance_item),
         }
     }
+}
+
+/// A transparent machine equation adapted for demanded executable realization
+/// without mutating frozen `SyntaxTrees`.
+pub(super) struct RealizedEquation {
+    pub symbol: SymbolId,
+    pub definition: syntax_trees::item::MathematicalDefinitionHandle,
+    pub body_expr: ExpressionHandle,
+    pub has_non_ordinary_return: bool,
+    pub has_non_ordinary_param: bool,
+    pub machine: Machine,
+    pub state: syntax_trees::item::State,
+}
+
+impl<'a> SideTableContext<'a> {
+    pub(super) fn erased_equation_identity_endpoints(
+        &self,
+        equation_index: usize,
+        param_index: usize,
+    ) -> Option<(ExpressionHandle, ExpressionHandle)> {
+        use syntax_trees::item::MathematicalTypeNode;
+        let equation = self.equations.get(equation_index)?;
+        let definition = self
+            .syntax
+            .root_mathematical_definition(equation.definition);
+        let params = self
+            .syntax
+            .items
+            .mathematical_parameters(definition.parameters);
+        let &param_handle = params.get(param_index)?;
+        let param = self.syntax.items.mathematical_parameter(param_handle);
+        if param.relevance != language_core::BindingRelevance::Erased {
+            return None;
+        }
+        let MathematicalTypeNode::Application { callee, arguments } =
+            self.syntax.items.mathematical_type(param.ty)
+        else {
+            return None;
+        };
+        let MathematicalTypeNode::Ordinary(callee_ref) =
+            self.syntax.items.mathematical_type(*callee)
+        else {
+            return None;
+        };
+        let callee_symbol = self.resolved.type_symbol(self.dense_index, *callee_ref)?;
+        if self.resolved.intrinsic(callee_symbol.raw())
+            != Some(symbol_resolved_trees::side_table::IntrinsicDeclaration::Identity)
+        {
+            return None;
+        }
+        let args = self.syntax.expressions.expression_handles(*arguments);
+        if let &[left, right] = args {
+            Some((left, right))
+        } else {
+            None
+        }
+    }
+}
+
+pub(super) fn realized_equations(
+    syntax: &SyntaxTrees,
+    resolved: &ResolvedSideTable,
+) -> Vec<RealizedEquation> {
+    use syntax_trees::item::{MathematicalDefinitionBody, MathematicalTypeNode};
+    let mut equations = Vec::new();
+    for &(symbol, def_handle) in &resolved.mathematical_definitions {
+        let definition = syntax.root_mathematical_definition(def_handle);
+        let MathematicalDefinitionBody::Definition(body_expr) = definition.body else {
+            continue;
+        };
+        if !body_expr.is_valid() {
+            continue;
+        }
+        let (return_type, has_non_ordinary_return) =
+            match syntax.items.mathematical_type(definition.result) {
+                MathematicalTypeNode::Ordinary(type_ref) => (*type_ref, !type_ref.is_valid()),
+                MathematicalTypeNode::Arrow { .. } | MathematicalTypeNode::Application { .. } => {
+                    (TypeReferenceHandle::invalid(), true)
+                }
+            };
+        let has_non_ordinary_param = syntax
+            .items
+            .mathematical_parameters(definition.parameters)
+            .iter()
+            .any(|&param_handle| {
+                let param = syntax.items.mathematical_parameter(param_handle);
+                if param.relevance == language_core::BindingRelevance::Erased {
+                    return false;
+                }
+                match syntax.items.mathematical_type(param.ty) {
+                    MathematicalTypeNode::Ordinary(type_ref) => !type_ref.is_valid(),
+                    MathematicalTypeNode::Arrow { .. }
+                    | MathematicalTypeNode::Application { .. } => true,
+                }
+            });
+        let machine = Machine {
+            name: definition.name.clone(),
+            attached_data: definition.attached_data.clone(),
+            spelling: definition.spelling,
+            is_public: definition.is_public,
+            lifetime_parameters: definition.lifetime_parameters.clone(),
+            type_parameters: definition.type_parameters,
+            satisfies: definition.satisfies,
+            terminates_guarantee: true,
+            ranking_subjects: definition.ranking_subjects,
+            ranking_view: definition.ranking_view,
+            ranking_view_arguments: definition.ranking_view_arguments,
+            declares_no_crash_route: true,
+            contracts: definition.contracts,
+            ..Machine::default()
+        };
+        let state = syntax_trees::item::State {
+            name: definition.name.clone(),
+            parameters: definition.executable_parameters,
+            return_type,
+            statements: definition.executable_statements,
+            ..Default::default()
+        };
+        equations.push(RealizedEquation {
+            symbol,
+            definition: def_handle,
+            body_expr,
+            has_non_ordinary_return,
+            has_non_ordinary_param,
+            machine,
+            state,
+        });
+    }
+    equations
 }
 
 /// A trait signature stores its entry state inline. Adapt its header once
@@ -920,6 +1051,8 @@ pub(crate) struct SideTableContext<'a> {
     pub(super) expression_const_slots: std::sync::Arc<[u32]>,
     pub(super) callback_dependencies: super::declarations::CallbackDependencies,
     pub(super) defaults: &'a [TraitDefault],
+    pub(super) equations: &'a [RealizedEquation],
+    pub(super) allow_external_chi_boundaries: bool,
 
     /// Sparse FNV map from 1-based `SymbolId` to lowered `StructuralTypeId` (`None` = unbound).
     symbol_to_record: FlatFnvMap<u32, Option<StructuralTypeId>>,
@@ -1447,6 +1580,8 @@ impl<'a> SideTableContext<'a> {
                 std::sync::Arc::from(slots)
             },
             defaults: &[],
+            equations: &[],
+            allow_external_chi_boundaries: false,
             symbol_to_record: FlatFnvMap::new(),
             symbol_to_machine: FlatFnvMap::new(),
             enclosing_parameters: FlatFnvMap::new(),
@@ -1773,7 +1908,9 @@ impl<'a> SideTableContext<'a> {
                     self.operator_plans.push((spelling, slot));
                 }
                 let candidate = match plan.source {
-                    MachineSource::Item(_) => !declaration.satisfies.is_empty(),
+                    MachineSource::Item(_) | MachineSource::MathematicalEquation { .. } => {
+                        !declaration.satisfies.is_empty()
+                    }
                     MachineSource::TraitDefault { .. }
                     | MachineSource::ConformanceMember { .. } => true,
                 };

@@ -444,7 +444,7 @@ pub(in crate::side_table_lowering) fn qualify_cleanup_owners(
     Ok(())
 }
 
-fn type_is_mathematical_only(
+pub(super) fn type_is_mathematical_only(
     context: &SideTableContext<'_>,
     type_id: typed_trees::side_table::TypeId,
     visiting: &mut Vec<u32>,

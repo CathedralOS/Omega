@@ -379,7 +379,13 @@ impl<'input> ResolvedTraits<'input> {
                 .resolved
                 .inherited_receiver(type_reference)
                 .unwrap_or(owner),
-            _ => owner,
+            TypeParameterKind::Type
+            | TypeParameterKind::Implementation
+            | TypeParameterKind::Value { .. }
+            | TypeParameterKind::Proof { .. }
+            | TypeParameterKind::Machine { .. }
+            | TypeParameterKind::Proposition { .. }
+            | TypeParameterKind::SomeType => owner,
         };
         let signature = *self
             .syntax

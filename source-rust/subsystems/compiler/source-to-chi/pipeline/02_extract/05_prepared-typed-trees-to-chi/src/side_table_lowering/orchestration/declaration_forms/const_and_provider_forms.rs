@@ -242,6 +242,7 @@ pub(super) fn lower_open_enum_const_and_provider_forms(
                     spec_type_args: &[],
                     machine_decl: machine_def,
                     state: Some(&entry_state),
+                    equation_index: None,
                 },
                 &mut signature,
             );
@@ -257,6 +258,7 @@ pub(super) fn lower_open_enum_const_and_provider_forms(
                         spec_type_args: &dummy_spec,
                         machine_decl: machine_def,
                         state: Some(&entry_state),
+                        equation_index: None,
                     },
                     &mut signature,
                 );
@@ -786,6 +788,7 @@ pub(super) fn lower_open_enum_const_and_provider_forms(
                         spec_type_args: &contract_spec_arguments,
                         machine_decl: member_machine,
                         state: Some(&entry_state),
+                        equation_index: None,
                     },
                     &mut signature,
                 )

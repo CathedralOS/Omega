@@ -1109,6 +1109,7 @@ pub(super) fn evaluate_const_expression_inner(
                                             && machine.invokes.is_empty()
                                 )
                             }
+                            MachineBodySource::MathematicalEquation { .. } => true,
                             MachineBodySource::ConformanceMember { .. }
                             | MachineBodySource::TraitDefault { .. } => false,
                         }

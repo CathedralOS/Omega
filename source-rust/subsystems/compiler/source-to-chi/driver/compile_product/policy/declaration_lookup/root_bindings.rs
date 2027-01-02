@@ -167,8 +167,72 @@ pub fn collect_root_bindings_from_side_tables(
                         continue;
                     }
                     if let Some(symbol_id) = resolved.item_symbol(dense_index, handle) {
+                        if machine.bodyless && machine.boundary {
+                            diagnostics.push(
+                                Diagnostic::error(format!(
+                                    "mathematical assumption `{machine_name}` has no executable realization and cannot be bound as entry `{slot}`"
+                                ))
+                                .with_refusal_kind(DriverRefusalKind::RootBindingTargetNotFound)
+                                .with_source_span(binding.source_span),
+                            );
+                            continue;
+                        }
                         candidates.push((symbol_id, machine_name, machine.is_public));
                     }
+                }
+                for &(symbol_id, math_handle) in &resolved.mathematical_definitions {
+                    let definition = syntax.root_mathematical_definition(math_handle);
+                    let def_name = definition.name.as_str(syntax);
+                    let span = definition.name.source_span();
+                    if def_name != name || target.is_some_and(|source| source != span.source_id) {
+                        continue;
+                    }
+                    saw_any_name_match = true;
+                    if !sources.source_is_selected(span.source_id) {
+                        continue;
+                    }
+                    let Some(file) = sources.get(span.source_id) else {
+                        continue;
+                    };
+                    if file.dependency_scope != source_provenance::DependencyScope::Product {
+                        continue;
+                    }
+                    let visible_from_owner =
+                        file.package_identity == owner_package || definition.is_public;
+                    if !visible_from_owner {
+                        continue;
+                    }
+                    match definition.body {
+                        syntax_trees::item::MathematicalDefinitionBody::Definition(expr)
+                            if expr.is_valid() =>
+                        {
+                            candidates.push((symbol_id, def_name, definition.is_public));
+                        }
+                        syntax_trees::item::MathematicalDefinitionBody::Assumption => {
+                            diagnostics.push(
+                                Diagnostic::error(format!(
+                                    "mathematical assumption `{def_name}` has no executable realization and cannot be bound as entry `{slot}`"
+                                ))
+                                .with_refusal_kind(DriverRefusalKind::RootBindingTargetNotFound)
+                                .with_source_span(binding.source_span),
+                            );
+                        }
+                        syntax_trees::item::MathematicalDefinitionBody::Definition(_)
+                        | syntax_trees::item::MathematicalDefinitionBody::DependentArrow {
+                            ..
+                        } => {
+                            diagnostics.push(
+                                Diagnostic::error(format!(
+                                    "transparent machine equation `{def_name}` has no executable realization and cannot be bound as entry `{slot}`"
+                                ))
+                                .with_refusal_kind(DriverRefusalKind::RootBindingTargetNotFound)
+                                .with_source_span(binding.source_span),
+                            );
+                        }
+                    }
+                }
+                if !diagnostics.is_empty() && candidates.is_empty() {
+                    continue;
                 }
                 match candidates.as_slice() {
                     [(symbol_id, _, _)] => (implementation, *symbol_id),

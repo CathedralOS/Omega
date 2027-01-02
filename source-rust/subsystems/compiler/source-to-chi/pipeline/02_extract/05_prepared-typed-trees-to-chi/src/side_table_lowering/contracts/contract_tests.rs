@@ -235,23 +235,37 @@ fn predicate_alias_forwards_only_representable_constants() {
 
 #[test]
 fn lowers_pure_helper_predicate_and_preserves_false_negative_twin() {
-    let build_case = |helper_returns_true: bool| {
+    let build_equation_case = |helper_returns_true: bool| {
         let mut syntax = SyntaxTrees::new(SourceId(1));
         let bool_type = make_named_type_at(&mut syntax, "bool", 1);
-        let helper_parameters = make_single_parameter(&mut syntax, "kept", 10, bool_type);
+        let bool_math_type = syntax.items.insert_mathematical_type(
+            syntax_trees::item::MathematicalTypeNode::Ordinary(bool_type),
+        );
+        let kept_ident = make_identifier("kept", 10);
+        let param_handle = syntax.items.insert_mathematical_parameter(
+            syntax_trees::item::MathematicalParameterNode {
+                name: kept_ident.clone(),
+                relevance: language_core::BindingRelevance::default(),
+                ty: bool_math_type,
+            },
+        );
+        let param_span_handle = syntax
+            .items
+            .append_mathematical_parameter_handle(param_handle);
+        let mut helper_parameters = HandleSpan::empty();
+        helper_parameters.push_contiguous(param_span_handle);
         let helper_body_expression = if helper_returns_true {
             make_name_at(&mut syntax, "kept", 20)
         } else {
             make_boolean(&mut syntax, false)
         };
-        let helper_statements = expression_body(&mut syntax, helper_body_expression);
-        let helper_item = push_machine(
-            &mut syntax,
-            non_crashing_machine(make_identifier("premise", 6)),
-            helper_parameters,
-            bool_type,
-            helper_statements,
-        );
+        let helper_def = syntax.push_root_mathematical_definition(MathematicalDefinition {
+            name: make_identifier("premise", 6),
+            parameters: helper_parameters,
+            result: bool_math_type,
+            body: MathematicalDefinitionBody::Definition(helper_body_expression),
+            ..Default::default()
+        });
 
         let entry_parameters = make_single_parameter(&mut syntax, "flag", 40, bool_type);
         let flag_argument = make_name_at(&mut syntax, "flag", 55);
@@ -272,7 +286,18 @@ fn lowers_pure_helper_predicate_and_preserves_false_negative_twin() {
         let mut bundle = SideTableBundle::new(&syntax, 32);
         let helper_symbol = SymbolId::new(2).unwrap();
         let entry_symbol = SymbolId::new(3).unwrap();
-        bundle.bind_items(&[(helper_item, helper_symbol), (entry_item, entry_symbol)]);
+        let param_symbol = SymbolId::new(5).unwrap();
+        bundle
+            .resolved
+            .mathematical_definitions
+            .push((helper_symbol, helper_def));
+        bundle
+            .resolved
+            .bind_parameter_symbol(kept_ident.source_span(), param_symbol);
+        if helper_returns_true {
+            bundle.bind_expression_symbol(helper_body_expression, param_symbol);
+        }
+        bundle.bind_item(entry_item, entry_symbol);
         bundle.bind_expression_symbol(call_premise, helper_symbol);
         bundle.bind_type(bool_type, TypeId::BOOL);
         bundle.bind_expression_types(&[
@@ -280,10 +305,20 @@ fn lowers_pure_helper_predicate_and_preserves_false_negative_twin() {
             (return_expression, TypeId::BOOL),
         ]);
         bundle.register_monomorphic(entry_symbol);
-        bundle.lower(&syntax, None)
+        bundle
+            .lower_compilation(
+                &syntax,
+                None,
+                crate::side_table_lowering::SideTableLoweringRequest {
+                    collect_mathematics: true,
+                    ..Default::default()
+                },
+            )
+            .map(|output| output.elaboration)
     };
 
-    let positive = build_case(true).expect("pure helper premise(flag) should lower");
+    let positive =
+        build_equation_case(true).expect("transparent equation premise(flag) should lower");
     assert!(
         positive
             .module
@@ -293,7 +328,7 @@ fn lowers_pure_helper_predicate_and_preserves_false_negative_twin() {
         "expected flag == true in entry requires"
     );
 
-    let negative = build_case(false).expect("negative twin should lower to Falsehood");
+    let negative = build_equation_case(false).expect("negative twin should lower to Falsehood");
     assert!(
         negative.module.machines.iter().any(|machine| {
             machine
@@ -303,6 +338,50 @@ fn lowers_pure_helper_predicate_and_preserves_false_negative_twin() {
                 .any(|proposition| matches!(proposition, Proposition::Falsehood))
         }),
         "negative twin must preserve Proposition::Falsehood rather than weakening"
+    );
+
+    // Opacity twin: an equally pure braced machine must NOT unfold its body into contracts.
+    let mut syntax = SyntaxTrees::new(SourceId(1));
+    let bool_type = make_named_type_at(&mut syntax, "bool", 1);
+    let helper_parameters = make_single_parameter(&mut syntax, "kept", 10, bool_type);
+    let helper_body_expression = make_name_at(&mut syntax, "kept", 20);
+    let helper_statements = expression_body(&mut syntax, helper_body_expression);
+    let helper_item = push_machine(
+        &mut syntax,
+        non_crashing_machine(make_identifier("braced_premise", 6)),
+        helper_parameters,
+        bool_type,
+        helper_statements,
+    );
+    let entry_parameters = make_single_parameter(&mut syntax, "flag", 40, bool_type);
+    let flag_argument = make_name_at(&mut syntax, "flag", 55);
+    let call_premise = make_call(&mut syntax, "braced_premise", &[flag_argument], 48);
+    let contracts =
+        make_expression_contract(&mut syntax, CapabilityContractKind::Requires, call_premise);
+    let return_expression = make_name_at(&mut syntax, "flag", 70);
+    let entry_statements = expression_body(&mut syntax, return_expression);
+    let entry_item = push_contracted_machine(
+        &mut syntax,
+        non_crashing_machine(make_identifier("entry", 35)),
+        entry_parameters,
+        bool_type,
+        entry_statements,
+        contracts,
+    );
+    let mut bundle = SideTableBundle::new(&syntax, 32);
+    let helper_symbol = SymbolId::new(2).unwrap();
+    let entry_symbol = SymbolId::new(3).unwrap();
+    bundle.bind_items(&[(helper_item, helper_symbol), (entry_item, entry_symbol)]);
+    bundle.bind_expression_symbol(call_premise, helper_symbol);
+    bundle.bind_type(bool_type, TypeId::BOOL);
+    bundle.bind_expression_types(&[
+        (helper_body_expression, TypeId::BOOL),
+        (return_expression, TypeId::BOOL),
+    ]);
+    bundle.register_monomorphic(entry_symbol);
+    assert!(
+        bundle.lower(&syntax, None).is_err(),
+        "braced machine helper must remain opaque and not unfold in contract propositions"
     );
 }
 
@@ -786,7 +865,32 @@ fn lowers_inline_call_struct_member_projection_soundly() {
         make_identifier("kept", 2),
         bool_type,
     );
-    let helper_parameters = make_single_parameter(&mut syntax, "v", 10, bool_type);
+    let bool_math_type =
+        syntax
+            .items
+            .insert_mathematical_type(syntax_trees::item::MathematicalTypeNode::Ordinary(
+                bool_type,
+            ));
+    let mark_math_type =
+        syntax
+            .items
+            .insert_mathematical_type(syntax_trees::item::MathematicalTypeNode::Ordinary(
+                mark_type_ref,
+            ));
+    let v_ident = make_identifier("v", 10);
+    let param_handle =
+        syntax
+            .items
+            .insert_mathematical_parameter(syntax_trees::item::MathematicalParameterNode {
+                name: v_ident.clone(),
+                relevance: language_core::BindingRelevance::default(),
+                ty: bool_math_type,
+            });
+    let param_span_handle = syntax
+        .items
+        .append_mathematical_parameter_handle(param_handle);
+    let mut helper_parameters = HandleSpan::empty();
+    helper_parameters.push_contiguous(param_span_handle);
     let value_expression = make_name_at(&mut syntax, "v", 14);
     let struct_fields = syntax
         .expressions
@@ -803,14 +907,13 @@ fn lowers_inline_call_struct_member_projection_soundly() {
         },
         Default::default(),
     );
-    let helper_statements = expression_body(&mut syntax, literal_expression);
-    let helper_item = push_machine(
-        &mut syntax,
-        non_crashing_machine(make_identifier("project", 6)),
-        helper_parameters,
-        mark_type_ref,
-        helper_statements,
-    );
+    let helper_def = syntax.push_root_mathematical_definition(MathematicalDefinition {
+        name: make_identifier("project", 6),
+        parameters: helper_parameters,
+        result: mark_math_type,
+        body: MathematicalDefinitionBody::Definition(literal_expression),
+        ..Default::default()
+    });
 
     let entry_parameters = make_single_parameter(&mut syntax, "flag", 40, bool_type);
     let flag_argument = make_name_at(&mut syntax, "flag", 50);
@@ -834,11 +937,17 @@ fn lowers_inline_call_struct_member_projection_soundly() {
     let helper_symbol = SymbolId::new(2).unwrap();
     let entry_symbol = SymbolId::new(3).unwrap();
     let mark_symbol = SymbolId::new(4).unwrap();
-    bundle.bind_items(&[
-        (mark_item, mark_symbol),
-        (helper_item, helper_symbol),
-        (entry_item, entry_symbol),
-    ]);
+    let param_symbol = SymbolId::new(5).unwrap();
+    bundle
+        .resolved
+        .mathematical_definitions
+        .push((helper_symbol, helper_def));
+    bundle
+        .resolved
+        .bind_parameter_symbol(v_ident.source_span(), param_symbol);
+    bundle.bind_expression_symbol(value_expression, param_symbol);
+    bundle.bind_expression_symbol(literal_expression, mark_symbol);
+    bundle.bind_items(&[(mark_item, mark_symbol), (entry_item, entry_symbol)]);
     bundle.bind_type_symbol(mark_type_ref, mark_symbol);
     bundle.bind_expression_symbol(call_project, helper_symbol);
     let mark_type = bundle.typed.type_pool.intern_data(mark_symbol.raw());
@@ -853,8 +962,16 @@ fn lowers_inline_call_struct_member_projection_soundly() {
     ]);
     let entry_specialization = bundle.register_monomorphic(entry_symbol);
     let compiled = bundle
-        .lower(&syntax, entry_specialization)
-        .expect("project(flag).kept should inline to flag == true");
+        .lower_compilation(
+            &syntax,
+            entry_specialization,
+            crate::side_table_lowering::SideTableLoweringRequest {
+                collect_mathematics: true,
+                ..Default::default()
+            },
+        )
+        .expect("transparent equation project(flag).kept should inline to flag == true")
+        .elaboration;
     assert!(
         has_boolean_equality(&compiled.module.machines[0].contract.requires, true),
         "expected flag == true from project(flag).kept"
@@ -862,7 +979,7 @@ fn lowers_inline_call_struct_member_projection_soundly() {
 }
 
 #[test]
-fn inlined_local_let_preserves_enclosing_formals() {
+fn braced_machine_with_local_let_stays_opaque_in_contracts() {
     let mut syntax = SyntaxTrees::new(SourceId(1));
     let u64_type = make_named_type_at(&mut syntax, "u64", 1);
     let bool_type = make_named_type_at(&mut syntax, "bool", 5);
@@ -911,12 +1028,9 @@ fn inlined_local_let_preserves_enclosing_formals() {
     bundle.bind_types(&[(u64_type, TypeId::U64), (bool_type, TypeId::BOOL)]);
     bundle.bind_expression_type(body_expression, TypeId::U64);
     bundle.register_monomorphic(entry_symbol);
-    let compiled = bundle
-        .lower(&syntax, None)
-        .expect("inlined `let prev = x - 1; prev < x` must preserve enclosing formal `x`");
     assert!(
-        !compiled.module.machines[0].contract.requires.is_empty(),
-        "expected lowered requires proposition from pred(n)"
+        bundle.lower(&syntax, None).is_err(),
+        "braced machine with local let must stay opaque and not unfold in contracts"
     );
 }
 

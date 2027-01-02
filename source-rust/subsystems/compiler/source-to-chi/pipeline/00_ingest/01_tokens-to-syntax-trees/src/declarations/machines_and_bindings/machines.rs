@@ -206,7 +206,22 @@ pub(crate) fn parse_machine_or_equation<'tokens, 'source>(
             }
         }
 
-        let parameters = materialize_mathematical_parameters(syntax_trees, parsed_parameters);
+        let (parameters, executable_parameters) =
+            materialize_equation_parameters(syntax_trees, parsed_parameters);
+        let executable_statements = match body {
+            MathematicalDefinitionBody::Definition(expression) if expression.is_valid() => {
+                let statement = syntax_trees.statements.insert(
+                    syntax_trees::statement::StatementNode::Expression(expression),
+                );
+                let handle = syntax_trees.items.append_statement_handle(statement);
+                let mut span = HandleSpan::empty();
+                span.push_contiguous(handle);
+                span
+            }
+            MathematicalDefinitionBody::Definition(_)
+            | MathematicalDefinitionBody::DependentArrow { .. }
+            | MathematicalDefinitionBody::Assumption => HandleSpan::empty(),
+        };
         let result = materialize_mathematical_return_type(
             syntax_trees,
             parsed_return.math_type,
@@ -228,6 +243,8 @@ pub(crate) fn parse_machine_or_equation<'tokens, 'source>(
                 ranking_view_arguments: clauses.ranking_view_arguments,
                 contracts: clauses.contracts,
                 declares_reaches_none: !clauses.service_reach_keyword_source_spans.is_empty(),
+                executable_parameters,
+                executable_statements,
                 body,
             }),
             rest,
@@ -300,6 +317,8 @@ pub(crate) fn parse_machine_or_equation<'tokens, 'source>(
                 ranking_view_arguments: clauses.ranking_view_arguments,
                 contracts: clauses.contracts,
                 declares_reaches_none: !clauses.service_reach_keyword_source_spans.is_empty(),
+                executable_parameters: HandleSpan::empty(),
+                executable_statements: HandleSpan::empty(),
                 body: MathematicalDefinitionBody::Assumption,
             }),
             rest,
@@ -721,6 +740,54 @@ fn materialize_mathematical_parameters(
         handles.push_contiguous(handle);
     }
     handles
+}
+
+fn materialize_equation_parameters(
+    syntax_trees: &mut SyntaxTrees,
+    parameters: Vec<ParsedMachineParameter>,
+) -> (
+    HandleSpan<syntax_trees::item::MathematicalParameterHandle>,
+    HandleSpan<StateParameterHandle>,
+) {
+    let mut math_handles = HandleSpan::empty();
+    let mut state_handles = HandleSpan::empty();
+    for parameter in parameters {
+        let ty = parameter.math_type.unwrap_or_else(|| {
+            let ordinary = parameter
+                .ordinary_type
+                .unwrap_or_else(TypeReferenceHandle::invalid);
+            syntax_trees
+                .items
+                .insert_mathematical_type(MathematicalTypeNode::Ordinary(ordinary))
+        });
+        let math_node =
+            syntax_trees
+                .items
+                .insert_mathematical_parameter(MathematicalParameterNode {
+                    name: parameter.name.clone(),
+                    relevance: parameter.relevance,
+                    ty,
+                });
+        let math_handle = syntax_trees
+            .items
+            .append_mathematical_parameter_handle(math_node);
+        math_handles.push_contiguous(math_handle);
+
+        let state_node = syntax_trees
+            .items
+            .insert_state_parameter_node(StateParameterNode {
+                name: parameter.name,
+                type_reference: parameter
+                    .ordinary_type
+                    .unwrap_or_else(TypeReferenceHandle::invalid),
+                is_const: parameter.is_const,
+                is_mutable: parameter.is_mutable,
+                relevance: parameter.relevance,
+            });
+        let state_handle = syntax_trees.items.append_state_parameter_handle(state_node);
+        state_handles.push_contiguous(state_handle);
+    }
+    (math_handles, state_handles)
 }
 
 fn materialize_mathematical_return_type(

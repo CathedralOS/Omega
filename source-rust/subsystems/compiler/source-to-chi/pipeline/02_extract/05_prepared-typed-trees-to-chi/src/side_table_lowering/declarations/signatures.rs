@@ -31,17 +31,59 @@ pub(super) fn plan_machine_states(
         record_erased_private(context);
         return Ok(());
     }
+    let is_equation = matches!(source, MachineSource::MathematicalEquation { .. });
+    if let MachineSource::MathematicalEquation { index } = source {
+        let equation = &context.equations[index];
+        let state = &equation.state;
+        let mut visiting = Vec::new();
+        let has_math_only_return = state.return_type.is_valid()
+            && context
+                .type_reference_type(state.return_type)
+                .is_some_and(|ty| type_is_mathematical_only(context, ty, &mut visiting, 0));
+        let has_math_only_param = context
+            .syntax
+            .items
+            .state_parameters(state.parameters)
+            .iter()
+            .any(|&handle| {
+                let formal = context.syntax.items.state_parameter(handle);
+                if formal.relevance == language_core::BindingRelevance::Erased {
+                    return false;
+                }
+                visiting.clear();
+                formal.type_reference.is_valid()
+                    && context
+                        .type_reference_type(formal.type_reference)
+                        .is_some_and(|ty| type_is_mathematical_only(context, ty, &mut visiting, 0))
+            });
+        if equation.has_non_ordinary_return
+            || equation.has_non_ordinary_param
+            || has_math_only_return
+            || has_math_only_param
+        {
+            return Err(crate::reject(
+                MachineId::new((signatures.len() + 1) as u64).expect("nonzero machine id"),
+                crate::SourceOrigin::of(machine_decl.name.source_span()),
+                format!(
+                    "transparent machine equation `{}` has no executable realization",
+                    machine_decl.name.as_str(context.syntax)
+                ),
+            ));
+        }
+    }
     let states = context.syntax.items.state_handles(machine_decl.states);
-    if super::super::structural_laws::lower(
-        context,
-        machine_decl,
-        declaration_symbol_id,
-        MachineId::new((signatures.len() + 1) as u64).expect("nonzero machine id"),
-    )? {
+    if !is_equation
+        && super::super::structural_laws::lower(
+            context,
+            machine_decl,
+            declaration_symbol_id,
+            MachineId::new((signatures.len() + 1) as u64).expect("nonzero machine id"),
+        )?
+    {
         record_erased_private(context);
         return Ok(());
     }
-    if is_mathematical_proof_only_machine(context, machine_decl) {
+    if !is_equation && is_mathematical_proof_only_machine(context, machine_decl) {
         record_erased_private(context);
         return Ok(());
     }
@@ -94,7 +136,9 @@ pub(super) fn plan_machine_states(
                         )
                     })
                     .or_else(|| context.boundary_requirement(conformance_item, &machine_name)),
-                MachineSource::Item(_) | MachineSource::TraitDefault { .. } => {
+                MachineSource::Item(_)
+                | MachineSource::TraitDefault { .. }
+                | MachineSource::MathematicalEquation { .. } => {
                     context.boundary_requirement(conformance_item, &machine_name)
                 }
             };
@@ -277,10 +321,24 @@ pub(super) fn try_lower_planned_machine_state_read_only(
     let mut borrowed = Vec::new();
 
     if let Some(state) = state {
+        let equation_index = match plan.source {
+            MachineSource::MathematicalEquation { index } => Some(index),
+            MachineSource::Item(_)
+            | MachineSource::ConformanceMember { .. }
+            | MachineSource::TraitDefault { .. } => None,
+        };
         let parameter_handles = context.syntax.items.state_parameters(state.parameters);
-        for &param_handle in parameter_handles {
+        for (param_index, &param_handle) in parameter_handles.iter().enumerate() {
             let parameter = context.syntax.items.state_parameter(param_handle);
-            if super::super::indexed::family(context, parameter.type_reference).is_some() {
+            if super::super::indexed::family(context, parameter.type_reference).is_some()
+                || (parameter.relevance == language_core::BindingRelevance::Erased
+                    && !parameter.type_reference.is_valid()
+                    && equation_index.is_some_and(|eq_index| {
+                        context
+                            .erased_equation_identity_endpoints(eq_index, param_index)
+                            .is_some()
+                    }))
+            {
                 if parameter.relevance != language_core::BindingRelevance::Erased {
                     return Err(Unserved::Parameter("runtime use of indexed evidence")
                         .at_machine(machine_id));
@@ -675,6 +733,12 @@ pub(super) fn try_lower_planned_machine_state_read_only(
             spec_type_args,
             machine_decl,
             state,
+            equation_index: match plan.source {
+                MachineSource::MathematicalEquation { index } => Some(index),
+                MachineSource::Item(_)
+                | MachineSource::ConformanceMember { .. }
+                | MachineSource::TraitDefault { .. } => None,
+            },
         },
         &mut signature,
     )?
@@ -705,7 +769,9 @@ pub(super) fn try_lower_planned_machine_state_read_only(
                     )
                 })
                 .or_else(|| context.boundary_requirement(conformance_item, machine_name)),
-            MachineSource::Item(_) | MachineSource::TraitDefault { .. } => {
+            MachineSource::Item(_)
+            | MachineSource::TraitDefault { .. }
+            | MachineSource::MathematicalEquation { .. } => {
                 context.boundary_requirement(conformance_item, machine_name)
             }
         };
@@ -1160,12 +1226,26 @@ fn lower_machine_signature_body(
     let mut borrowed = Vec::new();
 
     if let Some(state) = state {
+        let equation_index = plan.and_then(|plan| match plan.source {
+            MachineSource::MathematicalEquation { index } => Some(index),
+            MachineSource::Item(_)
+            | MachineSource::ConformanceMember { .. }
+            | MachineSource::TraitDefault { .. } => None,
+        });
         let parameter_handles = context.syntax.items.state_parameters(state.parameters);
-        for &param_handle in parameter_handles {
+        for (param_index, &param_handle) in parameter_handles.iter().enumerate() {
             let parameter = context.syntax.items.state_parameter(param_handle);
             // Value-indexed mathematical families have no runtime storage: erased formals
             // occupy a placeholder `bool` slot in `erased`, and runtime uses fail closed.
-            if super::super::indexed::family(context, parameter.type_reference).is_some() {
+            if super::super::indexed::family(context, parameter.type_reference).is_some()
+                || (parameter.relevance == language_core::BindingRelevance::Erased
+                    && !parameter.type_reference.is_valid()
+                    && equation_index.is_some_and(|eq_index| {
+                        context
+                            .erased_equation_identity_endpoints(eq_index, param_index)
+                            .is_some()
+                    }))
+            {
                 if parameter.relevance != language_core::BindingRelevance::Erased {
                     return Err(Unserved::Parameter("runtime use of indexed evidence")
                         .at_machine(machine_id));
@@ -1488,6 +1568,12 @@ fn lower_machine_signature_body(
             spec_type_args: &spec_type_args,
             machine_decl,
             state,
+            equation_index: plan.and_then(|plan| match plan.source {
+                MachineSource::MathematicalEquation { index } => Some(index),
+                MachineSource::Item(_)
+                | MachineSource::ConformanceMember { .. }
+                | MachineSource::TraitDefault { .. } => None,
+            }),
         },
         &mut signature,
     )?;

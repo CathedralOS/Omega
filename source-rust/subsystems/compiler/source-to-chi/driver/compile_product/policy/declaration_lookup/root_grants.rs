@@ -202,20 +202,62 @@ fn resolve_root_grant_in_syntax(
                 })
             })
     });
-    let mut matches = direct_matches.chain(trait_matches);
+    let assumption_matches =
+        resolved
+            .mathematical_definitions
+            .iter()
+            .filter_map(|&(symbol, math_handle)| {
+                let definition = syntax.root_mathematical_definition(math_handle);
+                if !matches!(
+                    definition.body,
+                    syntax_trees::item::MathematicalDefinitionBody::Assumption
+                ) {
+                    return None;
+                }
+                let name = definition.name.as_str(syntax);
+                if name != scope.leaf_name() {
+                    return None;
+                }
+                let span = definition.name.source_span();
+                let is_selected_product = sources.source_is_selected(span.source_id)
+                    && sources.get(span.source_id).is_some_and(|file| {
+                        file.dependency_scope == source_provenance::DependencyScope::Product
+                    });
+                if !is_selected_product
+                    || !scope.contains(sources, name, span, definition.is_public)
+                {
+                    return None;
+                }
+                Some((
+                    None,
+                    SideTableRootGrantSubject::AcceptedMachine {
+                        symbol,
+                        path: Box::from(path),
+                    },
+                    &definition.name,
+                    None,
+                ))
+            });
+    let mut matches = direct_matches
+        .map(|(handle, subject, decl, member)| (Some(handle), subject, decl, member))
+        .chain(
+            trait_matches
+                .map(|(handle, subject, decl, member)| (Some(handle), subject, decl, member)),
+        )
+        .chain(assumption_matches);
     match (matches.next(), matches.next()) {
         (Some((handle, subject, declaration, member)), None) => {
             use crate::compile_product::package_selections::canonicalize_applied_provider_operand_with_graph;
             let name = declaration.as_str(syntax);
-            let application = match &operand.application {
-                Some(graph) => {
+            let application = match (&operand.application, handle) {
+                (Some(graph), Some(item_handle)) => {
                     let (_, identity) = canonicalize_applied_provider_operand_with_graph(
                         syntax,
                         dense_index,
                         resolved,
                         sources,
                         source_provenance::DependencyScope::Product,
-                        handle,
+                        item_handle,
                         name,
                         path,
                         operand.source_span.source_id,
@@ -223,7 +265,17 @@ fn resolve_root_grant_in_syntax(
                     )?;
                     Some(identity.into_boxed_str())
                 }
-                None => None,
+                (Some(_), None) => {
+                    return Err(refusal(
+                        request,
+                        DriverRefusalKind::BuildRequestOperandInvalid,
+                        format!(
+                            "root grant `{}` on a mathematical assumption does not accept a provider type application",
+                            operand.path
+                        ),
+                    ));
+                }
+                (None, _) => None,
             };
             Ok(SideTableAuthoredRootGrant {
                 subject,

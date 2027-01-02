@@ -273,6 +273,26 @@ pub(in super::super) fn compile_product_for_extent_target(
         .filter_map(|test| test.adapter_request())
         .collect::<Vec<_>>();
     drop(inputs);
+    let mut product_spec_requests = request.specialization_requests.clone();
+    for binding in &prepared_product.root_bindings {
+        if typed
+            .resolved
+            .mathematical_definitions
+            .iter()
+            .any(|&(symbol, _)| symbol == binding.implementation_symbol)
+            && !product_spec_requests.iter().any(|existing| {
+                existing.declaration_symbol_id == binding.implementation_symbol.raw()
+                    && existing.type_args.is_empty()
+            })
+        {
+            product_spec_requests.push(
+                typed_trees_to_prepared_typed_trees::SpecializationRequest {
+                    declaration_symbol_id: binding.implementation_symbol.raw(),
+                    type_args: Vec::new(),
+                },
+            );
+        }
+    }
     let mut prepared_side_table = crate::driver::frontend_pipeline::FrontendPipeline::new(
         crate::driver::frontend_pipeline::FrontendMode::Product,
         timings,
@@ -281,7 +301,7 @@ pub(in super::super) fn compile_product_for_extent_target(
         &mut typed,
         typed_nodes,
         typed_trees_to_prepared_typed_trees::PreparationOptions {
-            specialization_requests: &request.specialization_requests,
+            specialization_requests: &product_spec_requests,
             explicit_provider_bindings: &extent_providers,
             callable_adapters: &adapters,
         },
