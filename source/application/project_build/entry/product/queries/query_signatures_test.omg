@@ -15,6 +15,7 @@ use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {compiler_foundation}/semantic-records/source/source_records.omg as records;
 use {source_admission}/custody.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {syntax_trees_text}/declarations.omg;
 use {syntax_trees_text}/names/machine_declarations.omg as machines;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 use {syntax_trees_text}/storage/owner.omg as retained;
@@ -1141,10 +1142,105 @@ machine check_domains(
                 key,
                 "constrained(named(name(nominal\\(package-owner\\(32:0100000000000000000000000000000000000000000000000000000000000000\\)\\,path\\(types/header.omg::Header\\)\\))),declared-domain(name(package:0100000000000000000000000000000000000000000000000000000000000000:product::app::Header::Small)),declared-domain(name(package:0100000000000000000000000000000000000000000000000000000000000000:product::checks::Header::Valid)))"
             ));
+            check_lifetime_application(@mutable file, product, @mutable tables, @mutable typed, record);
             |typing|::typed_syntax_side_table_release(move typed);
             |trees|::syntax_tree_tables_release(move tables);
         }
     };
+}
+
+// `Header<'left, 'right, 'left>` keeps its regions. They are numbered by first
+// use, so the binder spellings cannot change the identity.
+machine check_lifetime_application(
+    file: @mutable |custody|::SourceFile,
+    product: @mutable |symbols|::ResolvedSyntaxSideTable,
+    tables: @mutable |trees|::SyntaxTreeTables,
+    typed: @mutable |typing|::TypedSyntaxSideTable,
+    record: u32
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let source: @[u8] = "|doc|::Header<'left, 'right, 'left>";
+    file.source.len = source.length;
+    let slot: u64 = (record as u64) -| 1;
+    |symbols|::data_lifetime_count_set(product, slot, 3);
+    |typing|::data_parameters_set(typed, slot, |typing|::DataParameters { arguments: 0, lifetimes: 3 });
+    check(|types|::ensure_lifetime_slot(@mutable tables.type_references, 2u64));
+    |types|::tref_lifetimes_set(@mutable tables.type_references, 0, name(14, 19));
+    |types|::tref_lifetimes_set(@mutable tables.type_references, 1, name(21, 27));
+    |types|::tref_lifetimes_set(@mutable tables.type_references, 2, name(29, 34));
+    tables.type_references.lifetime_count = 3;
+    let path: |syntax|::PageHandleSpan = |syntax|::PageHandleSpan {
+        start: |syntax|::PageHandle { arena_index: 1, generation: 7 },
+        count: 1
+    };
+    mutable regions: |syntax|::PageHandleSpan = path;
+    regions.count = 3;
+    let reference: |syntax|::PageHandle = |types|::insert(
+        @mutable tables.type_references,
+        7,
+        |types|::TypeReferenceNode::Generic {
+            base_name: |types|::StaticName { qualifier: name(1, 4), path: path, .. },
+            lifetime_arguments: regions,
+            arguments: |syntax|::PageHandleSpan { .. }
+        }
+    );
+    check(reference.arena_index == 3);
+    let instance: u32 = |typing|::intern_type(@mutable typed.pool, |typing|::TY_KIND_GENERIC_INSTANCE, record, 0, 0);
+    check(|symbols|::ensure_type_sym_len(product, 3u64));
+    check(|typing|::ensure_type_ref_len(typed, 3u64));
+    |symbols|::type_syms_set(product, 2, record);
+    |typing|::type_ref_types_set(typed, 2, instance);
+
+    let expected: @[u8] = "generic(name(nominal\\(package-owner\\(32:0100000000000000000000000000000000000000000000000000000000000000\\)\\,path\\(types/header.omg::Header\\)\\)),region(owner(schema),ordinal(0)),region(owner(schema),ordinal(1)),region(owner(schema),ordinal(0)))";
+    mutable output: [u8; 2048];
+    mutable writer: |encoding|::Writer = |encoding|::start();
+    let applied: |records|::ByteSpan = |applications|::parameter(
+        @($file),
+        source,
+        reference,
+        7,
+        true,
+        @($tables),
+        @($product),
+        @($typed),
+        instance,
+        @mutable output[..],
+        @mutable writer
+    );
+    check(equal(@output[..], applied, expected));
+    writer = |encoding|::start();
+    let renamed: |records|::ByteSpan = |applications|::parameter(
+        @($file),
+        "|doc|::Header<'same, 'other, 'same>",
+        reference,
+        7,
+        false,
+        @($tables),
+        @($product),
+        @($typed),
+        instance,
+        @mutable output[..],
+        @mutable writer
+    );
+    check(equal(@output[..], renamed, expected));
+
+    // The written regions must match the declaration's binder count.
+    |symbols|::data_lifetime_count_set(product, slot, 2);
+    writer = |encoding|::start();
+    check(|applications|::parameter(@($file), source, reference, 7, true, @($tables), @($product), @($typed), instance, @mutable output[..], @mutable writer).len == 0);
+    |symbols|::data_lifetime_count_set(product, slot, 3);
+    // The checked carrier must be this declaration's application.
+    writer = |encoding|::start();
+    let bare: u32 = |typing|::sym_types_get(@($typed), slot);
+    |typing|::type_ref_types_set(typed, 2, bare);
+    check(|applications|::parameter(@($file), source, reference, 7, true, @($tables), @($product), @($typed), bare, @mutable output[..], @mutable writer).len == 0);
+    |typing|::type_ref_types_set(typed, 2, instance);
+    // Every region needs its authored spelling.
+    |types|::tref_lifetimes_set(@mutable tables.type_references, 1, |ids|::ident_missing());
+    writer = |encoding|::start();
+    check(|applications|::parameter(@($file), source, reference, 7, true, @($tables), @($product), @($typed), instance, @mutable output[..], @mutable writer).len == 0);
 }
 
 // Model the installed template CLayout<T> = LayoutStorage<T, CAbiPolicy<T>>.
@@ -1596,8 +1692,62 @@ public machine test_constrained_and_borrowed_returns_emit_canonical_result_dispa
     ) == 0u8);
     check(equal(@arena[..], rows[1].application, expected_constrained_app));
 
+    // 5. A requirement may declare its own lifetimes. They do not enter the key.
+    let binder: |declarations|::GenericParameters = |declarations|::GenericParameters { lifetime_parameters: first, .. };
+    |machines|::mach_items_set(
+        @mutable page,
+        0,
+        |machines|::Machine {
+            bodyless: true,
+            path: first,
+            parameters: first,
+            generics: binder,
+            return_type: header_ref,
+            ..
+        }
+    );
+    |typing|::sym_types_set(@mutable typed, req_index, |typing|::intern_type(@mutable typed.pool, |typing|::TY_KIND_MACHINE, 0, 1, header_ty));
+    mutable binders: |symbols|::GenericBinders = |symbols|::generic_binders_get(product, req_index);
+    binders.lifetimes = 1;
+    |symbols|::generic_binders_set(product, req_index, binders);
+    check(|signatures|::prepare_reason(
+        @file,
+        pool,
+        product,
+        @typed,
+        @tables,
+        definition,
+        @page,
+        @parameters,
+        @members[..],
+        formal,
+        @mutable rows[..],
+        @mutable arena[..]
+    ) == 0u8);
+    check(equal(@arena[..], rows[1].application, expected_plain_app));
+    // The resolved requirement must have the same number of binders.
+    binders.lifetimes = 2;
+    |symbols|::generic_binders_set(product, req_index, binders);
+    check(|signatures|::prepare_reason(
+        @file,
+        pool,
+        product,
+        @typed,
+        @tables,
+        definition,
+        @page,
+        @parameters,
+        @members[..],
+        formal,
+        @mutable rows[..],
+        @mutable arena[..]
+    ) == 15u8);
+    binders.lifetimes = 0;
+    |symbols|::generic_binders_set(product, req_index, binders);
+
     // Negative twin 1: named lifetime on borrowed return fails closed with reason 21.
     |machines|::mach_items_set(@mutable page, 0, |machines|::Machine { bodyless: true, path: first, parameters: first, return_type: named_lifetime_ref,.. });
+    |typing|::sym_types_set(@mutable typed, req_index, |typing|::intern_type(@mutable typed.pool, |typing|::TY_KIND_MACHINE, 0, 1, borrowed_header_ty));
     check(|signatures|::prepare_reason(
         @file,
         pool,

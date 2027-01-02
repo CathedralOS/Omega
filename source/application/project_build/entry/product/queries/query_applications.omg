@@ -81,6 +81,26 @@ public machine parameter_reason(
                         }
                     }
                 },
+                |types|::TypeReferenceNode::Generic { lifetime_arguments, arguments,.. } -> {
+                    let applied: |nominal_type|::ParamResult = |nominal_type|::lifetime_application(
+                        file,
+                        source,
+                        reference,
+                        generation,
+                        lifetime_arguments,
+                        arguments,
+                        tables,
+                        product,
+                        typed,
+                        expected,
+                        output,
+                        writer
+                    );
+                    match applied.span.len == 0 {
+                        true -> ParamResult { span: empty, err: 30u8 +| applied.err },
+                        false -> ParamResult { span: applied.span, err: 0u8 }
+                    }
+                },
                 _ -> {
                     let right: Base = simple(file, reference, generation, qualified, tables, product, typed, expected, output, writer);
                     match right.spelling.len == 0 {
