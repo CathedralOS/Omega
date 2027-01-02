@@ -4522,6 +4522,132 @@ public machine symbolic_ledger_batch_create(
     outcome
 }
 
+// Warm backing kept by `SymbolicLedgerBatch` columns between waves; larger
+// runs return their OS pages immediately.
+public const LEDGER_RETAINED_BYTES: u64 = 65536u64;
+
+machine ledger_reset_and_shrink_buffer<Item [copy]>(
+    slot: @mutable |dynamic_buffer|::DynamicBuffer<Item>
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::clear::<Item>(slot);
+    let stride: u64 = size_of::<Item>();
+    let cap: u64 = |dynamic_buffer|::capacity::<Item>(@$slot);
+    match stride > 0u64 && cap > LEDGER_RETAINED_BYTES / stride {
+        false -> {},
+        true -> {
+            match |dynamic_buffer|::allocate::<Item>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> |dynamic_buffer|::clear::<Item>(slot),
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as empty } -> {
+                    let outlier: |dynamic_buffer|::DynamicBuffer<Item> = move $slot;
+                    $slot = move empty;
+                    |dynamic_buffer|::release::<Item>(move outlier);
+                }
+            };
+        }
+    };
+}
+
+public machine symbolic_ledger_batch_backing_bytes(
+    batch: @SymbolicLedgerBatch
+) -> u64
+    reaches none
+{
+    (|dynamic_buffer|::capacity::<SymbolicMachineMeta>(@batch.machine_metas) *| size_of::<SymbolicMachineMeta>()) +| (|dynamic_buffer|::capacity::<SymbolicObligationSeal>(@batch.prior_seals) *| size_of::<SymbolicObligationSeal>()) +| (|dynamic_buffer|::capacity::<u32>(@batch.prior_premise_props) *| size_of::<u32>()) +| (|dynamic_buffer|::capacity::<SymbolicObligationSeal>(@batch.output_seals) *| size_of::<SymbolicObligationSeal>()) +| (|dynamic_buffer|::capacity::<u32>(@batch.output_premise_props) *| size_of::<u32>())
+}
+
+// Resets wave/machine-scoped ledger outputs (`output_seals`, `output_premise_props`)
+// and compacts out auto-registered non-Pass-2 `machine_metas` rows, returning any
+// >64 KiB backing to the OS. Preserves every active Pass-2 row (`prior_from_pass_one`,
+// `inputs_decoded`, or `active_readers != 0`) while zeroing its output-seal span
+// fail-closed so no stale handle or span ever survives across waves or arena rewinds.
+public machine symbolic_ledger_batch_reset_wave(
+    batch: @mutable SymbolicLedgerBatch
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    ledger_reset_and_shrink_buffer::<SymbolicObligationSeal>(@mutable batch.output_seals);
+    ledger_reset_and_shrink_buffer::<u32>(@mutable batch.output_premise_props);
+    let kept: u64 = compact_pass_two_metas(|dynamic_buffer|::as_mut_slice::<SymbolicMachineMeta>(@mutable batch.machine_metas), 0u64, 0u64);
+    match kept == 0u64 {
+        true -> {
+            ledger_reset_and_shrink_buffer::<SymbolicMachineMeta>(@mutable batch.machine_metas);
+            ledger_reset_and_shrink_buffer::<SymbolicObligationSeal>(@mutable batch.prior_seals);
+            ledger_reset_and_shrink_buffer::<u32>(@mutable batch.prior_premise_props);
+        },
+        false -> {
+            |dynamic_buffer|::truncate::<SymbolicMachineMeta>(@mutable batch.machine_metas, kept);
+            let any_decoded: bool8 = any_meta_inputs_active(|dynamic_buffer|::as_slice::<SymbolicMachineMeta>(@batch.machine_metas), 0u64);
+            match !any_decoded {
+                true -> {
+                    ledger_reset_and_shrink_buffer::<SymbolicObligationSeal>(@mutable batch.prior_seals);
+                    ledger_reset_and_shrink_buffer::<u32>(@mutable batch.prior_premise_props);
+                },
+                false -> {}
+            };
+        }
+    };
+
+    machine compact_pass_two_metas(
+        metas_m: @mutable [SymbolicMachineMeta],
+        read_pos: u64,
+        write_pos: u64
+    ) -> u64
+        requires write_pos <= read_pos && read_pos <= metas_m.length
+        ensures result <= metas_m.length
+        reaches none
+        terminates by metas_m.length - read_pos
+    {
+        let out: u64 = match read_pos < metas_m.length {
+            false -> write_pos,
+            true -> {
+                let row: SymbolicMachineMeta = metas_m[read_pos];
+                match row.prior_from_pass_one || row.inputs_decoded || row.active_readers != 0u32 {
+                    false -> compact_pass_two_metas(metas_m, read_pos + 1u64, write_pos),
+                    true -> {
+                        metas_m[write_pos] = SymbolicMachineMeta {
+                            machine_id: row.machine_id,
+                            recheck_kind: row.recheck_kind,
+                            record_output: row.record_output,
+                            prior_from_pass_one: row.prior_from_pass_one,
+                            inputs_decoded: row.inputs_decoded,
+                            active_readers: row.active_readers,
+                            hits: row.hits,
+                            dropped_collisions: row.dropped_collisions,
+                            prior_seal_start: row.prior_seal_start,
+                            prior_seal_len: row.prior_seal_len,
+                            output_seal_start: 0u32,
+                            output_seal_len: 0u32
+                        };
+                        compact_pass_two_metas(metas_m, read_pos + 1u64, write_pos + 1u64)
+                    }
+                }
+            }
+        };
+        out
+    }
+
+    machine any_meta_inputs_active(
+        metas: @[SymbolicMachineMeta],
+        entry_index: u64
+    ) -> bool8
+        requires entry_index <= metas.length
+        reaches none
+        terminates by metas.length - entry_index
+    {
+        let out: bool8 = match entry_index < metas.length {
+            false -> false,
+            true ->
+                match metas[entry_index].inputs_decoded || metas[entry_index].active_readers != 0u32 {
+                    true -> true,
+                    false -> any_meta_inputs_active(metas, entry_index + 1u64)
+                }
+        };
+        out
+    }
+}
+
 public machine symbolic_ledger_batch_release(
     batch: SymbolicLedgerBatch
 )
@@ -5237,7 +5363,7 @@ public machine release_decoded_inputs(
     batch: @mutable SymbolicLedgerBatch,
     machine_id: u32
 ) -> u8
-    reaches none
+    reaches |virtual_memory|::OsPageMemory
 {
     let slot: u64 = find_machine_meta_slot(|dynamic_buffer|::as_slice::<SymbolicMachineMeta>(@batch.machine_metas), machine_id, 0u64);
     let outcome: u8 = mark_slot_released(|dynamic_buffer|::as_mut_slice::<SymbolicMachineMeta>(@mutable batch.machine_metas), slot);
@@ -5246,8 +5372,8 @@ public machine release_decoded_inputs(
             let any_left: bool8 = any_inputs_still_decoded(|dynamic_buffer|::as_slice::<SymbolicMachineMeta>(@batch.machine_metas), 0u64);
             match !any_left {
                 true -> {
-                    |dynamic_buffer|::clear::<SymbolicObligationSeal>(@mutable batch.prior_seals);
-                    |dynamic_buffer|::clear::<u32>(@mutable batch.prior_premise_props);
+                    ledger_reset_and_shrink_buffer::<SymbolicObligationSeal>(@mutable batch.prior_seals);
+                    ledger_reset_and_shrink_buffer::<u32>(@mutable batch.prior_premise_props);
                 },
                 false -> {}
             };

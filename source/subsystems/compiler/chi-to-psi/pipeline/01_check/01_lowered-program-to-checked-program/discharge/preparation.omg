@@ -173,6 +173,31 @@ public machine storage_use_index_release(
     |dynamic_buffer|::release::<u32>(move slots);
 }
 
+public const PREP_RETAINED_BYTES: u64 = 65536u64;
+
+machine prep_reset_and_shrink_buffer<Item [copy]>(
+    slot: @mutable |dynamic_buffer|::DynamicBuffer<Item>
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::clear::<Item>(slot);
+    let stride: u64 = size_of::<Item>();
+    let cap: u64 = |dynamic_buffer|::capacity::<Item>(@$slot);
+    match stride > 0u64 && cap > PREP_RETAINED_BYTES / stride {
+        false -> {},
+        true -> {
+            match |dynamic_buffer|::allocate::<Item>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> |dynamic_buffer|::clear::<Item>(slot),
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as empty } -> {
+                    let outlier: |dynamic_buffer|::DynamicBuffer<Item> = move $slot;
+                    $slot = move empty;
+                    |dynamic_buffer|::release::<Item>(move outlier);
+                }
+            };
+        }
+    };
+}
+
 public machine storage_use_index_clear(
     index: @mutable StorageUseIndex
 )
@@ -180,6 +205,16 @@ public machine storage_use_index_clear(
 {
     |dynamic_buffer|::clear::<u32>(@mutable index.slots);
     |dynamic_buffer|::clear::<u64>(@mutable index.remaining_scratch);
+    index.unique_count = 0u64;
+}
+
+public machine storage_use_index_reset_and_shrink(
+    index: @mutable StorageUseIndex
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    prep_reset_and_shrink_buffer::<u32>(@mutable index.slots);
+    prep_reset_and_shrink_buffer::<u64>(@mutable index.remaining_scratch);
     index.unique_count = 0u64;
 }
 
@@ -1485,6 +1520,66 @@ machine clear_join_plan_in_place(
     |dynamic_buffer|::clear::<|joins|::JoinArrivalEdgeRow>(@mutable plan.arrivals);
     |dynamic_buffer|::clear::<|joins|::ParamSubstitutionRow>(@mutable plan.subst_pool);
     |dynamic_buffer|::clear::<u32>(@mutable plan.allowed_val_pool);
+}
+
+machine reset_and_shrink_join_plan_in_place(
+    plan: @mutable |joins|::JoinPlan
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    prep_reset_and_shrink_buffer::<|joins|::BlockPredicateRow>(@mutable plan.predicates.predicates);
+    prep_reset_and_shrink_buffer::<|joins|::EdgeArmHintRow>(@mutable plan.predicates.arm_hints);
+    plan.predicates.hints_sorted = false;
+    prep_reset_and_shrink_buffer::<|joins|::JoinBlockSpecRow>(@mutable plan.blocks);
+    prep_reset_and_shrink_buffer::<|joins|::JoinArrivalEdgeRow>(@mutable plan.arrivals);
+    prep_reset_and_shrink_buffer::<|joins|::ParamSubstitutionRow>(@mutable plan.subst_pool);
+    prep_reset_and_shrink_buffer::<u32>(@mutable plan.allowed_val_pool);
+}
+
+public machine machine_prepared_scratch_reset_and_shrink(
+    scratch: @mutable MachinePreparedScratch
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |kis|::symbolic_graph_dom_reset_and_shrink(@mutable scratch.graph_dom);
+    |kis|::dominator_tree_csr_reset_and_shrink(@mutable scratch.dom_tree);
+    |kis|::symbolic_knowledge_index_reset_and_shrink(@mutable scratch.knowledge_index);
+    storage_use_index_reset_and_shrink(@mutable scratch.use_index);
+    prep_reset_and_shrink_buffer::<StorageUseRow>(@mutable scratch.storage_uses);
+    prep_reset_and_shrink_buffer::<|cf_graph|::EdgeRow>(@mutable scratch.cfg_edges);
+    prep_reset_and_shrink_buffer::<u64>(@mutable scratch.succ_offsets);
+    prep_reset_and_shrink_buffer::<u64>(@mutable scratch.succ_targets);
+    prep_reset_and_shrink_buffer::<u64>(@mutable scratch.pred_offsets);
+    prep_reset_and_shrink_buffer::<u64>(@mutable scratch.pred_sources);
+    prep_reset_and_shrink_buffer::<u64>(@mutable scratch.incoming_edges);
+    prep_reset_and_shrink_buffer::<u64>(@mutable scratch.succ_cursor);
+    prep_reset_and_shrink_buffer::<u64>(@mutable scratch.pred_cursor);
+    prep_reset_and_shrink_buffer::<u8>(@mutable scratch.visited_u8);
+    prep_reset_and_shrink_buffer::<|cf_graph|::DfsFrame>(@mutable scratch.dfs_stack);
+    prep_reset_and_shrink_buffer::<u64>(@mutable scratch.rpo_order);
+    prep_reset_and_shrink_buffer::<u64>(@mutable scratch.rpo_pos);
+    prep_reset_and_shrink_buffer::<u64>(@mutable scratch.idom_u64);
+    prep_reset_and_shrink_buffer::<u32>(@mutable scratch.idom_u32);
+    prep_reset_and_shrink_buffer::<u32>(@mutable scratch.dom_start);
+    prep_reset_and_shrink_buffer::<u32>(@mutable scratch.dom_end);
+    prep_reset_and_shrink_buffer::<u64>(@mutable scratch.dom_child_offsets);
+    prep_reset_and_shrink_buffer::<u64>(@mutable scratch.dom_child_targets);
+    prep_reset_and_shrink_buffer::<u64>(@mutable scratch.dom_child_cursor);
+    prep_reset_and_shrink_buffer::<DomWalkFrame>(@mutable scratch.dom_walk_stack);
+    prep_reset_and_shrink_buffer::<u32>(@mutable scratch.cfg_succ_offsets_u32);
+    prep_reset_and_shrink_buffer::<u32>(@mutable scratch.cfg_succ_targets_u32);
+    prep_reset_and_shrink_buffer::<u8>(@mutable scratch.assigned_u8);
+    prep_reset_and_shrink_buffer::<u64>(@mutable scratch.component_buf);
+    prep_reset_and_shrink_buffer::<u64>(@mutable scratch.pending_u64);
+    prep_reset_and_shrink_buffer::<u8>(@mutable scratch.block_has_cycle);
+    reset_and_shrink_join_plan_in_place(@mutable scratch.join_plan);
+    |subst|::subst_bindings_reset_and_shrink(@mutable scratch.subst_bindings);
+    prep_reset_and_shrink_buffer::<u32>(@mutable scratch.invariant_blocks);
+    scratch.block_count = 0u64;
+    scratch.entry_slot = 0u64;
+    scratch.op_count = 0u64;
+    scratch.edge_count = 0u64;
+    scratch.has_cyclic_blocks = false;
 }
 
 public machine machine_prepared_scratch_clear(
@@ -3777,9 +3872,8 @@ public machine release_machine_scratch(
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    machine_prepared_scratch_clear(prepared);
+    machine_prepared_scratch_reset_and_shrink(prepared);
     |prover|::prover_pool_reset_and_trim(prover_pool);
-    |verify|::batch_verify_scratch_clear(verify_scratch);
     |verify|::batch_verify_scratch_trim_after_machine(verify_scratch);
     |goals|::discharge_scratch_clear(discharge_scratch);
     |sym_scratch|::symbolic_check_scratch_reset_machine(symbolic_scratch);

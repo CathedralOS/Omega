@@ -39,6 +39,7 @@ use {system}/virtual_memory/virtual_memory.omg;
 use assembly_obligations.omg as asm_obl;
 use discharge.omg as disc;
 use goals_symbolic.omg as goals;
+use ledger.omg;
 use loan_phase.omg as lp;
 use {stage06_calls}/callable_arrivals.omg as call_arr;
 use {stage06_calls}/external_providers.omg as ext_prov;
@@ -10918,5 +10919,157 @@ public machine test_work_arena_is_bounded_across_machines()
         assert_coord(|sa|::symbolic_arena_prop_len(@session.work_arena) == |sa|::symbolic_arena_prop_len(body));
         assert_coord(|sa|::symbolic_arena_scalar_len(@session.work_arena) == |sa|::symbolic_arena_scalar_len(body));
         assert_coord(|sa|::symbolic_arena_math_len(@session.work_arena) == |sa|::symbolic_arena_math_len(body));
+    }
+}
+
+// Multi-wave memory-retention + soundness twin:
+// - Positive: ledger (`output_seals`, `output_premise_props`, `machine_metas`),
+//   verdict wave-local tables, and per-machine/session scratch buffers stay
+//   bounded across waves and return >64 KiB outlier runs back to the OS.
+// - Negative: after resetting & shrinking between waves, an invalid machine in
+//   wave 2 is still refused fail-closed (`CHECK_REFUSAL_UNCOVERED_CRASH`) and
+//   `finish_waves_symbolic` refuses admission.
+public machine test_session_ledger_and_verdict_bounded_across_multi_wave_checks()
+    satisfies ProofScopeTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    run_two_wave_twin(false);
+    run_two_wave_twin(true);
+
+    machine run_two_wave_twin(
+        second_wave_invalid: bool8
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        match |lp_ir|::lowered_program_create() {
+            |lp_ir|::LoweredProgramCreateOutcome::Failed -> assert_coord(false),
+            |lp_ir|::LoweredProgramCreateOutcome::Ok { program as created } ->
+                match |cverdict|::verdict_create() {
+                    |cverdict|::VerdictCreateOutcome::Failed -> {
+                        |lp_ir|::lowered_program_release(move created);
+                        assert_coord(false);
+                    },
+                    |cverdict|::VerdictCreateOutcome::Ok { verdict as opened_verdict } ->
+                        match |disc|::symbolic_discharge_session_create() {
+                            |disc|::SymbolicDischargeSessionCreateOutcome::Failed -> {
+                                |cverdict|::verdict_release(move opened_verdict);
+                                |lp_ir|::lowered_program_release(move created);
+                                assert_coord(false);
+                            },
+                            |disc|::SymbolicDischargeSessionCreateOutcome::Ok { session as opened } -> {
+                                mutable program: |lp_ir|::LoweredProgram = move created;
+                                mutable verdict: |cverdict|::CheckedProgramVerdict = move opened_verdict;
+                                mutable session: |disc|::SymbolicDischargeSession = move opened;
+                                |lp_ir|::init_lowered_program(@mutable program);
+                                append_clean_machines(@mutable program, 12u64);
+                                match second_wave_invalid {
+                                    false -> append_clean_machines(@mutable program, 12u64),
+                                    true -> {
+                                        append_clean_machines(@mutable program, 11u64);
+                                        program.wave_end = 0u32;
+                                        append_bounded_crash_machine(@mutable program, 5i128, false);
+                                    }
+                                };
+
+                                // Check wave 0 (`0..12`).
+                                program.wave_start = 0u32;
+                                program.wave_end = 12u32;
+                                let w0: |disc|::WaveCheckOutcome = |disc|::check_wave_symbolic(
+                                    @program,
+                                    @mutable session,
+                                    4u64,
+                                    0u64,
+                                    12u64,
+                                    |mach|::machine_check_policy_default(),
+                                    @mutable verdict
+                                );
+                                assert_coord(w0.ok && w0.machines_checked == 12u64 && !verdict.admitted);
+                                assert_coord(session.ledger_batch.output_seals.length == 0u64);
+                                assert_coord(session.ledger_batch.output_premise_props.length == 0u64);
+                                assert_coord(session.ledger_batch.machine_metas.length == 0u64);
+
+                                // Simulate a >1 MiB outlier spike in ledger + verdict + scratch buffers before wave 1.
+                                assert_coord(|dynamic_buffer|::ensure_capacity_in_place::<|ledger|::SymbolicObligationSeal>(
+                                    @mutable session.ledger_batch.output_seals,
+                                    8192u64
+                                ));
+                                assert_coord(|dynamic_buffer|::ensure_capacity_in_place::<u32>(@mutable session.ledger_batch.output_premise_props, 131072u64));
+                                assert_coord(|dynamic_buffer|::ensure_capacity_in_place::<u32>(@mutable session.verify_scratch.seal_premises, 131072u64));
+                                assert_coord(|dynamic_buffer|::ensure_capacity_in_place::<u32>(@mutable session.discharge_scratch.worklist_u32, 131072u64));
+                                assert_coord(|dynamic_buffer|::ensure_capacity_in_place::<u64>(@mutable session.prepared.rpo_order, 65536u64));
+                                assert_coord(|dynamic_buffer|::ensure_capacity_in_place::<|sf|::DischargedObligationRecord>(
+                                    @mutable session.discharged_rows,
+                                    4096u64
+                                ));
+                                assert_coord(|dynamic_buffer|::ensure_capacity_in_place::<u32>(@mutable session.call_graph_targets, 131072u64));
+                                |cverdict|::advance_value_wave(@mutable verdict, 0u64, 20000u64);
+                                |cverdict|::set_value_range_slot(@mutable verdict, 19999u64, |cverdict|::unsigned_interval(1u64, 9u64));
+                                assert_coord(|cverdict|::verdict_wave_backing_bytes(@verdict) > 131072u64);
+                                assert_coord(|ledger|::symbolic_ledger_batch_backing_bytes(@session.ledger_batch) > 524288u64);
+
+                                // Check wave 1 (`12..24`).
+                                program.wave_start = 12u32;
+                                program.wave_end = 24u32;
+                                let w1: |disc|::WaveCheckOutcome = |disc|::check_wave_symbolic(
+                                    @program,
+                                    @mutable session,
+                                    4u64,
+                                    12u64,
+                                    24u64,
+                                    |mach|::machine_check_policy_default(),
+                                    @mutable verdict
+                                );
+
+                                // Both twins MUST have released all outlier scratch/ledger/verdict wave backings.
+                                assert_coord(session.ledger_batch.output_seals.length == 0u64);
+                                assert_coord(session.ledger_batch.output_premise_props.length == 0u64);
+                                assert_coord(session.ledger_batch.machine_metas.length == 0u64);
+                                assert_coord(|ledger|::symbolic_ledger_batch_backing_bytes(@session.ledger_batch) <= |ledger|::LEDGER_RETAINED_BYTES * 5u64);
+                                assert_coord(|cverdict|::verdict_wave_backing_bytes(@verdict) <= |cverdict|::VERDICT_RETAINED_BYTES * 2u64);
+                                assert_coord(|dynamic_buffer|::capacity::<u32>(@session.verify_scratch.seal_premises) *| size_of::<u32>() <= |v_sym|::VERIFY_RETAINED_BYTES);
+                                assert_coord(|dynamic_buffer|::capacity::<u32>(@session.discharge_scratch.worklist_u32) *| size_of::<u32>() <= |goals|::GOAL_SCRATCH_RETAINED_BYTES);
+                                assert_coord(|dynamic_buffer|::capacity::<u64>(@session.prepared.rpo_order) *| size_of::<u64>() <= |prep|::PREP_RETAINED_BYTES);
+                                assert_coord(|dynamic_buffer|::capacity::<|sf|::DischargedObligationRecord>(@session.discharged_rows) *| size_of::<|sf|::DischargedObligationRecord>() <= |disc|::DISCHARGE_RETAINED_BYTES);
+
+                                let fin: |disc|::FinishWavesOutcome = |disc|::finish_waves_symbolic(@program, @mutable session, @mutable verdict);
+                                assert_coord(|dynamic_buffer|::capacity::<u32>(@session.call_graph_targets) *| size_of::<u32>() <= |disc|::DISCHARGE_RETAINED_BYTES);
+                                match second_wave_invalid {
+                                    false -> {
+                                        assert_coord(w1.ok && w1.machines_checked == 12u64);
+                                        assert_coord(fin.admitted && fin.status == |disc|::FINISH_OK && verdict.admitted);
+                                    },
+                                    true -> {
+                                        assert_coord(!w1.ok && w1.refusal_kind == |cverdict|::CHECK_REFUSAL_UNCOVERED_CRASH);
+                                        assert_coord(!fin.admitted && !verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_UNCOVERED_CRASH);
+                                    }
+                                };
+
+                                |disc|::symbolic_discharge_session_release(move session);
+                                |cverdict|::verdict_release(move verdict);
+                                |lp_ir|::lowered_program_release(move program);
+                            }
+                        }
+                }
+        };
+    }
+
+    machine append_clean_machines(
+        program: @mutable |lp_ir|::LoweredProgram,
+        remaining: u64
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        terminates by remaining
+    {
+        match remaining == 0u64 {
+            true -> {},
+            false -> {
+                program.wave_end = 0u32;
+                append_bounded_crash_machine(program, 18446744073709551615i128, false);
+                append_clean_machines(program, remaining - 1u64)
+            }
+        };
     }
 }

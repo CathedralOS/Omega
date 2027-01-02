@@ -1056,6 +1056,51 @@ public machine dominator_tree_csr_release(
     |dynamic_buffer|::release::<u32>(move offsets);
 }
 
+public const KIS_RETAINED_BYTES: u64 = 65536u64;
+
+machine kis_reset_and_shrink_buffer<Item [copy]>(
+    slot: @mutable |dynamic_buffer|::DynamicBuffer<Item>
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::clear::<Item>(slot);
+    let stride: u64 = size_of::<Item>();
+    let cap: u64 = |dynamic_buffer|::capacity::<Item>(@$slot);
+    match stride > 0u64 && cap > KIS_RETAINED_BYTES / stride {
+        false -> {},
+        true -> {
+            match |dynamic_buffer|::allocate::<Item>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> |dynamic_buffer|::clear::<Item>(slot),
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as empty } -> {
+                    let outlier: |dynamic_buffer|::DynamicBuffer<Item> = move $slot;
+                    $slot = move empty;
+                    |dynamic_buffer|::release::<Item>(move outlier);
+                }
+            };
+        }
+    };
+}
+
+public machine symbolic_graph_dom_reset_and_shrink(
+    graph: @mutable SymbolicGraphDom
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    kis_reset_and_shrink_buffer::<SymbolicDomInterval>(@mutable graph.doms);
+    kis_reset_and_shrink_buffer::<u32>(@mutable graph.op_block_slots);
+    kis_reset_and_shrink_buffer::<u32>(@mutable graph.op_positions);
+    kis_reset_and_shrink_buffer::<u32>(@mutable graph.edge_source_slots);
+    kis_reset_and_shrink_buffer::<u32>(@mutable graph.edge_end_positions);
+    kis_reset_and_shrink_buffer::<u32>(@mutable graph.edge_dom_targets);
+    kis_reset_and_shrink_buffer::<SymbolicVectorWrite>(@mutable graph.vector_writes);
+    kis_reset_and_shrink_buffer::<u32>(@mutable graph.cfg_succ_offsets);
+    kis_reset_and_shrink_buffer::<u32>(@mutable graph.cfg_succ_targets);
+    graph.has_vector_control_writes = false;
+    graph.block_base_offset = 0u64;
+    graph.op_base_offset = 0u64;
+    graph.edge_base_offset = 0u64;
+}
+
 public machine dominator_tree_csr_clear(
     csr: @mutable DominatorTreeCsr
 )
@@ -1064,6 +1109,17 @@ public machine dominator_tree_csr_clear(
     |dynamic_buffer|::clear::<u32>(@mutable csr.offsets);
     |dynamic_buffer|::clear::<u32>(@mutable csr.children);
     |dynamic_buffer|::clear::<u32>(@mutable csr.roots);
+    csr.built = false;
+}
+
+public machine dominator_tree_csr_reset_and_shrink(
+    csr: @mutable DominatorTreeCsr
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    kis_reset_and_shrink_buffer::<u32>(@mutable csr.offsets);
+    kis_reset_and_shrink_buffer::<u32>(@mutable csr.children);
+    kis_reset_and_shrink_buffer::<u32>(@mutable csr.roots);
     csr.built = false;
 }
 
@@ -1551,6 +1607,36 @@ public machine symbolic_knowledge_index_clear(
     |dynamic_buffer|::clear::<u32>(@mutable index.extra_rows);
     |dynamic_buffer|::clear::<SymbolicRowLink>(@mutable index.links);
     dominator_tree_csr_clear(@mutable index.dom_tree_csr);
+    index.has_edge_or_cleanup_rows = false;
+    index.has_cone_rows = false;
+    index.has_incomplete_rows = false;
+}
+
+public machine symbolic_knowledge_index_reset_and_shrink(
+    index: @mutable SymbolicKnowledgeIndex
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    kis_reset_and_shrink_buffer::<SymbolicIndexedRow>(@mutable index.rows);
+    kis_reset_and_shrink_buffer::<SymbolicBadRow>(@mutable index.bad_rows);
+    kis_reset_and_shrink_buffer::<SymbolicIndexedBlock>(@mutable index.blocks);
+    kis_reset_and_shrink_buffer::<SymbolicBlockKnowledgeRow>(@mutable index.block_rows);
+    kis_reset_and_shrink_buffer::<u32>(@mutable index.edge_target_rows);
+    kis_reset_and_shrink_buffer::<SymbolicExactEdgeRow>(@mutable index.exact_edge_rows);
+    kis_reset_and_shrink_buffer::<u32>(@mutable index.cleanup_rows);
+    kis_reset_and_shrink_buffer::<SymbolicIndexedValue>(@mutable index.values);
+    kis_reset_and_shrink_buffer::<u32>(@mutable index.val_dense);
+    kis_reset_and_shrink_buffer::<SymbolicValueRowRef>(@mutable index.val_rows);
+    kis_reset_and_shrink_buffer::<SymbolicValueRowRef>(@mutable index.cone_val_rows);
+    kis_reset_and_shrink_buffer::<u32>(@mutable index.row_vals);
+    kis_reset_and_shrink_buffer::<SymbolicIndexedCaseSubject>(@mutable index.case_subjects);
+    kis_reset_and_shrink_buffer::<u32>(@mutable index.case_dense);
+    kis_reset_and_shrink_buffer::<SymbolicValueRowRef>(@mutable index.case_rows);
+    kis_reset_and_shrink_buffer::<u32>(@mutable index.row_cases);
+    kis_reset_and_shrink_buffer::<u32>(@mutable index.always_kept);
+    kis_reset_and_shrink_buffer::<u32>(@mutable index.extra_rows);
+    kis_reset_and_shrink_buffer::<SymbolicRowLink>(@mutable index.links);
+    dominator_tree_csr_reset_and_shrink(@mutable index.dom_tree_csr);
     index.has_edge_or_cleanup_rows = false;
     index.has_cone_rows = false;
     index.has_incomplete_rows = false;

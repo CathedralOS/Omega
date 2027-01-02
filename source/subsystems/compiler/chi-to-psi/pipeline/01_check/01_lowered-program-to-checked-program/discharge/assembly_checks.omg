@@ -84,6 +84,31 @@ public machine assembly_check_scratch_release(
     |buffer|::release::<|scalar|::Value>(move assembly_exit);
 }
 
+public const ASM_SCRATCH_RETAINED_BYTES: u64 = 65536u64;
+
+machine asm_reset_and_shrink_buffer<Item [copy]>(
+    slot: @mutable |buffer|::DynamicBuffer<Item>
+)
+    reaches |memory|::OsPageMemory
+{
+    |buffer|::clear::<Item>(slot);
+    let stride: u64 = size_of::<Item>();
+    let cap: u64 = |buffer|::capacity::<Item>(@$slot);
+    match stride > 0u64 && cap > ASM_SCRATCH_RETAINED_BYTES / stride {
+        false -> {},
+        true -> {
+            match |buffer|::allocate::<Item>(0u64) {
+                |buffer|::CreateOutcome::Failed -> |buffer|::clear::<Item>(slot),
+                |buffer|::CreateOutcome::Ok { buffer as empty } -> {
+                    let outlier: |buffer|::DynamicBuffer<Item> = move $slot;
+                    $slot = move empty;
+                    |buffer|::release::<Item>(move outlier);
+                }
+            };
+        }
+    };
+}
+
 public machine assembly_check_scratch_clear(
     scratch: @mutable AssemblyCheckScratch
 )
@@ -91,6 +116,15 @@ public machine assembly_check_scratch_clear(
 {
     |buffer|::clear::<|scalar|::Value>(@mutable scratch.assembly_exit);
     |buffer|::clear::<u32>(@mutable scratch.known_taken);
+}
+
+public machine assembly_check_scratch_reset_and_shrink(
+    scratch: @mutable AssemblyCheckScratch
+)
+    reaches |memory|::OsPageMemory
+{
+    asm_reset_and_shrink_buffer::<|scalar|::Value>(@mutable scratch.assembly_exit);
+    asm_reset_and_shrink_buffer::<u32>(@mutable scratch.known_taken);
 }
 
 public machine assembly_exit_param_value(

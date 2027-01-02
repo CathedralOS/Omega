@@ -840,6 +840,32 @@ public machine evidence_seal_list_release(
     |dynamic_buffer|::release::<EvidenceSealRow>(move seals);
 }
 
+// Warm backing kept between resets; larger runs return OS pages immediately.
+public const CHECKED_FACTS_RETAINED_BYTES: u64 = 65536u64;
+
+machine reset_and_shrink_facts_buffer<Item [copy]>(
+    slot: @mutable |dynamic_buffer|::DynamicBuffer<Item>
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::clear::<Item>(slot);
+    let stride: u64 = size_of::<Item>();
+    let cap: u64 = |dynamic_buffer|::capacity::<Item>(@$slot);
+    match stride > 0u64 && cap > CHECKED_FACTS_RETAINED_BYTES / stride {
+        false -> {},
+        true -> {
+            match |dynamic_buffer|::allocate::<Item>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> |dynamic_buffer|::clear::<Item>(slot),
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as empty } -> {
+                    let outlier: |dynamic_buffer|::DynamicBuffer<Item> = move $slot;
+                    $slot = move empty;
+                    |dynamic_buffer|::release::<Item>(move outlier);
+                }
+            };
+        }
+    };
+}
+
 public machine evidence_seal_list_clear(
     list: @mutable EvidenceSealList
 )
@@ -847,6 +873,23 @@ public machine evidence_seal_list_clear(
 {
     |dynamic_buffer|::clear::<EvidenceSealRow>(@mutable list.seals);
     |dynamic_buffer|::clear::<u8>(@mutable list.payload_bytes);
+}
+
+public machine evidence_seal_list_reset_and_shrink(
+    list: @mutable EvidenceSealList
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    reset_and_shrink_facts_buffer::<EvidenceSealRow>(@mutable list.seals);
+    reset_and_shrink_facts_buffer::<u8>(@mutable list.payload_bytes);
+}
+
+public machine evidence_seal_list_backing_bytes(
+    list: @EvidenceSealList
+) -> u64
+    reaches none
+{
+    (|dynamic_buffer|::capacity::<EvidenceSealRow>(@list.seals) *| size_of::<EvidenceSealRow>()) +| (|dynamic_buffer|::capacity::<u8>(@list.payload_bytes) *| size_of::<u8>())
 }
 
 public machine evidence_seal_list_count(
@@ -1069,6 +1112,25 @@ public machine checked_semantic_facts_clear(
     |dynamic_buffer|::clear::<CheckedFact>(@mutable target.facts);
     |dynamic_buffer|::clear::<UnresolvedCheckedFact>(@mutable target.unresolved);
     |dynamic_buffer|::clear::<WithheldGuaranteeFact>(@mutable target.withheld_guarantees);
+}
+
+public machine checked_semantic_facts_reset_and_shrink(
+    target: @mutable CheckedSemanticFacts
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    target.collected = false;
+    reset_and_shrink_facts_buffer::<CheckedFact>(@mutable target.facts);
+    reset_and_shrink_facts_buffer::<UnresolvedCheckedFact>(@mutable target.unresolved);
+    reset_and_shrink_facts_buffer::<WithheldGuaranteeFact>(@mutable target.withheld_guarantees);
+}
+
+public machine checked_semantic_facts_backing_bytes(
+    target: @CheckedSemanticFacts
+) -> u64
+    reaches none
+{
+    (|dynamic_buffer|::capacity::<CheckedFact>(@target.facts) *| size_of::<CheckedFact>()) +| (|dynamic_buffer|::capacity::<UnresolvedCheckedFact>(@target.unresolved) *| size_of::<UnresolvedCheckedFact>()) +| (|dynamic_buffer|::capacity::<WithheldGuaranteeFact>(@target.withheld_guarantees) *| size_of::<WithheldGuaranteeFact>())
 }
 
 public machine checked_semantic_facts_push_fact(

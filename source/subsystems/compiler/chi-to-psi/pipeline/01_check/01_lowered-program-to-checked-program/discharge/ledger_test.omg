@@ -2924,3 +2924,240 @@ public machine test_release_decoded_inputs_active_readers_and_output_preservatio
             }
     };
 }
+
+public machine test_symbolic_ledger_reset_wave_shrinks_outputs_and_preserves_pass_two_soundness()
+    satisfies SymbolicLedgerTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |kis|::symbolic_graph_dom_create() {
+        |kis|::SymbolicGraphDomCreateOutcome::Failed -> assert_sym_ledger(false),
+        |kis|::SymbolicGraphDomCreateOutcome::Ok { graph as g_init } ->
+            match |sym_tables|::wave_check_tables_create() {
+                |sym_tables|::WaveCheckTablesCreateOutcome::Failed -> {
+                    |kis|::symbolic_graph_dom_release(move g_init);
+                    assert_sym_ledger(false);
+                },
+                |sym_tables|::WaveCheckTablesCreateOutcome::Ok { tables as t_init } ->
+                    match |kis|::symbolic_knowledge_index_create() {
+                        |kis|::SymbolicKnowledgeIndexCreateOutcome::Failed -> {
+                            |sym_tables|::wave_check_tables_release(move t_init);
+                            |kis|::symbolic_graph_dom_release(move g_init);
+                            assert_sym_ledger(false);
+                        },
+                        |kis|::SymbolicKnowledgeIndexCreateOutcome::Ok { index as i_init } ->
+                            match |ledger|::symbolic_ledger_batch_create() {
+                                |ledger|::SymbolicLedgerBatchCreateOutcome::Failed -> {
+                                    |kis|::symbolic_knowledge_index_release(move i_init);
+                                    |sym_tables|::wave_check_tables_release(move t_init);
+                                    |kis|::symbolic_graph_dom_release(move g_init);
+                                    assert_sym_ledger(false);
+                                },
+                                |ledger|::SymbolicLedgerBatchCreateOutcome::Ok { batch as b_init } ->
+                                    match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |ledger|::symbolic_ledger_batch_release(move b_init);
+                                            |kis|::symbolic_knowledge_index_release(move i_init);
+                                            |sym_tables|::wave_check_tables_release(move t_init);
+                                            |kis|::symbolic_graph_dom_release(move g_init);
+                                            assert_sym_ledger(false);
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as p_init } -> {
+                                            mutable graph: |kis|::SymbolicGraphDom = move g_init;
+                                            mutable tables: |sym_tables|::WaveCheckTables = move t_init;
+                                            mutable index: |kis|::SymbolicKnowledgeIndex = move i_init;
+                                            mutable batch: |ledger|::SymbolicLedgerBatch = move b_init;
+                                            mutable raw_prems: |dynamic_buffer|::DynamicBuffer<u32> = move p_init;
+
+                                            assert_sym_ledger(|kis|::symbolic_graph_dom_push_block(@mutable graph, 0u32, 0u32, |kis|::SYM_NO_IDOM, false) == 1u32);
+                                            let truth_p: u32 = |sa|::symbolic_arena_intern_truth(@mutable tables.body_props);
+                                            let false_p: u32 = |sa|::symbolic_arena_intern_falsehood(@mutable tables.body_props);
+                                            let empty_roots: [|kis|::RootPlaceEntry; 0] = [];
+                                            assert_sym_ledger(|kis|::symbolic_knowledge_index_build(@mutable index, @graph, @tables, @empty_roots[..]));
+
+                                            // 1. Register Pass-2 prior seal on machine 1 and auto-register machine 2.
+                                            let empty_u32: [u32; 0] = [];
+                                            let s1: |ledger|::SymbolicSealBuildOutcome = |ledger|::make_symbolic_obligation_seal(
+                                                @tables.body_props,
+                                                1u32,
+                                                1u32,
+                                                1u32,
+                                                truth_p,
+                                                @empty_u32[..],
+                                                @empty_u32[..],
+                                                1u32,
+                                                |ledger|::SEAL_ORIGIN_PASS1_MEMORY,
+                                                @mutable raw_prems
+                                            );
+                                            assert_sym_ledger(s1.ok);
+                                            let seals: [|ledger|::SymbolicObligationSeal; 1] = [s1.seal];
+                                            assert_sym_ledger(|ledger|::from_pass_one_in_process_seals(
+                                                @mutable batch,
+                                                1u32,
+                                                |ledger|::RECHECK_BODY,
+                                                @seals[..],
+                                                |dynamic_buffer|::as_slice::<u32>(@raw_prems)
+                                            ));
+                                            assert_sym_ledger(|ledger|::symbolic_ledger_ensure_machine_registered(@mutable batch, 2u32));
+
+                                            // Grow output_seals and output_premise_props well past 64 KiB.
+                                            let prem_row: [u32; 32] = [
+                                                truth_p,
+                                                truth_p,
+                                                truth_p,
+                                                truth_p,
+                                                truth_p,
+                                                truth_p,
+                                                truth_p,
+                                                truth_p,
+                                                truth_p,
+                                                truth_p,
+                                                truth_p,
+                                                truth_p,
+                                                truth_p,
+                                                truth_p,
+                                                truth_p,
+                                                truth_p,
+                                                truth_p,
+                                                truth_p,
+                                                truth_p,
+                                                truth_p,
+                                                truth_p,
+                                                truth_p,
+                                                truth_p,
+                                                truth_p,
+                                                truth_p,
+                                                truth_p,
+                                                truth_p,
+                                                truth_p,
+                                                truth_p,
+                                                truth_p,
+                                                truth_p,
+                                                truth_p
+                                            ];
+                                            let s2: |ledger|::SymbolicSealBuildOutcome = |ledger|::make_symbolic_obligation_seal(
+                                                @tables.body_props,
+                                                2u32,
+                                                1u32,
+                                                1u32,
+                                                truth_p,
+                                                @prem_row[..],
+                                                @empty_u32[..],
+                                                1u32,
+                                                |ledger|::SEAL_ORIGIN_PASS1_MEMORY,
+                                                @mutable raw_prems
+                                            );
+                                            assert_sym_ledger(s2.ok);
+                                            record_many_outputs(@mutable batch, 2u32, s2.seal, |dynamic_buffer|::as_slice::<u32>(@raw_prems), 900u64);
+                                            assert_sym_ledger(|dynamic_buffer|::capacity::<|ledger|::SymbolicObligationSeal>(@batch.output_seals) *| size_of::<|ledger|::SymbolicObligationSeal>() > |ledger|::LEDGER_RETAINED_BYTES);
+                                            assert_sym_ledger(|dynamic_buffer|::capacity::<u32>(@batch.output_premise_props) *| size_of::<u32>() > |ledger|::LEDGER_RETAINED_BYTES);
+
+                                            // 2. Wave reset shrinks >64 KiB output buffers, drops auto-registered machine 2,
+                                            //    and preserves Pass-2 machine 1 with zeroed output span.
+                                            |ledger|::symbolic_ledger_batch_reset_wave(@mutable batch);
+                                            assert_sym_ledger(batch.output_seals.length == 0u64 && batch.output_premise_props.length == 0u64);
+                                            assert_sym_ledger(|dynamic_buffer|::capacity::<|ledger|::SymbolicObligationSeal>(@batch.output_seals) == 0u64);
+                                            assert_sym_ledger(|dynamic_buffer|::capacity::<u32>(@batch.output_premise_props) == 0u64);
+                                            let metas_after: @[|ledger|::SymbolicMachineMeta] = |dynamic_buffer|::as_slice::<|ledger|::SymbolicMachineMeta>(@batch.machine_metas);
+                                            assert_sym_ledger(metas_after.length == 1u64 && metas_after[0u64].machine_id == 1u32 && metas_after[0u64].output_seal_len == 0u32
+                                                && metas_after[0u64].output_seal_start == 0u32);
+
+                                            // 3. Soundness twin on preserved Pass-2 machine 1: exact match reuses; wrong goal misses.
+                                            let pt_entry: |lp_obl|::ProgramPoint = |lp_obl|::ProgramPoint {
+                                                kind: |lp_obl|::PT_BLOCK_ENTRY,
+                                                primary_id: 1u64,
+                                                action_ordinal: 0u32
+                                            };
+                                            assert_sym_ledger(|ledger|::verify_pass_two_exact_symbolic(
+                                                @mutable batch,
+                                                @index,
+                                                @graph,
+                                                @tables.body_props,
+                                                1u32,
+                                                1u32,
+                                                pt_entry,
+                                                truth_p
+                                            ) == |ledger|::PASS2_OUTCOME_REUSED_EXACT_SEAL);
+                                            assert_sym_ledger(|ledger|::verify_pass_two_exact_symbolic(
+                                                @mutable batch,
+                                                @index,
+                                                @graph,
+                                                @tables.body_props,
+                                                1u32,
+                                                1u32,
+                                                pt_entry,
+                                                false_p
+                                            ) == |ledger|::PASS2_OUTCOME_MISS);
+
+                                            // 4. Releasing decoded inputs shrinks >64 KiB prior buffers and fails closed afterwards.
+                                            assert_sym_ledger(|dynamic_buffer|::ensure_capacity_in_place::<|ledger|::SymbolicObligationSeal>(
+                                                @mutable batch.prior_seals,
+                                                1024u64
+                                            ));
+                                            assert_sym_ledger(|dynamic_buffer|::ensure_capacity_in_place::<u32>(@mutable batch.prior_premise_props, 32768u64));
+                                            assert_sym_ledger(|ledger|::release_decoded_inputs(@mutable batch, 1u32) == |ledger|::RELEASE_INPUTS_OK);
+                                            assert_sym_ledger(|dynamic_buffer|::capacity::<|ledger|::SymbolicObligationSeal>(@batch.prior_seals) == 0u64);
+                                            assert_sym_ledger(|dynamic_buffer|::capacity::<u32>(@batch.prior_premise_props) == 0u64);
+                                            assert_sym_ledger(|ledger|::verify_pass_two_exact_symbolic(
+                                                @mutable batch,
+                                                @index,
+                                                @graph,
+                                                @tables.body_props,
+                                                1u32,
+                                                1u32,
+                                                pt_entry,
+                                                truth_p
+                                            ) == |ledger|::PASS2_OUTCOME_REJECTED_RELEASED);
+
+                                            // 5. Clean single-pass batch (no Pass-2 rows) shrinks ALL 5 buffers back to 0.
+                                            match |ledger|::symbolic_ledger_batch_create() {
+                                                |ledger|::SymbolicLedgerBatchCreateOutcome::Failed -> assert_sym_ledger(false),
+                                                |ledger|::SymbolicLedgerBatchCreateOutcome::Ok { batch as b2_init } -> {
+                                                    mutable batch2: |ledger|::SymbolicLedgerBatch = move b2_init;
+                                                    assert_sym_ledger(|ledger|::symbolic_ledger_ensure_machine_registered(@mutable batch2, 2u32));
+                                                    assert_sym_ledger(|dynamic_buffer|::ensure_capacity_in_place::<|ledger|::SymbolicMachineMeta>(
+                                                        @mutable batch2.machine_metas,
+                                                        2048u64
+                                                    ));
+                                                    record_many_outputs(@mutable batch2, 2u32, s2.seal, |dynamic_buffer|::as_slice::<u32>(@raw_prems), 900u64);
+                                                    assert_sym_ledger(|ledger|::symbolic_ledger_batch_backing_bytes(@batch2) > 262144u64);
+                                                    |ledger|::symbolic_ledger_batch_reset_wave(@mutable batch2);
+                                                    assert_sym_ledger(batch2.machine_metas.length == 0u64 && batch2.output_seals.length == 0u64
+                                                        && batch2.output_premise_props.length == 0u64);
+                                                    assert_sym_ledger(|ledger|::symbolic_ledger_batch_backing_bytes(@batch2) == 0u64);
+                                                    |ledger|::symbolic_ledger_batch_release(move batch2);
+                                                }
+                                            };
+
+                                            |dynamic_buffer|::release::<u32>(move raw_prems);
+                                            |ledger|::symbolic_ledger_batch_release(move batch);
+                                            |kis|::symbolic_knowledge_index_release(move index);
+                                            |sym_tables|::wave_check_tables_release(move tables);
+                                            |kis|::symbolic_graph_dom_release(move graph);
+                                        }
+                                    }
+                            }
+                    }
+            }
+    };
+
+    machine record_many_outputs(
+        batch: @mutable |ledger|::SymbolicLedgerBatch,
+        machine_id: u32,
+        seal: |ledger|::SymbolicObligationSeal,
+        raw_prems: @[u32],
+        remaining: u64
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        terminates by remaining
+    {
+        match remaining == 0u64 {
+            true -> {},
+            false -> {
+                assert_sym_ledger(|ledger|::symbolic_ledger_record_output_seal(batch, machine_id, seal, raw_prems));
+                record_many_outputs(batch, machine_id, seal, raw_prems, remaining - 1u64)
+            }
+        };
+    }
+}

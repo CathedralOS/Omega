@@ -4258,22 +4258,129 @@ public machine discharge_scratch_release(
     verified_goal_table_release(move verified_goals);
 }
 
-// Clears every proof cache keyed by proposition or term handles. A rewound work
-// arena issues those handles again, so nothing keyed by them may survive.
+public const GOAL_SCRATCH_RETAINED_BYTES: u64 = 65536u64;
+
+machine goal_reset_and_shrink_buffer<Item [copy]>(
+    slot: @mutable |dynamic_buffer|::DynamicBuffer<Item>
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::clear::<Item>(slot);
+    let stride: u64 = size_of::<Item>();
+    let cap: u64 = |dynamic_buffer|::capacity::<Item>(@$slot);
+    match stride > 0u64 && cap > GOAL_SCRATCH_RETAINED_BYTES / stride {
+        false -> {},
+        true -> {
+            match |dynamic_buffer|::allocate::<Item>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> |dynamic_buffer|::clear::<Item>(slot),
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as empty } -> {
+                    let outlier: |dynamic_buffer|::DynamicBuffer<Item> = move $slot;
+                    $slot = move empty;
+                    |dynamic_buffer|::release::<Item>(move outlier);
+                }
+            };
+        }
+    };
+}
+
+machine goal_reset_and_shrink_arena_index(
+    index: @mutable |pa|::ArenaIndex
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let over: bool8 = |dynamic_buffer|::capacity::<u32>(@index.buckets) > GOAL_SCRATCH_RETAINED_BYTES / size_of::<u32>() || |dynamic_buffer|::capacity::<u32>(@index.previous) > GOAL_SCRATCH_RETAINED_BYTES / size_of::<u32>()
+        || |dynamic_buffer|::capacity::<u64>(@index.hashes) > GOAL_SCRATCH_RETAINED_BYTES / size_of::<u64>();
+    match over {
+        false -> |pa|::pa_index_reset(index),
+        true ->
+            match |pa|::pa_index_create_empty() {
+                |pa|::ArenaIndexCreateOutcome::Failed -> |pa|::pa_index_reset(index),
+                |pa|::ArenaIndexCreateOutcome::Ok { index as fresh } -> {
+                    let outlier: |pa|::ArenaIndex = move $index;
+                    $index = move fresh;
+                    |pa|::pa_index_release(move outlier);
+                }
+            }
+    };
+}
+
+machine reset_and_shrink_escalation_scratches(
+    scratch: @mutable DischargeScratch
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    goal_reset_and_shrink_buffer::<|eq_adapt|::IdentityOperandFrame>(@mutable scratch.eq_scratch.frames);
+    goal_reset_and_shrink_buffer::<|eq_abs|::TermNode>(@mutable scratch.eq_scratch.nodes);
+    goal_reset_and_shrink_buffer::<|eq_decl|::IdentityTableLawSpec>(@mutable scratch.eq_scratch.laws);
+    goal_reset_and_shrink_buffer::<|eq_decl|::OperationLicense>(@mutable scratch.eq_scratch.licenses);
+    goal_reset_and_shrink_buffer::<|eq_rear|::DistributionLaw>(@mutable scratch.eq_scratch.distributions);
+    goal_reset_and_shrink_buffer::<u64>(@mutable scratch.eq_scratch.unit_laws);
+
+    goal_reset_and_shrink_buffer::<u32>(@mutable scratch.ord_scratch.all_premises);
+    goal_reset_and_shrink_buffer::<u32>(@mutable scratch.ord_scratch.value_ids);
+    goal_reset_and_shrink_buffer::<u64>(@mutable scratch.ord_scratch.carriers);
+    goal_reset_and_shrink_buffer::<|ord_po|::OrderEdge>(@mutable scratch.ord_scratch.edges);
+    goal_reset_and_shrink_buffer::<u64>(@mutable scratch.ord_scratch.out_counts);
+    goal_reset_and_shrink_buffer::<u64>(@mutable scratch.ord_scratch.in_counts);
+    goal_reset_and_shrink_buffer::<u64>(@mutable scratch.ord_scratch.out_offsets);
+    goal_reset_and_shrink_buffer::<u64>(@mutable scratch.ord_scratch.in_offsets);
+    goal_reset_and_shrink_buffer::<|ord_po|::DirEdge>(@mutable scratch.ord_scratch.out_edges);
+    goal_reset_and_shrink_buffer::<|ord_po|::DirEdge>(@mutable scratch.ord_scratch.in_edges);
+    goal_reset_and_shrink_buffer::<u64>(@mutable scratch.ord_scratch.pos_starts);
+    goal_reset_and_shrink_buffer::<u64>(@mutable scratch.ord_scratch.active_subjects);
+    goal_reset_and_shrink_buffer::<|ord_po|::FrontierEntry>(@mutable scratch.ord_scratch.frontier);
+    goal_reset_and_shrink_buffer::<|ord_po|::FrontierEntry>(@mutable scratch.ord_scratch.next_frontier);
+    goal_reset_and_shrink_buffer::<u64>(@mutable scratch.ord_scratch.next_slot);
+    goal_reset_and_shrink_buffer::<bool8>(@mutable scratch.ord_scratch.has_best);
+    goal_reset_and_shrink_buffer::<i64>(@mutable scratch.ord_scratch.best_dist);
+    goal_reset_and_shrink_buffer::<|ord_po|::Step>(@mutable scratch.ord_scratch.steps);
+    goal_reset_and_shrink_buffer::<|ord_po|::Step>(@mutable scratch.ord_scratch.out_steps);
+    goal_reset_and_shrink_buffer::<u64>(@mutable scratch.ord_scratch.cycle_scratch);
+
+    goal_reset_and_shrink_buffer::<u32>(@mutable scratch.flt_scratch.prop_ids);
+    goal_reset_and_shrink_buffer::<bool8>(@mutable scratch.flt_scratch.is_axiom);
+    goal_reset_and_shrink_buffer::<u32>(@mutable scratch.flt_scratch.term_ids);
+    goal_reset_and_shrink_buffer::<|flt_ord|::FloatTermInfo>(@mutable scratch.flt_scratch.term_infos);
+    goal_reset_and_shrink_buffer::<|flt_ord|::FloatFactRow>(@mutable scratch.flt_scratch.facts);
+    goal_reset_and_shrink_buffer::<|flt_ord|::OrderEdge>(@mutable scratch.flt_scratch.edges);
+    goal_reset_and_shrink_buffer::<|flt_ord|::OrderEdge>(@mutable scratch.flt_scratch.eq_edges);
+    goal_reset_and_shrink_buffer::<bool8>(@mutable scratch.flt_scratch.seen);
+    goal_reset_and_shrink_buffer::<|flt_ord|::BfsNode>(@mutable scratch.flt_scratch.reached);
+
+    goal_reset_and_shrink_buffer::<|ce_adapt|::BitLowerFrame>(@mutable scratch.bit_scratch.frames);
+    goal_reset_and_shrink_buffer::<u32>(@mutable scratch.bit_scratch.value_ids);
+    goal_reset_and_shrink_buffer::<|ce_kb|::KnownBits128>(@mutable scratch.bit_scratch.values);
+    goal_reset_and_shrink_buffer::<|ce_kb|::BitTermNode128>(@mutable scratch.bit_scratch.nodes);
+    goal_reset_and_shrink_buffer::<|ce_kb|::KnownBits128>(@mutable scratch.bit_scratch.node_bits);
+    goal_reset_and_shrink_buffer::<|ce_kb|::BitEquality>(@mutable scratch.bit_scratch.eqs);
+
+    goal_reset_and_shrink_buffer::<|ce_guided|::Assignment>(@mutable scratch.guided_scratch.models);
+    goal_reset_and_shrink_buffer::<|ce_guided|::Clause>(@mutable scratch.guided_scratch.clauses);
+}
+
+// Clears every proof cache keyed by proposition or term handles and returns
+// >64 KiB outlier runs back to the OS. A rewound work arena issues those
+// handles again, so nothing keyed by them may survive.
 public machine discharge_scratch_clear(
     scratch: @mutable DischargeScratch
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    verified_goal_table_clear(@mutable scratch.verified_goals);
-    flat_oracle_clear(@mutable scratch.flat_oracle);
-    storage_index_oracle_clear(@mutable scratch.storage_oracle);
-    arrival_publication_clear(@mutable scratch.arrivals);
-    |dynamic_buffer|::clear::<u32>(@mutable scratch.worklist_u32);
-    |dynamic_buffer|::clear::<u64>(@mutable scratch.worklist_u64);
-    |dynamic_buffer|::clear::<u32>(@mutable scratch.identity_props);
-    |dynamic_buffer|::clear::<u32>(@mutable scratch.scalar_props);
-    |dynamic_buffer|::clear::<u32>(@mutable scratch.extra_axioms);
+    goal_reset_and_shrink_buffer::<VerifiedGoalEntry>(@mutable scratch.verified_goals.entries);
+    goal_reset_and_shrink_arena_index(@mutable scratch.verified_goals.index);
+    goal_reset_and_shrink_arena_index(@mutable scratch.verified_goals.empty_index);
+    goal_reset_and_shrink_buffer::<u32>(@mutable scratch.verified_goals.empty_props);
+    goal_reset_and_shrink_buffer::<FlatOracleEntry>(@mutable scratch.flat_oracle.entries);
+    goal_reset_and_shrink_arena_index(@mutable scratch.flat_oracle.index);
+    goal_reset_and_shrink_buffer::<StorageIndexEntry>(@mutable scratch.storage_oracle.entries);
+    goal_reset_and_shrink_arena_index(@mutable scratch.storage_oracle.index);
+    goal_reset_and_shrink_buffer::<ArrivalPublicationRow>(@mutable scratch.arrivals.rows);
+    goal_reset_and_shrink_buffer::<u32>(@mutable scratch.worklist_u32);
+    goal_reset_and_shrink_buffer::<u64>(@mutable scratch.worklist_u64);
+    goal_reset_and_shrink_buffer::<u32>(@mutable scratch.identity_props);
+    goal_reset_and_shrink_buffer::<u32>(@mutable scratch.scalar_props);
+    goal_reset_and_shrink_buffer::<u32>(@mutable scratch.extra_axioms);
+    reset_and_shrink_escalation_scratches(scratch);
     scratch.guided_ce_refutations = 0u64;
     |splitting|::trim_search_scratch(@mutable scratch.search_scratch);
     |prover|::prover_pool_reset_and_trim(@mutable scratch.escalation_pool);

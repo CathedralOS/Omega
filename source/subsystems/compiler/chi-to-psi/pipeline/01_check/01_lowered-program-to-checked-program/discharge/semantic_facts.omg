@@ -237,12 +237,45 @@ public machine semantic_facts_buffer_release(
     |dynamic_buffer|::release::<|cfacts|::CheckedFact>(move facts);
 }
 
+public const SEM_FACTS_RETAINED_BYTES: u64 = 65536u64;
+
+machine sem_facts_reset_and_shrink_buffer<Item [copy]>(
+    slot: @mutable |dynamic_buffer|::DynamicBuffer<Item>
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::clear::<Item>(slot);
+    let stride: u64 = size_of::<Item>();
+    let cap: u64 = |dynamic_buffer|::capacity::<Item>(@$slot);
+    match stride > 0u64 && cap > SEM_FACTS_RETAINED_BYTES / stride {
+        false -> {},
+        true -> {
+            match |dynamic_buffer|::allocate::<Item>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> |dynamic_buffer|::clear::<Item>(slot),
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as empty } -> {
+                    let outlier: |dynamic_buffer|::DynamicBuffer<Item> = move $slot;
+                    $slot = move empty;
+                    |dynamic_buffer|::release::<Item>(move outlier);
+                }
+            };
+        }
+    };
+}
+
 public machine semantic_facts_buffer_clear_wave_hints(
     buffer: @mutable MachineSemanticFactsBuffer
 )
     reaches none
 {
     |dynamic_buffer|::clear::<|bridge|::WaveSlotHintRow>(@mutable buffer.slot_hints);
+}
+
+public machine semantic_facts_buffer_reset_and_shrink_wave_hints(
+    buffer: @mutable MachineSemanticFactsBuffer
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    sem_facts_reset_and_shrink_buffer::<|bridge|::WaveSlotHintRow>(@mutable buffer.slot_hints);
 }
 
 public machine semantic_facts_buffer_clear_seals(
@@ -262,6 +295,17 @@ public machine semantic_facts_buffer_clear_all(
     |dynamic_buffer|::clear::<|cfacts|::UnresolvedCheckedFact>(@mutable buffer.unresolved);
     |dynamic_buffer|::clear::<|bridge|::WaveSlotHintRow>(@mutable buffer.slot_hints);
     |cfacts|::evidence_seal_list_clear(@mutable buffer.evidence_seals);
+}
+
+public machine semantic_facts_buffer_reset_and_shrink_all(
+    buffer: @mutable MachineSemanticFactsBuffer
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    sem_facts_reset_and_shrink_buffer::<|cfacts|::CheckedFact>(@mutable buffer.facts);
+    sem_facts_reset_and_shrink_buffer::<|cfacts|::UnresolvedCheckedFact>(@mutable buffer.unresolved);
+    sem_facts_reset_and_shrink_buffer::<|bridge|::WaveSlotHintRow>(@mutable buffer.slot_hints);
+    |cfacts|::evidence_seal_list_reset_and_shrink(@mutable buffer.evidence_seals);
 }
 
 // ============================================================================

@@ -809,6 +809,47 @@ public machine prepare_wave_symbolic(
     outcome
 }
 
+// Warm backing kept by session-level scratch buffers between machines/waves;
+// larger runs return OS pages immediately.
+public const DISCHARGE_RETAINED_BYTES: u64 = 65536u64;
+
+machine discharge_reset_and_shrink_buffer<Item [copy]>(
+    slot: @mutable |dynamic_buffer|::DynamicBuffer<Item>
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::clear::<Item>(slot);
+    let stride: u64 = size_of::<Item>();
+    let cap: u64 = |dynamic_buffer|::capacity::<Item>(@$slot);
+    match stride > 0u64 && cap > DISCHARGE_RETAINED_BYTES / stride {
+        false -> {},
+        true -> {
+            match |dynamic_buffer|::allocate::<Item>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> |dynamic_buffer|::clear::<Item>(slot),
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as empty } -> {
+                    let outlier: |dynamic_buffer|::DynamicBuffer<Item> = move $slot;
+                    $slot = move empty;
+                    |dynamic_buffer|::release::<Item>(move outlier);
+                }
+            };
+        }
+    };
+}
+
+machine release_finish_waves_scratch(
+    session: @mutable SymbolicDischargeSession
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |ledger|::symbolic_ledger_batch_reset_wave(@mutable session.ledger_batch);
+    discharge_reset_and_shrink_buffer::<u8>(@mutable session.call_graph_color);
+    discharge_reset_and_shrink_buffer::<u32>(@mutable session.call_graph_offsets);
+    discharge_reset_and_shrink_buffer::<u32>(@mutable session.call_graph_targets);
+    discharge_reset_and_shrink_buffer::<u32>(@mutable session.call_graph_cursor);
+    discharge_reset_and_shrink_buffer::<u32>(@mutable session.call_graph_stack_node);
+    discharge_reset_and_shrink_buffer::<u32>(@mutable session.call_graph_stack_edge);
+}
+
 // Private sessions have the same instruction base and callee effects as
 // the coordinator. Only the new wave's append-only rows belong to a strip.
 public machine check_worker_strip(
@@ -826,7 +867,8 @@ public machine check_worker_strip(
     let end: u64 = program.wave_end as u64;
     |dynamic_buffer|::clear::<|cverdict|::CheckedCall>(@mutable session.symbolic_scratch.cross_wave.calls);
     |dynamic_buffer|::clear::<|sym_scratch|::RankedProgressRecord>(@mutable session.symbolic_scratch.cross_wave.progress_edges);
-    |sem_facts|::semantic_facts_buffer_clear_all(@mutable session.semantic_facts);
+    |sem_facts|::semantic_facts_buffer_reset_and_shrink_all(@mutable session.semantic_facts);
+    |ledger|::symbolic_ledger_batch_reset_wave(@mutable session.ledger_batch);
     let prepared: WaveCheckOutcome = prepare_wave_symbolic(program, session, terms, start, end, verdict);
     let result: StripCheckOutcome = match {
         !prepared.ok -> StripCheckOutcome { summary: prepared, .. },
@@ -1075,6 +1117,7 @@ public machine commit_wave_symbolic(
         wave_discharged,
         strip.unproved
     );
+    |ledger|::symbolic_ledger_batch_reset_wave(@mutable session.ledger_batch);
     let outcome: WaveCheckOutcome = match strip.summary.ok {
         false -> strip.summary,
         true -> {
@@ -1127,6 +1170,11 @@ public machine end_machine_proof_scope(
         @mutable session.discharge_scratch,
         @mutable session.symbolic_scratch
     );
+    |ledger|::symbolic_ledger_batch_reset_wave(@mutable session.ledger_batch);
+    |asm_checks|::assembly_check_scratch_reset_and_shrink(@mutable session.asm_scratch);
+    |sem_facts|::semantic_facts_buffer_reset_and_shrink_wave_hints(@mutable session.semantic_facts);
+    discharge_reset_and_shrink_buffer::<|sem_facts|::DischargedObligationRecord>(@mutable session.discharged_rows);
+    discharge_reset_and_shrink_buffer::<|mach|::DomDfsFrame>(@mutable session.dfs_stack);
     |arena_work|::rewind_work_arena(@mutable session.work_arena, @program.wave_tables.body_props)
 }
 
@@ -2772,6 +2820,7 @@ public machine finish_waves_symbolic(
             }
         }
     };
+    release_finish_waves_scratch(session);
     outcome
 }
 
