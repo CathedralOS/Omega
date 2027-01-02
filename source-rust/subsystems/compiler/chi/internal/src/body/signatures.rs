@@ -110,7 +110,6 @@ pub struct Ranking {
     pub measures: std::sync::Arc<[Expression]>,
     /// `IncreasingTo` compares each fixed bound at both ends of a recursive call.
     pub fixed_bounds: std::sync::Arc<[Expression]>,
-    pub range: Option<std::sync::Arc<RankRange>>,
 }
 
 impl Ranking {
@@ -118,16 +117,8 @@ impl Ranking {
         Self {
             measures: std::sync::Arc::from(measures),
             fixed_bounds: std::sync::Arc::from([]),
-            range: None,
         }
     }
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct RankRange {
-    pub lower: Expression,
-    pub upper: Expression,
-    pub upper_inclusive: bool,
 }
 
 /// Read-only view across machine and boundary signatures. Looking up a boundary

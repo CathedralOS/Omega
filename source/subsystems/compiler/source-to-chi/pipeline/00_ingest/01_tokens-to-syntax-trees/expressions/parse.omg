@@ -226,13 +226,29 @@ machine fast_dispatch_step(
                             |st|::FAST_HANDOFF
                         },
                         |membership|::Action::Publish { test, rest } -> {
-                            match test.form in |membership|::Form::Conjunct {
-                                true -> {
-                                    |st|::FAST_HANDOFF
-                                },
+                            stack.base = test.base;
+                            stack.pending_membership = |membership|::publish(stream, table, test, rest);
+                            fast_dispatch_step(
+                                source,
+                                stream,
+                                kinds,
+                                starts,
+                                limit,
+                                source_id,
+                                constant_position,
+                                generation,
+                                table,
+                                types,
+                                stack,
+                                remaining - 1u64
+                            )
+                        },
+                        |membership|::Action::Complete { value, rest, depth } -> {
+                            let next: |operators|::Operator = |operators|::next_operator(stream, rest);
+                            match |operators|::is_arithmetic(next.infix) {
+                                true -> |st|::FAST_INCOMPLETE,
                                 false -> {
-                                    stack.base = test.base;
-                                    stack.pending_membership = |membership|::publish(stream, table, test, rest);
+                                    stack.handoff = |suffixes_and_calls|::chain_operand(source, stream, generation, table, stack, depth, value, rest);
                                     fast_dispatch_step(
                                         source,
                                         stream,
@@ -247,36 +263,6 @@ machine fast_dispatch_step(
                                         stack,
                                         remaining - 1u64
                                     )
-                                }
-                            }
-                        },
-                        |membership|::Action::Complete { value, rest, depth } -> {
-                            match (stack.goal in |st|::Goal::ProofFact) && depth == 0u64 {
-                                true -> {
-                                    |st|::FAST_HANDOFF
-                                },
-                                false -> {
-                                    let next: |operators|::Operator = |operators|::next_operator(stream, rest);
-                                    match |operators|::is_arithmetic(next.infix) {
-                                        true -> |st|::FAST_INCOMPLETE,
-                                        false -> {
-                                            stack.handoff = |suffixes_and_calls|::chain_operand(source, stream, generation, table, stack, depth, value, rest);
-                                            fast_dispatch_step(
-                                                source,
-                                                stream,
-                                                kinds,
-                                                starts,
-                                                limit,
-                                                source_id,
-                                                constant_position,
-                                                generation,
-                                                table,
-                                                types,
-                                                stack,
-                                                remaining - 1u64
-                                            )
-                                        }
-                                    }
                                 }
                             }
                         },
@@ -2059,35 +2045,25 @@ public machine run_until_handoff(
                         },
                         |membership|::Action::Arguments { .. } -> step,
                         |membership|::Action::Publish { test, rest } -> {
-                            match test.form in |membership|::Form::Conjunct {
-                                true -> step,
-                                false -> {
-                                    stack.base = test.base;
-                                    stack.pending_membership = |membership|::publish(stream, table, test, rest);
-                                    run_until_handoff(source, stream, generation, table, types, stack, |st|::Step::Membership, remaining - 1u64)
-                                }
-                            }
+                            stack.base = test.base;
+                            stack.pending_membership = |membership|::publish(stream, table, test, rest);
+                            run_until_handoff(source, stream, generation, table, types, stack, |st|::Step::Membership, remaining - 1u64)
                         },
                         |membership|::Action::Complete { value, rest, depth } -> {
-                            match (stack.goal in |st|::Goal::ProofFact) && depth == 0u64 {
-                                true -> step,
-                                false -> {
-                                    let next: |operators|::Operator = |operators|::next_operator(stream, rest);
-                                    match |operators|::is_arithmetic(next.infix) {
-                                        true -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
-                                        false ->
-                                            run_until_handoff(
-                                                source,
-                                                stream,
-                                                generation,
-                                                table,
-                                                types,
-                                                stack,
-                                                |suffixes_and_calls|::chain_operand(source, stream, generation, table, stack, depth, value, rest),
-                                                remaining - 1u64
-                                            )
-                                    }
-                                }
+                            let next: |operators|::Operator = |operators|::next_operator(stream, rest);
+                            match |operators|::is_arithmetic(next.infix) {
+                                true -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
+                                false ->
+                                    run_until_handoff(
+                                        source,
+                                        stream,
+                                        generation,
+                                        table,
+                                        types,
+                                        stack,
+                                        |suffixes_and_calls|::chain_operand(source, stream, generation, table, stack, depth, value, rest),
+                                        remaining - 1u64
+                                    )
                             }
                         },
                         |membership|::Action::Full -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },

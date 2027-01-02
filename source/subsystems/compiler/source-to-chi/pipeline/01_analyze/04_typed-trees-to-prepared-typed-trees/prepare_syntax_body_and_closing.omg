@@ -110,7 +110,6 @@ public machine prepare_machine_body(
             true -> {
                 prep_rank_list(tables, resolved, typed, declaration.ranking_subjects, 0, prepared);
                 prep_rank_list(tables, resolved, typed, declaration.ranking_view_arguments, 0, prepared);
-                |prepare_syntax_templates_and_layouts|::push_work(|ps_root|::WORK_RANK_INPUT, declaration.ranking_range, false, prepared);
                 |prepare_syntax_worklist_and_constants|::drain_prep_worklist(
                     caller,
                     tables,

@@ -27,7 +27,6 @@ pub struct Machine {
     pub ranking_subjects: HandleSpan<crate::expression::ExpressionHandle>,
     pub ranking_view: HandleSpan<Identifier>,
     pub ranking_view_arguments: HandleSpan<crate::expression::ExpressionHandle>,
-    pub ranking_range: crate::expression::ExpressionHandle,
     pub service_reach_keyword_source_spans: Vec<source_text::SourceSpan>,
     pub service_reaches: HandleSpan<crate::types::TypeReferenceHandle>,
     pub service_reach_is_installation_bound: bool,

@@ -1144,15 +1144,13 @@ public machine test_sf6_lexicographic_measure_rank_twins()
 //     -> strict descent under anti-monotone `5 - v` in `-128..=127`) admits cleanly.
 //   - Negative A (`invalid_local`): `+ 0` -> preserving cycle refuses `CHECK_REFUSAL_UNRANKED_CYCLE`.
 //   - Negative B: `- 1` (wrong direction for anti-monotone `5 - v`) refuses `CHECK_REFUSAL_UNRANKED_CYCLE`.
-//   - Negative C: range `0..=127` violates `5 - 7 = -2 < 0` -> refuses `CHECK_REFUSAL_UNRANKED_CYCLE`.
-//   - Negative D: extra mutation on `pending` refuses `CHECK_REFUSAL_UNRANKED_CYCLE`.
+//   - Negative C: extra mutation on `pending` refuses `CHECK_REFUSAL_UNRANKED_CYCLE`.
 // -----------------------------------------------------------------------------
 
 machine build_computed_signed_indexed_measure_program(
     program: @mutable |lpir|::LoweredProgram,
     use_sub_op: bool8,
     step_delta: u64,
-    range_min: i64,
     add_extra_write: bool8
 )
     crashes? Trap
@@ -1300,9 +1298,6 @@ machine build_computed_signed_indexed_measure_program(
             rank_path: |lpir|::FieldPath { field: 2u32, prefix: 0u32 },
             rank_index_local: c_slot,
             rank_measure_symbol: comp_measure_sym,
-            rank_has_range: true,
-            rank_range_min: range_min,
-            rank_range_max: 127i64,
             ..
         }
     ));
@@ -1315,9 +1310,6 @@ machine build_computed_signed_indexed_measure_program(
             rank_path: |lpir|::FieldPath { field: 2u32, prefix: 0u32 },
             rank_index_local: f_sel,
             rank_measure_symbol: comp_measure_sym,
-            rank_has_range: true,
-            rank_range_min: range_min,
-            rank_range_max: 127i64,
             ..
         }
     ));
@@ -1332,28 +1324,23 @@ public machine test_sf6_computed_signed_indexed_measure_rank_twins()
     mutable program: |lpir|::LoweredProgram = make_program();
     mutable verdict: |cverdict|::CheckedProgramVerdict = make_verdict();
 
-    // Positive: `pending.values[selected] += 1` under anti-monotone `5 - v` in `-128..=127`.
-    build_computed_signed_indexed_measure_program(@mutable program, false, 1u64, -128i64, false);
+    // Positive: `pending.values[selected] += 1` under anti-monotone `5 - v`.
+    build_computed_signed_indexed_measure_program(@mutable program, false, 1u64, false);
     check_program(@program, @mutable verdict);
     require_ok(|checker|::is_admitted(@verdict));
 
     // Negative twin A (`invalid_local`): `+ 0` leaves element unchanged -> preserving cycle fails closed.
-    build_computed_signed_indexed_measure_program(@mutable program, false, 0u64, -128i64, false);
+    build_computed_signed_indexed_measure_program(@mutable program, false, 0u64, false);
     check_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_UNRANKED_CYCLE);
 
     // Negative twin B: `- 1` moves in the wrong direction for anti-monotone `5 - v` -> fails closed.
-    build_computed_signed_indexed_measure_program(@mutable program, true, 1u64, -128i64, false);
+    build_computed_signed_indexed_measure_program(@mutable program, true, 1u64, false);
     check_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_UNRANKED_CYCLE);
 
-    // Negative twin C: range `0..=127` violates `5 - 7 = -2 < 0` -> fails closed.
-    build_computed_signed_indexed_measure_program(@mutable program, false, 1u64, 0i64, false);
-    check_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_UNRANKED_CYCLE);
-
-    // Negative twin D: extra mutation on `pending` invalidates unique-write proof -> fails closed.
-    build_computed_signed_indexed_measure_program(@mutable program, false, 1u64, -128i64, true);
+    // Negative twin C: extra mutation on `pending` invalidates unique-write proof -> fails closed.
+    build_computed_signed_indexed_measure_program(@mutable program, false, 1u64, true);
     check_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_UNRANKED_CYCLE);
 

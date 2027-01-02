@@ -4350,7 +4350,7 @@ machine main() crashes? Trap {
 
     let non_tail_recursive_unit_negative = r#"
 machine countdown(remaining: u64, sink: @mutable u64)
-terminates by remaining in 0..=10
+terminates by remaining
 requires remaining <= 10
 {
     transition remaining > 0 {

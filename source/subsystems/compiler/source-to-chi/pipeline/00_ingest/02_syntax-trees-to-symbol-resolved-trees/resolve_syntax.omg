@@ -4660,15 +4660,6 @@ machine resolve_single_machine_body_with_stack(
         true -> {
             resolve_ranking_list(source, tables, signatures, parameters, declaration.ranking_subjects, machine_sym, stack, resolved, 0);
             resolve_ranking_list(source, tables, signatures, parameters, declaration.ranking_view_arguments, machine_sym, stack, resolved, 0);
-            let bounds: |relocation|::PageHandle = declaration.ranking_range;
-            match {
-                bounds.arena_index == 0 -> {},
-                bounds.generation != tables.text.sources[0].generation -> |primitives|::record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, machine_sym, 0),
-                _ -> {
-                    |primitives|::push_work(stack, |primitives|::WORK_EXPR, bounds, machine_sym, resolved);
-                    drain_worklist(source, tables, signatures, parameters, stack, resolved);
-                }
-            };
         },
         false -> {}
     };

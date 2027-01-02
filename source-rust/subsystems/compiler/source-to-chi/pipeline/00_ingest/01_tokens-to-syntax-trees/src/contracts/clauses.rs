@@ -4,16 +4,12 @@
 
 use crate::contracts::effects::EffectRow;
 use crate::errors::parse_error::ParseError;
-use crate::expressions::parse::{
-    ListKind, parse_expression_handle_without_struct_literals_or_membership, parse_expression_list,
-};
+use crate::expressions::parse::{ListKind, parse_expression_list};
 use crate::parameters::callable::parse_optional_return_type;
 use crate::parameters::requirements::parse_machine_parameter_contracts;
 use crate::token_input::cursor::{Input, ParseResult, parse_path_handle_span};
 use arena::HandleSpan;
 use syntax_trees::SyntaxTrees;
-use syntax_trees::expression::ExpressionNode;
-use syntax_trees::expression::TableRangeExpression;
 use syntax_trees::identifier::Identifier;
 use syntax_trees::item::{CapabilityContract, CapabilityContractKind, CrashCause};
 use tokens::{KeywordKind, PunctuationKind};
@@ -23,7 +19,6 @@ pub(crate) struct MachineClauses {
     pub ranking_subjects: HandleSpan<syntax_trees::expression::ExpressionHandle>,
     pub ranking_view: HandleSpan<Identifier>,
     pub ranking_view_arguments: HandleSpan<syntax_trees::expression::ExpressionHandle>,
-    pub ranking_range: syntax_trees::expression::ExpressionHandle, // Invalid handle when no `in <start>..<end>` bound was written.
     pub service_reach_keyword_source_spans: Vec<source_text::SourceSpan>,
     pub service_reach_is_installation_bound: bool,
     pub service_reaches: HandleSpan<syntax_trees::types::TypeReferenceHandle>,
@@ -47,7 +42,6 @@ type RankedSubjects = (
     HandleSpan<syntax_trees::expression::ExpressionHandle>,
     HandleSpan<Identifier>,
     HandleSpan<syntax_trees::expression::ExpressionHandle>,
-    syntax_trees::expression::ExpressionHandle,
 );
 
 pub(crate) fn parse_machine_clauses<'tokens, 'source>(
@@ -62,7 +56,6 @@ pub(crate) fn parse_machine_clauses<'tokens, 'source>(
     let mut ranking_subjects = HandleSpan::empty();
     let mut ranking_view = HandleSpan::empty();
     let mut ranking_view_arguments = HandleSpan::empty();
-    let mut ranking_range = syntax_trees::expression::ExpressionHandle::invalid();
     let mut service_reach_keyword_source_spans = Vec::new();
     let mut service_reach_is_installation_bound = false;
     let mut service_reaches = EffectRow::default();
@@ -139,13 +132,12 @@ pub(crate) fn parse_machine_clauses<'tokens, 'source>(
                         ));
                     }
                     let by_input = input.take_contextual("by")?;
-                    let ((clause_subjects, clause_view, clause_view_arguments, clause_range), rest) =
+                    let ((clause_subjects, clause_view, clause_view_arguments), rest) =
                         parse_ranked_subjects(syntax_trees, by_input)?;
                     input = rest;
                     ranking_subjects = clause_subjects;
                     ranking_view = clause_view;
                     ranking_view_arguments = clause_view_arguments;
-                    ranking_range = clause_range;
                     continue;
                 }
                 if input.at_retired_ranking_block() {
@@ -153,7 +145,7 @@ pub(crate) fn parse_machine_clauses<'tokens, 'source>(
                         diagnostics::ParseRefusalKind::RetiredSyntax,
                         "the `terminates { decreases ...; }` block form is retired (decision 23): \
                      attach the ranking witness to the guarantee as `terminates by \
-                     <subjects> [-> View] [in <range>]`",
+                     <subjects> [-> View]`",
                     ));
                 }
                 return Err(input.error_here_with_kind(
@@ -168,7 +160,7 @@ pub(crate) fn parse_machine_clauses<'tokens, 'source>(
                     diagnostics::ParseRefusalKind::RetiredSyntax,
                     "a standalone `decreases` clause is retired (decision 23): \
                      attach the ranking witness to the guarantee as `terminates by \
-                     <subjects> [-> View] [in <range>]`",
+                     <subjects> [-> View]`",
                 ));
             }
             Some("increases") => {
@@ -466,7 +458,6 @@ pub(crate) fn parse_machine_clauses<'tokens, 'source>(
             ranking_subjects,
             ranking_view,
             ranking_view_arguments,
-            ranking_range,
             service_reach_keyword_source_spans,
             service_reach_is_installation_bound,
             service_reaches: service_reaches.publish(syntax_trees),
@@ -776,47 +767,15 @@ fn parse_ranked_subjects<'tokens, 'source>(
         }
     }
 
-    let mut ranking_range = syntax_trees::expression::ExpressionHandle::invalid();
     if rest.at_contextual("in") {
-        let range_input = rest.take_contextual("in")?;
-        let (start, after_start) = parse_expression_handle_without_struct_literals_or_membership(
-            syntax_trees,
-            range_input,
-        )?;
-        let end_inclusive = if after_start.at_punctuation(PunctuationKind::DotDotEqual) {
-            true
-        } else if after_start.at_punctuation(PunctuationKind::DotDot) {
-            false
-        } else {
-            return Err(after_start.expected_one_of_here(&["`..`", "`..=`"]));
-        };
-        let after_separator = if end_inclusive {
-            after_start.take_punctuation(PunctuationKind::DotDotEqual, "..=")?
-        } else {
-            after_start.take_punctuation(PunctuationKind::DotDot, "..")?
-        };
-        let (end, next) = parse_expression_handle_without_struct_literals_or_membership(
-            syntax_trees,
-            after_separator,
-        )?;
-        ranking_range =
-            syntax_trees
-                .expressions
-                .insert(ExpressionNode::Range(TableRangeExpression {
-                    start,
-                    end,
-                    end_inclusive,
-                }));
-        rest = next;
+        return Err(rest.error_here_with_kind(
+            diagnostics::ParseRefusalKind::RetiredSyntax,
+            "ranking intervals (`in lo..hi`) are retired: express bounds with `requires`/`ensures` or a private helper",
+        ));
     }
 
     Ok((
-        (
-            ranking_subjects,
-            ranking_view,
-            ranking_view_arguments,
-            ranking_range,
-        ),
+        (ranking_subjects, ranking_view, ranking_view_arguments),
         rest,
     ))
 }

@@ -478,8 +478,8 @@ data Payload [copy] { value: u64; }
 data Word {}
 domain<T> Payload::Tagged<T>;
 machine keep_tagged(payload: Payload in Tagged<Word>) -> Payload in Tagged<Word>
-requires payload in Tagged<Word>
-ensures result in Tagged<Word>
+requires payload in Tagged::<Word>
+ensures result in Tagged::<Word>
 {
     payload
 }

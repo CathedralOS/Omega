@@ -113,7 +113,7 @@ machine accepts_membership(
     stack: @|st|::ExpressionStack,
     depth: u64
 ) -> bool8 {
-    let restricted: bool8 = (stack.goal in |st|::Goal::ProofFact) || (stack.goal in |st|::Goal::NoStructLiteralOrMembership) || (stack.goal in |st|::Goal::ConstInteger);
+    let restricted: bool8 = (stack.goal in |st|::Goal::NoStructLiteralOrMembership) || (stack.goal in |st|::Goal::ConstInteger);
     let frames: @[|st|::Frame] = |dynamic_buffer|::as_slice::<|st|::Frame>(@stack.frames);
     let outcome: bool8 = match {
         restricted && outer_chain(stack, depth) -> false,

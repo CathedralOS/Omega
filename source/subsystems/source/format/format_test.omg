@@ -637,3 +637,14 @@ public machine fmt_block_comments_at_block_boundaries_idempotent(
     let empty_body_expected: @[u8] = "machine f() {\n    /* c */\n}\n";
     require_true(check_format_exact(buffers, empty_body_input, empty_body_expected));
 }
+
+public machine fmt_unified_membership_qualified_types_and_slice_ranges(
+    buffers: @mutable FormatTestBufs
+)
+    satisfies FormatTests::run
+    crashes? Trap
+{
+    let input: @[u8] = "machine check<T>(enabled: bool8, value: u64, limit: u64, items: @[u8]) requires enabled && value in D::<T>, (enabled && true) in D::<8> requires value in D::<8> & E::<T> && !(value in F::<T>) requires T == u64 in D<8> && value in D::<8> || u64 in D<8> == T ensures value >= 0 && value < 10 terminates by value { let cmp: bool8 = value in D < 8 && limit > 0; let a: @[u8] = @items[1..3]; let b: @[u8] = @items[1..=3]; let c: @[u8] = @items[1..]; let d: @[u8] = @items[..3]; let e: @[u8] = @items[..]; }\n";
+    let expected: @[u8] = "machine check<T>(\n    enabled: bool8,\n    value: u64,\n    limit: u64,\n    items: @[u8]\n)\n    requires enabled && value in D::<T>, (enabled && true) in D::<8>\n    requires value in D::<8> & E::<T> && !(value in F::<T>)\n    requires T == u64 in D<8> && value in D::<8> || u64 in D<8> == T\n    ensures value >= 0 && value < 10\n    terminates by value\n{\n    let cmp: bool8 = value in D < 8 && limit > 0;\n    let a: @[u8] = @items[1..3];\n    let b: @[u8] = @items[1..=3];\n    let c: @[u8] = @items[1..];\n    let d: @[u8] = @items[..3];\n    let e: @[u8] = @items[..];\n}\n";
+    require_true(check_format_exact(buffers, input, expected));
+}

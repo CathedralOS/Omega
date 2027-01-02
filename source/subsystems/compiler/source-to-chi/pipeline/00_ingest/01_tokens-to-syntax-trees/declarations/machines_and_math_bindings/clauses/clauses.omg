@@ -42,7 +42,6 @@ public data Issue [copy] {
     case Contract(detail: |requirements|::Issue);
     case NamedRequires;
     case MissingFactTerminator;
-    case MissingFactSeparator;
     case DuplicateTermination;
     case DuplicateSuspend;
     case DuplicateBlock;
@@ -60,7 +59,7 @@ public data Issue [copy] {
     case RetiredDecreases;
     case RetiredIncreases;
     case RetiredRankingBlock;
-    case MissingRangeSeparator(found: u8);
+    case RetiredRankingInterval;
     case Service(issue: |services|::Issue);
     case BoundOnOrdinary;
     case BoundOnBody;
@@ -464,13 +463,6 @@ machine advance_outcome_taken(
                                 result: Result::Invalid {
                                     issue: Issue::NamedRequires,
                                     site: |input|::expected_one_of_here(stream, rest, 0u8).source_span
-                                }
-                            },
-                        |facts|::Result::MissingSeparator { site } ->
-                            OutcomeAdvance::Done {
-                                result: Result::Invalid {
-                                    issue: Issue::MissingFactSeparator,
-                                    site: |input|::expected_one_of_here(stream, site, 0u8).source_span
                                 }
                             },
                         |facts|::Result::MissingTerminator ->
@@ -1077,11 +1069,6 @@ machine scan_without_services(
                                                 issue: Issue::NamedRequires,
                                                 site: |input|::expected_one_of_here(stream, rest, 0u8).source_span
                                             },
-                                        |facts|::Result::MissingSeparator { site } ->
-                                            Result::Invalid {
-                                                issue: Issue::MissingFactSeparator,
-                                                site: |input|::expected_one_of_here(stream, site, 0u8).source_span
-                                            },
                                         |facts|::Result::MissingTerminator ->
                                             Result::Invalid {
                                                 issue: Issue::MissingFactTerminator,
@@ -1282,11 +1269,6 @@ machine scan(
                                                 issue: Issue::NamedRequires,
                                                 site: |input|::expected_one_of_here(stream, rest, 0u8).source_span
                                             },
-                                        |facts|::Result::MissingSeparator { site } ->
-                                            Result::Invalid {
-                                                issue: Issue::MissingFactSeparator,
-                                                site: |input|::expected_one_of_here(stream, site, 0u8).source_span
-                                            },
                                         |facts|::Result::MissingTerminator ->
                                             Result::Invalid {
                                                 issue: Issue::MissingFactTerminator,
@@ -1460,11 +1442,7 @@ machine take_non_service_clause(
                             let start: |input|::ParserCursor = |input|::cursor_advance(stream, after);
                             match |ranking|::parse_ranked_subjects(source, stream, start, item, table, stack) {
                                 |ranking|::Result::Parsed { rest as next_cursor } -> Step::Taken { kind: |syntax|::ClauseKind::TerminatesBy, rest: next_cursor },
-                                |ranking|::Result::MissingSeparator { site } ->
-                                    Step::Invalid {
-                                        issue: Issue::MissingRangeSeparator { found: |input|::cursor_code(stream, site) },
-                                        at: site
-                                    },
+                                |ranking|::Result::RetiredRankingInterval { site } -> Step::Invalid { issue: Issue::RetiredRankingInterval, at: site },
                                 |ranking|::Result::Expected { code, site } -> Step::Expected { code: code, site: site },
                                 |ranking|::Result::Expression { error, site } -> Step::Expression { error: error, site: site },
                                 |ranking|::Result::Incomplete -> Step::Incomplete

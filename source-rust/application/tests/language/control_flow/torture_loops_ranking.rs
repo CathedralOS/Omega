@@ -512,7 +512,7 @@ fn positive_signed_rank_crossing_zero_across_mutual_states() {
     let relay = counter_guarded_state(
         "relay",
         "counter: @mutable u64, current: i64",
-        "requires current > -4i64 && current <= 4i64 terminates by current -> SignedSpan::Rank in -4..=4",
+        "requires current > -4i64 && current <= 4i64 terminates by current -> SignedSpan::Rank",
         None,
         "descend_signed(current - 1i64, counter)",
     );
@@ -520,7 +520,7 @@ fn positive_signed_rank_crossing_zero_across_mutual_states() {
         "machine identity_signed(value: i64) -> i64 requires value >= -4i64 && value <= 4i64 ensures result == value {{ value }}\n\
          measure SignedSpan::Rank(value: i64) -> i64 {{ identity_signed(value) }}\n\
          machine descend_signed(level: i64, visits: @mutable u64)\n\
-         requires level >= -4i64 && level <= 4i64 terminates by level -> SignedSpan::Rank in -4..=4 {{\n\
+         requires level >= -4i64 && level <= 4i64 terminates by level -> SignedSpan::Rank {{\n\
              transition level > -4i64 {{ true -> relay(visits, level), false -> {{}} }}\n\
          {relay}}}"
     );
@@ -692,9 +692,12 @@ machine main() { let _: u64 = unguarded_distance(0u64, 5u64); }
 #[test]
 fn negative_signed_rank_below_declared_floor() {
     let source = r#"
-machine identity_signed(value: i64) -> i64 requires value >= -10i64 && value <= 10i64 ensures result == value { value }
+machine identity_signed(value: i64) -> i64
+requires value >= -2i64 && value <= 5i64
+ensures result == value && result >= 0i64 && result <= 5i64
+{ value }
 measure SignedFloor::Rank(value: i64) -> i64 { identity_signed(value) }
-machine breach_floor(level: i64) -> i64 requires level >= -2i64 && level <= 5i64 terminates by level -> SignedFloor::Rank in 0..=5 {
+machine breach_floor(level: i64) -> i64 requires level >= -2i64 && level <= 5i64 terminates by level -> SignedFloor::Rank {
     transition level > -2i64 { true -> breach_floor(level - 1i64), false -> level }
 }
 machine main() { let _: i64 = breach_floor(3i64); }
@@ -702,15 +705,24 @@ machine main() { let _: i64 = breach_floor(3i64); }
     assert_negative_rejected_cleanly(
         "torture_neg_signed_below_floor",
         source,
-        &[
-            "terminates by",
-            "floor",
-            "range",
-            "bound",
-            "in ",
-            "rank",
-            "prove",
-        ],
+        &["cannot prove ensures", "ensures", "prove"],
+    );
+}
+
+#[test]
+fn negative_retired_ranking_interval_rejected() {
+    let source = r#"
+machine identity_signed(value: i64) -> i64 requires value >= -2i64 && value <= 5i64 ensures result == value { value }
+measure SignedFloor::Rank(value: i64) -> i64 { identity_signed(value) }
+machine breach_floor(level: i64) -> i64 requires level >= -2i64 && level <= 5i64 terminates by level -> SignedFloor::Rank in 0..=5 {
+    transition level > -2i64 { true -> breach_floor(level - 1i64), false -> level }
+}
+machine main() { let _: i64 = breach_floor(3i64); }
+"#;
+    assert_negative_rejected_cleanly(
+        "torture_neg_retired_ranking_interval",
+        source,
+        &["ranking intervals", "retired"],
     );
 }
 
@@ -777,18 +789,18 @@ machine beta_rank(value: u64) -> u64 requires value <= 10 ensures result == 10u6
 measure Alpha::Score(value: u64) -> u64 { alpha_rank(value) }
 measure Beta::Score(value: u64) -> u64 { beta_rank(value) }
 
-machine descend_alpha(cursor: u64, acc: u64) -> u64 requires cursor <= 10 && acc <= 1000 terminates by cursor -> Alpha::Score in 0..=10 {
+machine descend_alpha(cursor: u64, acc: u64) -> u64 requires cursor <= 10 && acc <= 1000 terminates by cursor -> Alpha::Score {
     transition cursor == 0 { true -> acc, false -> descend_alpha_advance(cursor, acc) }
     machine descend_alpha_advance(cursor: u64, acc: u64) -> u64
-    requires cursor <= 10 && acc <= 1000 terminates by cursor -> Alpha::Score in 0..=10 requires cursor != 0 {
+    requires cursor <= 10 && acc <= 1000 terminates by cursor -> Alpha::Score requires cursor != 0 {
         transition acc <= 900 { true -> descend_alpha(cursor - 1, acc + cursor), false -> acc }
     }
 }
 
-machine ascend_beta(cursor: u64, acc: u64) -> u64 requires cursor <= 10 && acc <= 1000 terminates by cursor -> Beta::Score in 0..=10 {
+machine ascend_beta(cursor: u64, acc: u64) -> u64 requires cursor <= 10 && acc <= 1000 terminates by cursor -> Beta::Score {
     transition cursor == 10 { true -> acc, false -> ascend_beta_advance(cursor, acc) }
     machine ascend_beta_advance(cursor: u64, acc: u64) -> u64
-    requires cursor <= 10 && acc <= 1000 terminates by cursor -> Beta::Score in 0..=10 requires cursor != 10 {
+    requires cursor <= 10 && acc <= 1000 terminates by cursor -> Beta::Score requires cursor != 10 {
         transition acc <= 900 { true -> ascend_beta(cursor + 1, acc + cursor), false -> acc }
     }
 }"#;

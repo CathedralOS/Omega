@@ -860,12 +860,11 @@ public machine test_ranking_defaults_follow_the_typed_subject()
     expect(@symbols, @typed, "addr", natural);
     expect(@symbols, @typed, "borrowed", natural);
 
-    let forms: @[u8] = "machine pair(n: u64, m: u64) terminates by (n, m) {} machine explicit(n: u64) terminates by n -> Unknown {} machine comparison(n: u64) terminates by n < 4u64 {} machine bounded(n: u64) terminates by n in 0..=n {}";
+    let forms: @[u8] = "machine pair(n: u64, m: u64) terminates by (n, m) {} machine explicit(n: u64) terminates by n -> Unknown {} machine comparison(n: u64) terminates by n < 4u64 {}";
     type_file(forms, @mutable file, @mutable symbols, @mutable typed);
     expect(@symbols, @typed, "pair", none);
     expect(@symbols, @typed, "explicit", none);
     expect(@symbols, @typed, "comparison", none);
-    expect(@symbols, @typed, "bounded", natural);
 
     |syntax|::parsed_text_release(move file);
     |types|::typed_syntax_side_table_release(move typed);
@@ -1018,7 +1017,7 @@ public machine test_ranking_arguments_and_bounds_reach_template_validation()
     satisfies PrepareSourceBatchTests::run
     crashes? Trap
 {
-    let source: @[u8] = "machine walk<T>(i: u64, limit: u64) terminates by (i, limit) -> Order(limit, i) in i..=limit {}";
+    let source: @[u8] = "machine walk<T>(i: u64, limit: u64) terminates by (i, limit) -> Order(limit, i) {}";
     mutable file: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
     mutable symbols: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
     mutable typed: |types|::TypedSyntaxSideTable = |test_helpers|::open_typed_side_table();
@@ -1036,14 +1035,10 @@ public machine test_ranking_arguments_and_bounds_reach_template_validation()
     let inputs: |types|::RankingExpressionCustody = |types|::ranking_expression_custody_get(@typed, slot);
     |test_helpers|::require_true(inputs.subjects.count == 2);
     |test_helpers|::require_true(inputs.view_arguments.count == 2);
-    |test_helpers|::require_true(inputs.rank_range.arena_index == 7);
     |test_helpers|::require_true(|types|::expr_types_get(@typed, 0) == |types|::TYPE_U64);
     |test_helpers|::require_true(|types|::expr_types_get(@typed, 1) == |types|::TYPE_U64);
     |test_helpers|::require_true(|types|::expr_types_get(@typed, 2) == |types|::TYPE_U64);
     |test_helpers|::require_true(|types|::expr_types_get(@typed, 3) == |types|::TYPE_U64);
-    |test_helpers|::require_true(|types|::expr_types_get(@typed, 4) == |types|::TYPE_U64);
-    |test_helpers|::require_true(|types|::expr_types_get(@typed, 5) == |types|::TYPE_U64);
-    |test_helpers|::require_true(|types|::expr_types_get(@typed, 6) == |types|::TYPE_UNIT);
     |prepare|::prepare_typed_file(@file.roots, @symbols, @mutable typed, @mutable prepared);
     |test_helpers|::require_true(|prepared_table|::is_ok(@prepared));
     mutable updated_entry_1: |types|::RankingExpressionCustody = |types|::ranking_expression_custody_get(@typed, slot);
@@ -1053,12 +1048,6 @@ public machine test_ranking_arguments_and_bounds_reach_template_validation()
     |test_helpers|::require_true(prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_TEMPLATE_INVALID);
     |test_helpers|::require_true(prepared.refusal.related_symbol == walk);
     |types|::ranking_expression_custody_set(@mutable typed, slot, inputs);
-    mutable updated_entry_2: |types|::RankingExpressionCustody = |types|::ranking_expression_custody_get(@typed, slot);
-    updated_entry_2.rank_range.arena_index = 0;
-    |types|::ranking_expression_custody_set(@mutable typed, slot, updated_entry_2);
-    |prepare|::prepare_typed_file(@file.roots, @symbols, @mutable typed, @mutable prepared);
-    |test_helpers|::require_true(prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_TEMPLATE_INVALID);
-    |test_helpers|::require_true(prepared.refusal.related_symbol == walk);
     mutable h_row: |relocation|::PageHandle = |expressions|::expr_expression_handles_get(@file.roots.tables.expressions, 2);
     h_row.generation = 2;
     |expressions|::expr_expression_handles_set(@mutable file.roots.tables.expressions, 2, h_row);

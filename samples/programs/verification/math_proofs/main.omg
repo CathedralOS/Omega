@@ -50,8 +50,8 @@ machine sum_of_bounded(
     left: u64,
     right: u64
 )
-    requires left in 1..=10, right in 1..=10
-    ensures left + right in 2..=20 {
+    requires left >= 1 && left <= 10, right >= 1 && right <= 10
+    ensures left + right >= 2 && left + right <= 20 {
 }
 
 // ---------------------------------------------------------------------------
@@ -84,8 +84,8 @@ machine add_commutative(
 machine square_bounded(
     left: u64
 )
-    requires left in 0..=10
-    ensures left * left in 0..=100 {
+    requires left <= 10
+    ensures left * left <= 100 {
 }
 
 // ---------------------------------------------------------------------------
@@ -118,7 +118,7 @@ machine multiply_distributes(
 machine remainder_bounded(
     left: u64
 )
-    ensures left % 2 in 0..=1 {
+    ensures left % 2 <= 1 {
 }
 
 // Proof views: Bag (multiset) equality carried from requires to ensures.

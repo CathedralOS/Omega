@@ -288,9 +288,6 @@ public data RankingComponent [copy] {
     rank_path: FieldPath;
     rank_index_local: u32;
     rank_measure_symbol: u32;
-    rank_has_range: bool8;
-    rank_range_min: i64;
-    rank_range_max: i64;
     rank_upper_local: u32;
     rank_upper_path: FieldPath;
     rank_upper_is_length: bool8;

@@ -153,9 +153,7 @@ public machine test_plain_interface_gate_custody_and_symbol_rebinding()
         witness_subject_count: 0u64,
         custody_subject_count: 0u64,
         witness_view_argument_count: 0u64,
-        custody_view_argument_count: 0u64,
-        witness_has_rank_range: false,
-        custody_has_rank_range: false
+        custody_view_argument_count: 0u64
     }));
     assert_true(|template_copy_validation|::ranking_witness_custody_matches(|template_copy_validation|::RankingCustodyCheck {
         has_witness: true,
@@ -163,9 +161,7 @@ public machine test_plain_interface_gate_custody_and_symbol_rebinding()
         witness_subject_count: 2u64,
         custody_subject_count: 2u64,
         witness_view_argument_count: 1u64,
-        custody_view_argument_count: 1u64,
-        witness_has_rank_range: true,
-        custody_has_rank_range: true
+        custody_view_argument_count: 1u64
     }));
     assert_true(!|template_copy_validation|::ranking_witness_custody_matches(|template_copy_validation|::RankingCustodyCheck {
         has_witness: true,
@@ -173,9 +169,7 @@ public machine test_plain_interface_gate_custody_and_symbol_rebinding()
         witness_subject_count: 1u64,
         custody_subject_count: 0u64,
         witness_view_argument_count: 0u64,
-        custody_view_argument_count: 0u64,
-        witness_has_rank_range: false,
-        custody_has_rank_range: false
+        custody_view_argument_count: 0u64
     }));
 
     let rebindings: [|template_copy_validation|::SymbolRebindingPair; 3] = [

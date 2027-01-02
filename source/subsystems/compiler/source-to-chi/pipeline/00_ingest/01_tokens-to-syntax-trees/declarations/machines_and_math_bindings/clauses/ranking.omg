@@ -19,7 +19,7 @@ public data Result [copy] {
     case Parsed(rest: |input|::ParserCursor);
     case Expected(code: u8, site: |input|::ParserCursor);
     case Expression(error: |expr_state|::ExpressionError, site: |input|::ParserCursor);
-    case MissingSeparator(site: |input|::ParserCursor);
+    case RetiredRankingInterval(site: |input|::ParserCursor);
     case Incomplete;
 }
 
@@ -93,7 +93,6 @@ public machine parse_ranked_subjects(
     let generation: u32 = item.path.start.generation;
     item.ranking_view = |spans|::PageHandleSpan { .. };
     item.ranking_view_arguments = |spans|::PageHandleSpan { .. };
-    item.ranking_range = |spans|::PageHandle { .. };
     let kind: |lists|::ListKind = match tuple {
         true -> |lists|::ListKind::Tuple,
         false -> |lists|::ListKind::Subject
@@ -103,7 +102,13 @@ public machine parse_ranked_subjects(
         Result::Parsed { rest } -> {
             let view: Result = take_view(source, stream, rest, item, table, stack);
             match view {
-                Result::Parsed { rest as after_view } -> take_range(source, stream, after_view, item, table, stack),
+                Result::Parsed { rest as after_view } -> {
+                    let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, (after_view.pos as u64)));
+                    match |input|::cursor_code(stream, after_view) == |tokens|::KIND_IDENTIFIER && |keywords|::lexeme_equals(word, "in") {
+                        true -> Result::RetiredRankingInterval { site: after_view },
+                        false -> view
+                    }
+                },
                 _ -> view
             }
         },
@@ -159,94 +164,6 @@ machine expression_list(
         |lists|::Result::Expected { code, site } -> Result::Expected { code: code, site: site },
         |lists|::Result::Expression { error, site } -> Result::Expression { error: error, site: site },
         |lists|::Result::Incomplete -> Result::Incomplete
-    };
-    outcome
-}
-
-machine take_range(
-    source: @[u8],
-    stream: @|tokens|::CompactTokenStream,
-    cursor: |input|::ParserCursor,
-    item: @mutable |syntax|::Machine,
-    table: @mutable |trees|::SyntaxTreeTables,
-    stack: @mutable |references|::Stack
-) -> Result {
-    let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, (cursor.pos as u64)));
-    let generation: u32 = item.path.start.generation;
-    let outcome: Result = match |keywords|::lexeme_equals(word, "in") {
-        false -> Result::Parsed { rest: cursor },
-        true -> {
-            let first: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
-            mutable bounds: |values|::TableRangeExpression;
-            let parsed: Result = parse_bounds(source, stream, first, generation, table, stack, @mutable bounds);
-            match parsed {
-                Result::Parsed { rest } -> {
-                    let node: |values|::ExpressionNode = |values|::ExpressionNode::Range { expression: bounds };
-                    item.ranking_range = |values|::insert(@mutable table.expressions, generation, |spans|::SyntaxSourceSpan { .. }, node);
-                    match item.ranking_range.arena_index != 0 {
-                        false -> Result::Incomplete,
-                        true -> Result::Parsed { rest: rest }
-                    }
-                },
-                _ -> parsed
-            }
-        }
-    };
-    outcome
-}
-
-// A ranking stores a range node. A proof fact uses both endpoints to
-// build comparisons against its subject. The bounds have one grammar.
-public machine parse_bounds(
-    source: @[u8],
-    stream: @|tokens|::CompactTokenStream,
-    first: |input|::ParserCursor,
-    generation: u32,
-    table: @mutable |trees|::SyntaxTreeTables,
-    stack: @mutable |references|::Stack,
-    bounds: @mutable |values|::TableRangeExpression
-) -> Result {
-    let outcome: Result = match |references|::parse_expression_handle_with_stack(
-            source,
-            stream,
-            first,
-            generation,
-            |expr_state|::Goal::NoStructLiteralOrMembership,
-            table,
-            stack
-        ) {
-        |expr_state|::ExpressionResult::Incomplete -> Result::Incomplete,
-        |expr_state|::ExpressionResult::Expected { code, site } -> Result::Expected { code: code, site: site },
-        |expr_state|::ExpressionResult::Refused { error, site } -> Result::Expression { error: error, site: site },
-        |expr_state|::ExpressionResult::Parsed { handle as start, rest as separator } -> {
-            let punctuation: u8 = |input|::cursor_code(stream, separator);
-            let inclusive: bool8 = punctuation == |tokens|::PUNCT_BASE + |punct|::PUNCT_DOT_DOT_EQUAL;
-            match inclusive || punctuation == |tokens|::PUNCT_BASE + |punct|::PUNCT_DOT_DOT {
-                false -> Result::MissingSeparator { site: separator },
-                true -> {
-                    let last: |input|::ParserCursor = |input|::cursor_advance(stream, separator);
-                    match |references|::parse_expression_handle_with_stack(
-                            source,
-                            stream,
-                            last,
-                            generation,
-                            |expr_state|::Goal::NoStructLiteralOrMembership,
-                            table,
-                            stack
-                        ) {
-                        |expr_state|::ExpressionResult::Incomplete -> Result::Incomplete,
-                        |expr_state|::ExpressionResult::Expected { code, site } -> Result::Expected { code: code, site: site },
-                        |expr_state|::ExpressionResult::Refused { error, site } -> Result::Expression { error: error, site: site },
-                        |expr_state|::ExpressionResult::Parsed { handle as end, rest } -> {
-                            bounds.start = start;
-                            bounds.end = end;
-                            bounds.end_inclusive = inclusive;
-                            Result::Parsed { rest: rest }
-                        }
-                    }
-                }
-            }
-        }
     };
     outcome
 }

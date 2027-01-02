@@ -290,7 +290,7 @@ fn parses_machine_termination_argumented_view() {
 
 #[test]
 fn ranking_lists_keep_nested_calls_in_source_order() {
-    let source = "machine walk() terminates by (index, size(first, second)) -> Order::IncreasingTo(limit, distance(lower, upper)) in 0..=limit {}";
+    let source = "machine walk() terminates by (index, size(first, second)) -> Order::IncreasingTo(limit, distance(lower, upper)) {}";
     let parsed = crate::tests::parse_source(source);
     let machine = crate::tests::root_machine(&parsed, "walk");
     let spelling = |handle| {
@@ -313,6 +313,19 @@ fn ranking_lists_keep_nested_calls_in_source_order() {
     assert_eq!(spelling(*size), "size(first, second)");
     assert_eq!(spelling(*limit), "limit");
     assert_eq!(spelling(*distance), "distance(lower, upper)");
+
+    for retired in [
+        "machine walk(remaining: u64) terminates by remaining in 0..10 {}",
+        "machine walk(remaining: u64) terminates by remaining in 0..=10 {}",
+        "machine walk(index: u64, limit: u64) terminates by (index, limit) -> Nat::BoundedDistance in 0..=limit {}",
+    ] {
+        let error = crate::tests::parse_error(retired);
+        assert_eq!(
+            error.kind,
+            crate::ParseRefusalKind::RetiredSyntax,
+            "{retired}: {error:?}"
+        );
+    }
 }
 
 #[test]

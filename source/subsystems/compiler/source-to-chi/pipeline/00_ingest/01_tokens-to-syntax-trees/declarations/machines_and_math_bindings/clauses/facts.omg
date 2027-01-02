@@ -1,17 +1,13 @@
 // contracts/facts.rs::parse_fact_list. The enclosing declaration owns
 // the terminator. Use the same boundary for lookahead and consumption.
-use clauses/ranking.omg;
 use {stage01_declarations}/item_dispatch.omg as items;
 use {stage01_data_and_domain_declarations}/domain_and_import_rules.omg as rules;
-use {compiler_foundation}/numerics/arithmetic.omg;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
-use {source_parser_expressions}/operators/operators.omg;
 use {syntax_trees_text}/expressions/values.omg;
 use {source_parser_token_input}/token_input.omg as input;
 use {source_parser_expressions}/parse/state.omg as expr_state;
 use {stage01_types_and_cast_entries}/references.omg;
 use {psi_tokens}/compact.omg as tokens;
-use {psi_tokens}/structural.omg;
 use {psi_tokens}/keywords.omg;
 use {psi_tokens}/punctuation.omg as punct;
 use {psi_tokens}/token_stream.omg as text;
@@ -30,7 +26,6 @@ public data Result [copy] {
     case Expression(site: |input|::ParserCursor, error: |expr_state|::ExpressionError);
     case NamedRequires;
     case MissingTerminator;
-    case MissingSeparator(site: |input|::ParserCursor);
     case Incomplete;
 }
 
@@ -1083,74 +1078,6 @@ machine parse_outcome_group_rows_checked(
     outcome
 }
 
-// expressions/proof_facts.rs. An authored logical operator owns its
-// operands. A synthetic connector has no operator span, so leave that
-// chain for the standalone fact grammar.
-const FACT_LEFT_PAREN: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_LEFT_PAREN;
-const FACT_RIGHT_PAREN: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_RIGHT_PAREN;
-const FACT_LEFT_BRACKET: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_LEFT_BRACKET;
-const FACT_RIGHT_BRACKET: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_RIGHT_BRACKET;
-const FACT_LEFT_BRACE: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_LEFT_BRACE;
-const FACT_RIGHT_BRACE: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_RIGHT_BRACE;
-const FACT_SEMICOLON: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_SEMICOLON;
-const FACT_COMMA: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_COMMA;
-const FACT_AND_AND: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_AND_AND;
-const FACT_PIPE_PIPE: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_PIPE_PIPE;
-const FACT_KW_MATCH: u8 = |tokens|::KEYWORD_BASE + |keywords|::KW_MATCH;
-
-machine may_have_top_level_logical_operator(
-    stream: @|tokens|::CompactTokenStream,
-    cursor: |input|::ParserCursor
-) -> bool8 {
-    let stream_length: u64 = match stream.token_len <= |tokens|::stream_kinds_len(stream) {
-        true -> stream.token_len,
-        false -> |tokens|::stream_kinds_len(stream)
-    };
-    let limit: u64 = match cursor.end <= stream_length {
-        true -> (cursor.end as u64),
-        false -> stream_length
-    };
-    let kinds_view: @[u8] = |tokens|::stream_kinds_range(stream, 0u64, limit);
-    let structure: @[|structural|::StructuralWord] = |tokens|::stream_structure(stream);
-    transition cursor.pos < limit && (cursor.pos as u64) <= kinds_view.length {
-        true -> scan(kinds_view, structure, cursor.pos as u64, 0u64),
-        false -> false
-    }
-
-    machine scan(
-        kinds: @[u8],
-        words: @[|structural|::StructuralWord],
-        index: u64,
-        group_depth: u64
-    ) -> bool8
-        requires index <= kinds.length, group_depth <= index
-        terminates by kinds.length - index
-    {
-        let event: |structural|::Event = |structural|::next_event(words, index, kinds.length);
-        let position: u64 = event.position;
-        let outcome: bool8 = match position >= index && position < kinds.length {
-            false -> false,
-            true -> {
-                let code: u8 = kinds[position];
-                let next: u64 = position + 1u64;
-                match {
-                    code == FACT_LEFT_PAREN || code == FACT_LEFT_BRACKET -> scan(kinds, words, next, group_depth + 1u64),
-                    code == FACT_RIGHT_PAREN || code == FACT_RIGHT_BRACKET ->
-                        match group_depth > 0u64 {
-                            true -> scan(kinds, words, next, group_depth - 1u64),
-                            false -> false
-                        },
-                    group_depth != 0u64 -> scan(kinds, words, next, group_depth),
-                    code == FACT_AND_AND || code == FACT_PIPE_PIPE || code == FACT_KW_MATCH -> true,
-                    code == FACT_LEFT_BRACE || code == FACT_RIGHT_BRACE || code == FACT_SEMICOLON || code == FACT_COMMA -> false,
-                    _ -> scan(kinds, words, next, 0u64)
-                }
-            }
-        };
-        outcome
-    }
-}
-
 machine subject(
     logical_subject: bool8,
     source: @[u8],
@@ -1160,63 +1087,45 @@ machine subject(
     table: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |references|::Stack
 ) -> |expr_state|::ExpressionResult {
-    let outcome: |expr_state|::ExpressionResult = match !may_have_top_level_logical_operator(stream, cursor) {
-        true ->
-            |references|::parse_expression_handle_with_stack(
-                source,
-                stream,
-                cursor,
-                generation,
-                |expr_state|::Goal::ProofFact { logical: logical_subject },
-                table,
-                stack
-            ),
-        false -> {
-            let before: |trees|::OperandCheckpoint = |trees|::operand_checkpoint(table);
-            let trial: |expr_state|::ExpressionResult = |references|::parse_expression_handle_with_stack(
-                source,
-                stream,
-                cursor,
-                generation,
-                |expr_state|::Goal::NoStructLiteral { logical: logical_subject },
-                table,
-                stack
-            );
-            let logical: bool8 = match trial {
-                |expr_state|::ExpressionResult::Parsed { handle,.. } -> authored_logical(@table.expressions, handle.arena_index as u64),
-                _ -> false
-            };
-            match logical {
-                true -> trial,
-                false -> {
-                    |trees|::rewind_operand(table, before);
-                    |references|::parse_expression_handle_with_stack(
-                        source,
-                        stream,
-                        cursor,
-                        generation,
-                        |expr_state|::Goal::ProofFact { logical: logical_subject },
-                        table,
-                        stack
-                    )
-                }
-            }
-        }
-    };
-    outcome
+    |references|::parse_expression_handle_with_stack(
+        source,
+        stream,
+        cursor,
+        generation,
+        |expr_state|::Goal::ProofFact { logical: logical_subject },
+        table,
+        stack
+    )
 }
 
-machine authored_logical(
+machine handle_is_valid(
     table: @|values|::ExpressionTable,
-    index: u64
+    handle: |spans|::PageHandle
 ) -> bool8 {
-    let outcome: bool8 = match index > 0 && index <= table.nodes.length && index <= table.spans.length {
-        false -> false,
-        true -> {
-            let span: |spans|::SyntaxSpan = |values|::expr_spans_get(table, index - 1).span;
-            match |values|::expr_nodes_get(table, index - 1) {
-                |values|::ExpressionNode::Binary { expression } ->
-                    span.start < span.end && ((expression.operator in |values|::BinaryOperator::And) || (expression.operator in |values|::BinaryOperator::Or)),
+    handle.arena_index > 0u32 && (handle.arena_index as u64) <= table.nodes.length && (handle.arena_index as u64) <= table.spans.length
+}
+
+machine same_handle(
+    left: |spans|::PageHandle,
+    right: |spans|::PageHandle
+) -> bool8 {
+    left.arena_index == right.arena_index && left.generation == right.generation
+}
+
+machine membership_leaf_matches(
+    table: @|values|::ExpressionTable,
+    handle: |spans|::PageHandle,
+    expected_subject: |spans|::PageHandle
+) -> bool8 {
+    let outcome: bool8 = match !handle_is_valid(table, handle) {
+        true -> false,
+        false -> {
+            let index: u64 = (handle.arena_index - 1u32) as u64;
+            match |values|::expr_nodes_get(table, index) {
+                |values|::ExpressionNode::Membership { slot } -> {
+                    let membership: |values|::TableMembershipExpression = |values|::expr_membership_expressions_get(table, slot as u64);
+                    same_handle(membership.value, expected_subject)
+                },
                 _ -> false
             }
         }
@@ -1224,102 +1133,156 @@ machine authored_logical(
     outcome
 }
 
-data Shape [copy] {
-    case Range;
-    case Domains(alternatives: bool8);
-    case Expected(site: |input|::ParserCursor, code: u8);
-}
-
-// contracts/facts.rs::fact_membership. A qualified path may be the
-// lower bound of a range. Skip complete argument lists without
-// allocating paths or recording a file qualifier during lookahead.
-machine classify(
-    owner: FactOwner,
-    source: @[u8],
-    stream: @|tokens|::CompactTokenStream,
-    cursor: |input|::ParserCursor,
-    generation: u32,
-    member: bool8,
-    alternatives: bool8,
+machine count_membership_chain(
+    table: @|values|::ExpressionTable,
+    handle: |spans|::PageHandle,
+    expected_subject: |spans|::PageHandle,
+    count: u64,
     remaining: u64
-) -> Shape
+) -> u64
     terminates by remaining
 {
-    let code: u8 = |input|::cursor_code(stream, cursor);
-    let outcome: Shape = match {
-        remaining == 0 -> Shape::Range,
-        member && code == |input|::PUNCT_PIPE -> Shape::Expected { code: |tokens|::KIND_IDENTIFIER, site: cursor },
-        !member && !|tokens|::compact_is_identifier_for_parser(code) && code != |input|::PUNCT_PIPE -> Shape::Range,
-        _ -> {
-            match |input|::take_optional_file_qualifier(stream, cursor, generation) {
-                |input|::FileQualifierResult::Expected { site, code as expected } -> Shape::Expected { site: site, code: expected },
-                |input|::FileQualifierResult::Taken { rest as name,.. } -> {
-                    match |input|::take_identifier(stream, name, generation) {
-                        |input|::IdentifierResult::Refused { .. } -> Shape::Expected { site: name, code: |tokens|::KIND_IDENTIFIER },
-                        |input|::IdentifierResult::Taken { rest,.. } -> {
-                            match suffix(stream, rest) {
-                                Suffix::Member { at } -> classify(owner, source, stream, at, generation, true, alternatives, remaining - 1),
-                                Suffix::Connector { at, pipe } -> classify(owner, source, stream, at, generation, false, alternatives || pipe, remaining - 1),
-                                Suffix::Unclosed -> Shape::Domains { alternatives: alternatives },
-                                Suffix::End { at } -> {
-                                    match is_separator(stream, at) || boundary_at(owner, source, stream, at) {
-                                        true -> Shape::Domains { alternatives: alternatives },
-                                        false -> Shape::Range
+    let outcome: u64 = match remaining == 0u64 || count >= 4294967295u64 || !handle_is_valid(table, handle) {
+        true -> 0u64,
+        false -> {
+            let index: u64 = (handle.arena_index - 1u32) as u64;
+            match |values|::expr_nodes_get(table, index) {
+                |values|::ExpressionNode::Membership { slot } -> {
+                    let membership: |values|::TableMembershipExpression = |values|::expr_membership_expressions_get(table, slot as u64);
+                    match same_handle(membership.value, expected_subject) {
+                        true -> count + 1u64,
+                        false -> 0u64
+                    }
+                },
+                |values|::ExpressionNode::Binary { expression } -> {
+                    let span: |spans|::SyntaxSpan = |values|::expr_spans_get(table, index).span;
+                    match (expression.operator in |values|::BinaryOperator::And) && span.start == span.end && membership_leaf_matches(
+                            table,
+                            expression.right,
+                            expected_subject
+                        ) {
+                        true -> count_membership_chain(table, expression.left, expected_subject, count + 1u64, remaining - 1u64),
+                        false -> 0u64
+                    }
+                },
+                _ -> 0u64
+            }
+        }
+    };
+    outcome
+}
+
+machine lift_membership_count(
+    table: @|values|::ExpressionTable,
+    handle: |spans|::PageHandle,
+    fact_end: u32
+) -> u64 {
+    let outcome: u64 = match !handle_is_valid(table, handle) {
+        true -> 0u64,
+        false -> {
+            let index: u64 = (handle.arena_index - 1u32) as u64;
+            match |values|::expr_nodes_get(table, index) {
+                |values|::ExpressionNode::Membership { .. } ->
+                    match |values|::expr_spans_get(table, index).span.end == fact_end {
+                        true -> 1u64,
+                        false -> 0u64
+                    },
+                |values|::ExpressionNode::Binary { expression } -> {
+                    let span: |spans|::SyntaxSpan = |values|::expr_spans_get(table, index).span;
+                    match (expression.operator in |values|::BinaryOperator::And) && span.start == span.end && handle_is_valid(table, expression.right) {
+                        false -> 0u64,
+                        true -> {
+                            let right_index: u64 = (expression.right.arena_index - 1u32) as u64;
+                            match |values|::expr_nodes_get(table, right_index) {
+                                |values|::ExpressionNode::Membership { slot } -> {
+                                    let rightmost: |values|::TableMembershipExpression = |values|::expr_membership_expressions_get(table, slot as u64);
+                                    match |values|::expr_spans_get(table, right_index).span.end == fact_end {
+                                        true -> count_membership_chain(table, expression.left, rightmost.value, 1u64, table.nodes.length),
+                                        false -> 0u64
                                     }
-                                }
+                                },
+                                _ -> 0u64
                             }
                         }
                     }
-                }
+                },
+                _ -> 0u64
             }
         }
     };
     outcome
 }
 
-data Suffix [copy] {
-    case Member(at: |input|::ParserCursor);
-    case Connector(at: |input|::ParserCursor, pipe: bool8);
-    case End(at: |input|::ParserCursor);
-    case Unclosed;
-}
-
-machine suffix(
-    stream: @|tokens|::CompactTokenStream,
-    rest: |input|::ParserCursor
-) -> Suffix {
-    let arguments: |input|::ParserCursor = match |input|::cursor_code(stream, rest) == |input|::PUNCT_COLON_COLON {
-        true -> |input|::cursor_advance(stream, rest),
-        false -> rest
-    };
-    let outcome: Suffix = match |input|::at_path_member(stream, rest) {
-        true -> Suffix::Member { at: arguments },
+machine write_membership_chain(
+    table: @|values|::ExpressionTable,
+    handle: |spans|::PageHandle,
+    page: @mutable |syntax|::ClausePage,
+    write_index: u64,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    let outcome: bool8 = match remaining == 0u64 || !handle_is_valid(table, handle) || write_index >= page.facts.length {
+        true -> false,
         false -> {
-            match |input|::cursor_code(stream, arguments) == |tokens|::PUNCT_BASE + |punct|::PUNCT_LESS {
-                false -> connector(stream, arguments),
-                true -> {
-                    match |input|::after_static_argument_list_with_brace_mode(stream, arguments, false) {
-                        |input|::StaticArgumentEnd::Unclosed -> Suffix::Unclosed,
-                        |input|::StaticArgumentEnd::Closed { rest as next,.. } -> connector(stream, next)
+            let index: u64 = (handle.arena_index - 1u32) as u64;
+            match |values|::expr_nodes_get(table, index) {
+                |values|::ExpressionNode::Membership { slot } -> {
+                    |syntax|::clause_facts_set(
+                        page,
+                        write_index,
+                        |syntax|::ProofFact::Membership {
+                            test: |values|::expr_membership_expressions_get(table, slot as u64)
+                        }
+                    );
+                    true
+                },
+                |values|::ExpressionNode::Binary { expression } -> {
+                    match write_index > 0u64 && handle_is_valid(table, expression.right) {
+                        false -> false,
+                        true -> {
+                            let right_index: u64 = (expression.right.arena_index - 1u32) as u64;
+                            match |values|::expr_nodes_get(table, right_index) {
+                                |values|::ExpressionNode::Membership { slot } -> {
+                                    |syntax|::clause_facts_set(
+                                        page,
+                                        write_index,
+                                        |syntax|::ProofFact::Membership {
+                                            test: |values|::expr_membership_expressions_get(table, slot as u64)
+                                        }
+                                    );
+                                    write_membership_chain(table, expression.left, page, write_index - 1u64, remaining - 1u64)
+                                },
+                                _ -> false
+                            }
+                        }
                     }
-                }
+                },
+                _ -> false
             }
         }
     };
     outcome
 }
 
-machine connector(
-    stream: @|tokens|::CompactTokenStream,
-    next: |input|::ParserCursor
-) -> Suffix {
-    let delimiter: u8 = |input|::cursor_code(stream, next);
-    let outcome: Suffix = match delimiter == |input|::PUNCT_PIPE || delimiter == |tokens|::PUNCT_BASE + |punct|::PUNCT_AMPERSAND {
-        true -> Suffix::Connector {
-                at: |input|::cursor_advance(stream, next),
-                pipe: delimiter == |input|::PUNCT_PIPE
-            },
-        false -> Suffix::End { at: next }
+machine emit_membership_chain(
+    table: @|values|::ExpressionTable,
+    handle: |spans|::PageHandle,
+    page: @mutable |syntax|::ClausePage,
+    rest: |input|::ParserCursor,
+    count: u64
+) -> Result {
+    let slot: u64 = page.fact_count as u64;
+    let outcome: Result = match count > 0u64 && count <= 4294967295u64 && slot <= 4294967295u64 - count && slot + count <= page.facts.length {
+        false -> Result::Incomplete,
+        true ->
+            match write_membership_chain(table, handle, page, slot + count - 1u64, count) {
+                true -> {
+                    page.fact_count = (slot + count) as u32;
+                    Result::Parsed { rest: rest }
+                },
+                false -> Result::Incomplete
+            }
     };
     outcome
 }
@@ -1337,92 +1300,6 @@ machine append(
             page.fact_count = slot + 1u32;
             Result::Parsed { rest: rest }
         }
-    };
-    outcome
-}
-
-machine domains(
-    source: @[u8],
-    stream: @|tokens|::CompactTokenStream,
-    separator: |input|::ParserCursor,
-    value: |spans|::PageHandle,
-    alternatives: bool8,
-    page: @mutable |syntax|::ClausePage,
-    table: @mutable |trees|::SyntaxTreeTables,
-    stack: @mutable |references|::Stack,
-    remaining: u64
-) -> Result
-    terminates by remaining
-{
-    let outcome: Result = match remaining == 0 {
-        true -> Result::Incomplete,
-        false -> {
-            match |references|::parse_proof_membership_with_stack(source, stream, separator, value, alternatives, table, stack) {
-                |references|::ProofMember::Expression { result } -> {
-                    match result {
-                        |expr_state|::ExpressionResult::Incomplete -> Result::Incomplete,
-                        |expr_state|::ExpressionResult::Expected { code, site } -> Result::Expected { code: code, site: site },
-                        |expr_state|::ExpressionResult::Refused { error, site } -> Result::Expression { error: error, site: site },
-                        |expr_state|::ExpressionResult::Parsed { handle, rest } -> append(page, |syntax|::ProofFact::Expression { value: handle }, rest)
-                    }
-                },
-                |references|::ProofMember::Conjunct { test, rest } -> {
-                    let added: Result = append(page, |syntax|::ProofFact::Membership { test: test }, rest);
-                    match (added in Result::Parsed) && |input|::cursor_code(stream, rest) == |tokens|::PUNCT_BASE + |punct|::PUNCT_AMPERSAND {
-                        true -> domains(source, stream, rest, value, false, page, table, stack, remaining - 1),
-                        false -> added
-                    }
-                }
-            }
-        }
-    };
-    outcome
-}
-
-// Both comparisons refer to the same subject. Neither comparison
-// introduces a second evaluation of a call or a borrowed expression.
-machine range_fact(
-    source: @[u8],
-    stream: @|tokens|::CompactTokenStream,
-    first: |input|::ParserCursor,
-    value: |spans|::PageHandle,
-    page: @mutable |syntax|::ClausePage,
-    table: @mutable |trees|::SyntaxTreeTables,
-    stack: @mutable |references|::Stack
-) -> Result {
-    mutable bounds: |values|::TableRangeExpression;
-    let outcome: Result = match |ranking|::parse_bounds(source, stream, first, value.generation, table, stack, @mutable bounds) {
-        |ranking|::Result::Incomplete -> Result::Incomplete,
-        |ranking|::Result::MissingSeparator { site } -> Result::MissingSeparator { site: site },
-        |ranking|::Result::Expected { code, site } -> Result::Expected { code: code, site: site },
-        |ranking|::Result::Expression { error, site } -> Result::Expression { error: error, site: site },
-        |ranking|::Result::Parsed { rest } -> {
-            let operation: |values|::BinaryOperator = match bounds.end_inclusive {
-                true -> |values|::BinaryOperator::LessOrEqual,
-                false -> |values|::BinaryOperator::Less
-            };
-            let lower: |spans|::PageHandle = binary(@mutable table.expressions, value, |values|::BinaryOperator::GreaterOrEqual, bounds.start);
-            let upper: |spans|::PageHandle = binary(@mutable table.expressions, value, operation, bounds.end);
-            let root: |spans|::PageHandle = binary(@mutable table.expressions, lower, |values|::BinaryOperator::And, upper);
-            match root.arena_index == 0 {
-                true -> Result::Incomplete,
-                false -> append(page, |syntax|::ProofFact::Expression { value: root }, rest)
-            }
-        }
-    };
-    outcome
-}
-
-machine binary(
-    table: @mutable |values|::ExpressionTable,
-    left: |spans|::PageHandle,
-    operator: |values|::BinaryOperator,
-    right: |spans|::PageHandle
-) -> |spans|::PageHandle {
-    let infix: |operators|::Infix = |operators|::Infix { operator: operator, policy: |arithmetic|::ARITH_EXACT, .. };
-    let outcome: |spans|::PageHandle = match left.arena_index == 0 || right.arena_index == 0 {
-        true -> |spans|::PageHandle { .. },
-        false -> |values|::insert(table, left.generation, |spans|::SyntaxSourceSpan { .. }, |operators|::binary_node(left, infix, right))
     };
     outcome
 }
@@ -1472,21 +1349,25 @@ machine parse_fact(
     table: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |references|::Stack
 ) -> Result {
-    let capacity: u64 = page.facts.length;
     let outcome: Result = match subject((owner in FactOwner::DefaultDomain) || (owner in FactOwner::Domain), source, stream, cursor, generation, table, stack) {
         |expr_state|::ExpressionResult::Refused { error, site } -> Result::Expression { error: error, site: site },
         |expr_state|::ExpressionResult::Expected { code, site } -> Result::Expected { code: code, site: site },
         |expr_state|::ExpressionResult::Incomplete -> Result::Incomplete,
         |expr_state|::ExpressionResult::Parsed { handle, rest } -> {
-            let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, (rest.pos as u64)));
-            match |keywords|::lexeme_equals(word, "in") {
-                false -> expression_fact(owner, source, stream, rest, handle, page, @mutable table.expressions),
-                true -> {
-                    let start: |input|::ParserCursor = |input|::cursor_advance(stream, rest);
-                    match classify(owner, source, stream, start, generation, false, false, |tokens|::COMPACT_MAX_TOKENS) {
-                        Shape::Expected { code, site } -> Result::Expected { code: code, site: site },
-                        Shape::Range -> range_fact(source, stream, start, handle, page, table, stack),
-                        Shape::Domains { alternatives } -> domains(source, stream, rest, handle, alternatives, page, table, stack, capacity)
+            let has_trailing_predicate: bool8 = |tokens|::compact_is_identifier_for_parser(|input|::cursor_code(stream, rest)) && !boundary_at(
+                owner,
+                source,
+                stream,
+                rest
+            );
+            match has_trailing_predicate {
+                true -> expression_fact(owner, source, stream, rest, handle, page, @mutable table.expressions),
+                false -> {
+                    let fact_end: u32 = |input|::cursor_source_span_until(stream, cursor, rest).end as u32;
+                    let lifted_count: u64 = lift_membership_count(@table.expressions, handle, fact_end);
+                    match lifted_count > 0u64 {
+                        true -> emit_membership_chain(@table.expressions, handle, page, rest, lifted_count),
+                        false -> append(page, |syntax|::ProofFact::Expression { value: handle }, rest)
                     }
                 }
             }

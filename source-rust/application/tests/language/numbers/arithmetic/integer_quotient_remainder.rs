@@ -53,16 +53,20 @@ machine main() {}
 #[test]
 fn bounded_remainder_proves_ranges_only_with_sufficient_dividend_bounds() {
     for (carrier, contract, expected) in [
-        ("u64", "ensures value % 2 in 0..=1", true),
-        ("u64", "ensures value % 3 in 0..=1", false),
+        ("u64", "ensures value % 2 >= 0 && value % 2 <= 1", true),
+        ("u64", "ensures value % 3 >= 0 && value % 3 <= 1", false),
         ("u64", "ensures value % 2u64 < 2u64", true),
         ("u64", "ensures value % 2u64 < 1u64", false),
         (
             "i64",
-            "requires value >= 0i64 ensures value % 2i64 in 0i64..=1i64",
+            "requires value >= 0i64 ensures value % 2i64 >= 0i64 && value % 2i64 <= 1i64",
             true,
         ),
-        ("i64", "ensures value % 2i64 in 0i64..=1i64", false),
+        (
+            "i64",
+            "ensures value % 2i64 >= 0i64 && value % 2i64 <= 1i64",
+            false,
+        ),
     ] {
         let source =
             format!("machine bounded(value: {carrier}) {contract} {{}}\nmachine main() {{}}");

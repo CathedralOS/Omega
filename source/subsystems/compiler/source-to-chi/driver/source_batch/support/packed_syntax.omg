@@ -2440,7 +2440,7 @@ machine machine_header_kinds(
         true -> KIND_GENERIC_FORWARDER,
         false -> 0u32
     };
-    let ranking: u32 = match declaration.ranking_subjects.count > 0u32 || declaration.ranking_view.count > 0u32 || declaration.ranking_range.arena_index != 0u32 {
+    let ranking: u32 = match declaration.ranking_subjects.count > 0u32 || declaration.ranking_view.count > 0u32 {
         true -> KIND_HEADER_EXPRS,
         false -> 0u32
     };

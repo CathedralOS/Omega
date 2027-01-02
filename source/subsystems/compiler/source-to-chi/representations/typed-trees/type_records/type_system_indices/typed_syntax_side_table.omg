@@ -693,7 +693,6 @@ public data RankingExpressionCustody [copy] {
     subjects: |relocation|::PageHandleSpan;
     view: |symbols|::RankingViewSelection;
     view_arguments: |relocation|::PageHandleSpan;
-    rank_range: |relocation|::PageHandle;
 }
 
 // Indexed by the declared operator machine, not by its unqualified spelling.

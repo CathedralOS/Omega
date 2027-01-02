@@ -814,36 +814,6 @@ fn preserves_singleton_positional_pattern_comma_in_bindings_and_contract_matches
     let binding_expected = "machine f(\n    p: P,\n    pair: Pair\n) -> u8 {\n    let (x,) = p;\n    let (a, b) = pair;\n    let z: u8 = (x);\n    let sum: u8 = add(a, b);\n    z + sum\n}\n";
     assert_formats_to(binding_input, binding_expected);
 
-    fn normalize_syntax_debug(debug: String) -> String {
-        let mut normalized = String::with_capacity(debug.len());
-        let bytes = debug.as_bytes();
-        let mut index = 0usize;
-        while index < bytes.len() {
-            if debug[index..].starts_with("Span { start: ")
-                || debug[index..].starts_with("CompactSourceSpan { start: ")
-            {
-                let brace_end = debug[index..].find('}').map(|offset| index + offset + 1);
-                if let Some(end) = brace_end {
-                    normalized.push_str("Span { .. }");
-                    index = end;
-                    continue;
-                }
-            }
-            if debug[index..].starts_with("generation: ") {
-                normalized.push_str("generation: _");
-                index += "generation: ".len();
-                while index < bytes.len() && bytes[index].is_ascii_digit() {
-                    index += 1;
-                }
-                continue;
-            }
-            let ch = debug[index..].chars().next().unwrap();
-            normalized.push(ch);
-            index += ch.len_utf8();
-        }
-        normalized
-    }
-
     let binding_before = source_syntax::parse_text(binding_input).expect("binding input parses");
     let binding_after =
         source_syntax::parse_text(binding_expected).expect("formatted binding parses");
@@ -928,4 +898,81 @@ machine f() {
 }
 ";
     assert_formats_to(empty_body_comment, empty_body_comment_expected);
+}
+
+#[test]
+fn formats_unified_membership_qualified_types_and_slice_ranges_idempotently() {
+    let input = "\
+machine check<T>(enabled: bool8, value: u64, limit: u64, items: @[u8])
+requires enabled && value in D::<T>, (enabled && true) in D::<8>
+requires value in D::<8> & E::<T> && !(value in F::<T>)
+requires T == u64 in D<8> && value in D::<8> || u64 in D<8> == T
+ensures value >= 0 && value < 10
+terminates by value
+{
+    let cmp: bool8 = value in D < 8 && limit > 0;
+    let a: @[u8] = @items[1..3];
+    let b: @[u8] = @items[1..=3];
+    let c: @[u8] = @items[1..];
+    let d: @[u8] = @items[..3];
+    let e: @[u8] = @items[..];
+}
+";
+    let once = format_text(input).expect("first format pass should succeed");
+    let twice = format_text(&once).expect("second format pass should succeed");
+    assert_eq!(once, twice, "formatting twice must be idempotent");
+    assert!(twice.contains("enabled && value in D::<T>"), "{twice}");
+    assert!(twice.contains("(enabled && true) in D::<8>"), "{twice}");
+    assert!(
+        twice.contains("value in D::<8> & E::<T> && !(value in F::<T>)"),
+        "{twice}"
+    );
+    assert!(
+        twice.contains("T == u64 in D<8> && value in D::<8> || u64 in D<8> == T"),
+        "{twice}"
+    );
+    assert!(twice.contains("value in D < 8 && limit > 0"), "{twice}");
+    assert!(twice.contains("@items[1..3]"), "{twice}");
+    assert!(twice.contains("@items[1..=3]"), "{twice}");
+    assert!(twice.contains("@items[1..]"), "{twice}");
+    assert!(twice.contains("@items[..3]"), "{twice}");
+    assert!(twice.contains("@items[..]"), "{twice}");
+
+    let parsed_before = source_syntax::parse_text(input).expect("input should parse");
+    let parsed_after = source_syntax::parse_text(&twice).expect("formatted output should parse");
+    assert_eq!(
+        normalize_syntax_debug(format!("{:?}", parsed_before.syntax)),
+        normalize_syntax_debug(format!("{:?}", parsed_after.syntax)),
+        "formatting twice must preserve membership, qualified type, and comparison AST bindings"
+    );
+}
+
+fn normalize_syntax_debug(debug: String) -> String {
+    let mut normalized = String::with_capacity(debug.len());
+    let bytes = debug.as_bytes();
+    let mut index = 0usize;
+    while index < bytes.len() {
+        if debug[index..].starts_with("Span { start: ")
+            || debug[index..].starts_with("CompactSourceSpan { start: ")
+        {
+            let brace_end = debug[index..].find('}').map(|offset| index + offset + 1);
+            if let Some(end) = brace_end {
+                normalized.push_str("Span { .. }");
+                index = end;
+                continue;
+            }
+        }
+        if debug[index..].starts_with("generation: ") {
+            normalized.push_str("generation: _");
+            index += "generation: ".len();
+            while index < bytes.len() && bytes[index].is_ascii_digit() {
+                index += 1;
+            }
+            continue;
+        }
+        let ch = debug[index..].chars().next().unwrap();
+        normalized.push(ch);
+        index += ch.len_utf8();
+    }
+    normalized
 }

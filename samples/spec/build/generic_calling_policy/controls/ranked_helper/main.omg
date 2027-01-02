@@ -61,7 +61,7 @@ machine counted_width(
     total: u64
 ) -> u64
     requires remaining <= 2
-    terminates by remaining in 0..=2 {
+    terminates by remaining {
     transition remaining > 0 && total < 18446744073709551615 {
         true -> width_step(remaining - 1, total + 1),
         _ -> total
@@ -73,7 +73,7 @@ machine width_step(
     total: u64
 ) -> u64
     requires pending <= 2
-    terminates by pending in 0..=2 {
+    terminates by pending {
     transition {
         _ -> counted_width(pending, total)
     }

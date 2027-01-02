@@ -3228,41 +3228,19 @@ public machine test_lower_selected_rankings()
     satisfies LowerSourceBatchTests::run
     crashes? Trap
 {
-    expect(
-        "machine amount(n: @u64) terminates by n {} machine cursor(a: address) terminates by a {} machine bounded(n: i32) terminates by n in n..=n {}",
-        3,
-        false
-    );
+    expect("machine amount(n: @u64) terminates by n {} machine cursor(a: address) terminates by a {}", 2, false);
     expect(
         "machine count(xs: @@[u8]) terminates by xs -> Slice::Length {} machine fixed(xs: [u8; 4]) terminates by xs {} machine length(xs: @[u8]) terminates by xs.length {}",
         3,
         false
     );
-    expect("machine count(xs: @[u8]) terminates by xs in 0..=xs.length {}", 1, false);
     expect("machine walk(a: u8) terminates by a + 0 {}", 1, false);
     expect("machine walk(a: u8) terminates by a | 1u8 {}", 0, true);
-    expect("machine walk(a: u8) terminates by a in 0..=a | 1u8 {}", 0, true);
-    expect("machine walk(a: u8) terminates by a in 0..=a + 0u8 {}", 1, false);
     expect("machine walk(a: u8) terminates by a + 256 {}", 0, true);
     expect("machine walk(a: u8) terminates by (a as u16) {}", 1, false);
-    expect("machine walk(a: u8) terminates by a in 0..=255 + 1 {}", 0, true);
-    expect("machine walk(a: u8) terminates by a in 0..=256 - 1 {}", 1, false);
-    expect("machine walk(a: u8) terminates by a in 0 - 1..=255 {}", 0, true);
-    expect("machine walk(a: u8) terminates by a in 256 - 256..=255 {}", 1, false);
-    expect("machine walk(a: i8) terminates by a in 0 - 128..=128 - 1 {}", 1, false);
-    expect("machine walk(a: i8) terminates by a in 0 - 129..=127 {}", 0, true);
-    expect("machine walk(a: i8) terminates by a in 0 - 128..=127 + 1 {}", 0, true);
     expect("machine walk(a: u8) terminates by a + (255 + 1) {}", 0, true);
     expect("machine walk(a: u8) terminates by a * (256 - 255) {}", 1, false);
-    expect("machine low(n: i32) terminates by n in false..=true {}", 0, true);
-    expect("machine low(n: i32) terminates by n in n..=1u64 {}", 0, true);
-    expect("machine count(xs: @[u8]) terminates by xs in 0u32..=4u32 {}", 0, true);
-    expect("machine low(n: u8) terminates by n in 0..=256 {}", 0, true);
-    expect("machine low(n: @u64) terminates by n in n..=n {}", 0, true);
-    expect("machine missing(n: u64) terminates by n -> Unknown in 0..=n {}", 0, true);
     expect("machine signed(n: i32) terminates by n {}", 0, true);
-    expect("machine bounded(n: bool8) terminates by n in 0..=1 {}", 0, true);
-    expect("machine pair(n: u64, m: u64) terminates by (n, m) in n..=m {}", 0, true);
     expect("machine triple(n: u64, m: u8, k: u32) terminates by (n, m, k) {}", 1, false);
     expect("machine pair(n: u64, m: i32) terminates by (n, m) {}", 0, true);
     expect("machine pair(n: u64, m: u8) terminates by (n, m | 1u8) {}", 0, true);
@@ -3396,10 +3374,6 @@ public machine test_lower_bounded_distance()
         "machine walk(a: u64) terminates by (a, 4) -> Nat::BoundedDistance(5) {} public machine Nat::BoundedDistance(lower: u64, upper: u64) -> u64;",
         false
     );
-    check_catalog(
-        "machine walk(a: u8) terminates by (a, 255) -> Nat::BoundedDistance in 0u64..=255u64 {} public machine Nat::BoundedDistance(lower: u64, upper: u64) -> u64;",
-        false
-    );
 }
 
 public machine test_lower_increasing_to()
@@ -3413,10 +3387,6 @@ public machine test_lower_increasing_to()
     check_catalog("machine walk(a: u8) terminates by a -> Nat::IncreasingTo(255) {} public machine Nat::IncreasingTo(cursor: u64, limit: u64) -> u64;", true);
     check_catalog("machine walk(a: u16) terminates by 0 -> Nat::IncreasingTo(a) {} public machine Nat::IncreasingTo(cursor: u64, limit: u64) -> u64;", true);
     check_catalog("machine walk() terminates by 0 -> Nat::IncreasingTo(10) {} public machine Nat::IncreasingTo(cursor: u64, limit: u64) -> u64;", true);
-    check_catalog(
-        "machine walk(a: u8) terminates by a -> Nat::IncreasingTo(255) in 0u8..=255u8 {} public machine Nat::IncreasingTo(cursor: u64, limit: u64) -> u64;",
-        true
-    );
     check_catalog("machine walk(a: @u16) terminates by a -> Nat::IncreasingTo(9) {} public machine Nat::IncreasingTo(cursor: u64, limit: u64) -> u64;", true);
     check_catalog("machine walk(a: u8) terminates by a -> Nat::IncreasingTo(256) {} public machine Nat::IncreasingTo(cursor: u64, limit: u64) -> u64;", false);
     check_catalog("machine walk(a: u8) terminates by a -> Nat::IncreasingTo(10u16) {} public machine Nat::IncreasingTo(cursor: u64, limit: u64) -> u64;", false);
@@ -3607,8 +3577,8 @@ public machine test_lower_folded_ranking_pages()
     satisfies LowerSourceBatchTests::run
     crashes? Trap
 {
-    let bytes: @[u8] = "machine first(a: u8) terminates by a in 0..=256 - 1 {}machine second(a: u16) terminates by a in 0..=65534 + 1 {}";
-    let split: u64 = 54;
+    let bytes: @[u8] = "machine first(a: u8) terminates by a + (256 - 1) {}machine second(a: u16) terminates by a + (65534 + 1) {}";
+    let split: u64 = 51;
     check(split <= bytes.length);
     match prepared_pair_create() {
         PreparedPairCreateOutcome::Failed -> {
@@ -3618,27 +3588,27 @@ public machine test_lower_folded_ranking_pages()
             mutable pair: PreparedPair = move pair_init;
             mutable program: |lowered_program|::LoweredProgram = test_program();
             prepare_pair(bytes, split, false, @mutable pair);
-            // Both upper bounds occupy the fifth expression slot, after the
-            // subject, lower bound, and two operands. Only the first must fit u8.
+            // Both folded subexpressions occupy slot 3, after `a` and the two
+            // literal operands. Only the first must fit u8.
             let first: |prepare|::PreparedPage = |prepare|::page_at(@pair.facts, 0);
             let second: |prepare|::PreparedPage = |prepare|::page_at(@pair.facts, 1);
-            check(first.valid && first.start == 0 && first.expr_const.length > 4);
-            check(second.valid && second.expr_const.length > 4);
-            check(|page_rows|::at::<|prep|::ConstValue>(first.expr_const, 4).kind == |prep|::CONST_UINT);
-            check(|page_rows|::at::<|prep|::ConstValue>(first.expr_const, 4).u64_val == 255);
-            check(|page_rows|::at::<|prep|::ConstValue>(second.expr_const, 4).kind == |prep|::CONST_UINT);
-            check(|page_rows|::at::<|prep|::ConstValue>(second.expr_const, 4).u64_val == 65535);
+            check(first.valid && first.start == 0 && first.expr_const.length > 3);
+            check(second.valid && second.expr_const.length > 3);
+            check(|page_rows|::at::<|prep|::ConstValue>(first.expr_const, 3).kind == |prep|::CONST_UINT);
+            check(|page_rows|::at::<|prep|::ConstValue>(first.expr_const, 3).u64_val == 255);
+            check(|page_rows|::at::<|prep|::ConstValue>(second.expr_const, 3).kind == |prep|::CONST_UINT);
+            check(|page_rows|::at::<|prep|::ConstValue>(second.expr_const, 3).u64_val == 65535);
             check(lower_pair(bytes, split, @mutable pair, @mutable program) in |lower|::ModuleResult::Complete);
             check(program.machine_count == 2);
             let invalid_values: @mutable [|prep|::ConstValue] = |dynamic_buffer|::as_mut_slice::<|prep|::ConstValue>(@mutable pair.facts.expr_const);
-            check(invalid_values.length > 4);
-            invalid_values[4] = |prep|::const_uint(256);
+            check(invalid_values.length > 3);
+            invalid_values[3] = |prep|::const_uint(256);
             check(lower_pair(bytes, split, @mutable pair, @mutable program) in |lower|::ModuleResult::Refused);
             check(program.machine_count == 0);
             check(program.refusal.kind == |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
             let cleared_values: @mutable [|prep|::ConstValue] = |dynamic_buffer|::as_mut_slice::<|prep|::ConstValue>(@mutable pair.facts.expr_const);
-            check(cleared_values.length > 4);
-            cleared_values[4] = |prep|::const_none();
+            check(cleared_values.length > 3);
+            cleared_values[3] = |prep|::const_none();
             check(lower_pair(bytes, split, @mutable pair, @mutable program) in |lower|::ModuleResult::Refused);
             check(program.machine_count == 0);
             check(program.refusal.kind == |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE);

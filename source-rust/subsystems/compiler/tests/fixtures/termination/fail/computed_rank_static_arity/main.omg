@@ -10,7 +10,7 @@ ensures result == value - 1
 { value - 1 }
 machine retain_counted<'storage, Count: u64>(selected: Counted<'storage, Count>, remaining: u64) -> Counted<'storage, Count>
 requires remaining <= 2
-terminates by remaining -> |nat|::Nat::Descending in 0..=2
+terminates by remaining -> |nat|::Nat::Descending
 {
     transition remaining > 0 {
         true -> retain_counted_advance(selected, remaining),
@@ -19,7 +19,7 @@ terminates by remaining -> |nat|::Nat::Descending in 0..=2
 
     machine retain_counted_advance(selected: Counted<'storage, Count>, remaining: u64) -> Counted<'storage, Count>
 requires remaining <= 2
-terminates by remaining -> |nat|::Nat::Descending in 0..=2
+terminates by remaining -> |nat|::Nat::Descending
         requires remaining > 0 { retain_counted::<Count, Count>(selected, previous(remaining)) }
 }
 machine main() {}

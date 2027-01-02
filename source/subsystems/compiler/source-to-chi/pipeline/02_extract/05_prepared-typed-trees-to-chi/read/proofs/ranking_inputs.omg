@@ -78,7 +78,7 @@ public machine progress(
         is_measure && (!measure_spec.valid || declaration.ranking_subjects.count != 1 || declaration.ranking_view.count == 0 || declaration.ranking_view_arguments.count != 0 || count == 0) -> {
             store_progress(program, slot, |lowered_program|::MachineProgress { .. });
         },
-        declaration.ranking_subjects.count == 0 || (declaration.ranking_view_arguments.count != 0 && !(declaration.ranking_subjects.count == 1 && declaration.ranking_view.count != 0 && declaration.ranking_view_arguments.count == 1)) || (declaration.ranking_range.arena_index != 0 && declaration.ranking_view.count == 0 && declaration.ranking_subjects.count > 1) -> {
+        declaration.ranking_subjects.count == 0 || (declaration.ranking_view_arguments.count != 0 && !(declaration.ranking_subjects.count == 1 && declaration.ranking_view.count != 0 && declaration.ranking_view_arguments.count == 1)) -> {
             store_progress(program, slot, |lowered_program|::MachineProgress { .. });
         },
         start > 4294967294u64 || count > 4294967294u64 - start ->
@@ -750,7 +750,6 @@ public machine refusal(
         true -> {
             let rank: |typed_syntax_side_table|::RankingExpressionCustody = |typed_syntax_side_table|::ranking_expression_custody_get(typed, owner - 1);
             let generation: u32 = tables.text.sources[0].generation;
-            let bounds: |relocation|::PageHandle = rank.rank_range;
             let written: bool8 = declaration.ranking_view.count != 0;
             let selected: |resolved_syntax_side_table|::RankingViewSelection = match implicit && written && (rank.view in |resolved_syntax_side_table|::RankingViewSelection::Unresolved)
                     && (|resolved_syntax_side_table|::ranking_views_get(resolved, owner - 1) in |resolved_syntax_side_table|::RankingViewSelection::Unresolved) {
@@ -780,15 +779,13 @@ public machine refusal(
             match {
                 generation == 0 || !same_span(rank.subjects, declaration.ranking_subjects, generation) || !same_span(rank.view_arguments, declaration.ranking_view_arguments, generation) ->
                     |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE,
-                bounds.arena_index != declaration.ranking_range.arena_index || (bounds.arena_index != 0 && (bounds.generation != generation || declaration.ranking_range.generation != generation)) ->
-                    |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE,
                 measure_spec.kind != |lowered_program|::MEASURE_KIND_NONE ->
-                    measure_refusal(tables, resolved, typed, prepared, measure_spec, written, rank, bounds, first),
+                    measure_refusal(tables, resolved, typed, prepared, measure_spec, written, rank, first),
                 written && view == |catalog|::RANKING_VIEW_NAT_BOUNDED_DISTANCE && rank.subjects.count == 2 && rank.view_arguments.count == 0 ->
-                    distance(tables, resolved, typed, prepared, bounds, first, first + 1),
+                    distance(tables, resolved, typed, prepared, first, first + 1),
                 written && view == |catalog|::RANKING_VIEW_NAT_INCREASING_TO && rank.subjects.count == 1 && rank.view_arguments.count == 1 ->
-                    distance(tables, resolved, typed, prepared, bounds, first, rank.view_arguments.start.arena_index as u64),
-                rank.subjects.count > 1 && !written && rank.view_arguments.count == 0 && bounds.arena_index == 0 && selected in |resolved_syntax_side_table|::RankingViewSelection::Unresolved ->
+                    distance(tables, resolved, typed, prepared, first, rank.view_arguments.start.arena_index as u64),
+                rank.subjects.count > 1 && !written && rank.view_arguments.count == 0 && selected in |resolved_syntax_side_table|::RankingViewSelection::Unresolved ->
                     tuple_inputs(tables, resolved, typed, prepared, first, rank.subjects.count as u64),
                 rank.subjects.count != 1 || rank.view_arguments.count != 0 -> |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
                 _ -> {
@@ -796,15 +793,8 @@ public machine refusal(
                     let kind: u8 = |typed_syntax_side_table|::type_kind(@typed.pool, subject.ty);
                     match {
                         subject.ty == |typed_syntax_side_table|::TYPE_NONE -> |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE,
-                        !admits(@typed.pool, subject.ty, kind, selected, view, written, bounds.arena_index != 0) ->
-                            |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
-                        _ -> {
-                            let error: u8 = check_input(tables, resolved, typed, prepared, subject.handle, subject.ty, InputRole::Subject);
-                            match error == |lowered_program|::LOWER_REFUSAL_NONE {
-                                true -> range_refusal(tables, resolved, typed, prepared, bounds, subject.ty, kind),
-                                false -> error
-                            }
-                        }
+                        !admits(@typed.pool, subject.ty, kind, selected, view, written) -> |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
+                        _ -> check_input(tables, resolved, typed, prepared, subject.handle, subject.ty, InputRole::Subject)
                     }
                 }
             }
@@ -964,7 +954,6 @@ machine distance(
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
-    bounds: |relocation|::PageHandle,
     first: u64,
     second: u64
 ) -> u8
@@ -986,13 +975,7 @@ machine distance(
             let error: u8 = check_input(tables, resolved, typed, prepared, lower.handle, type_id, InputRole::Referent);
             match error == |lowered_program|::LOWER_REFUSAL_NONE {
                 false -> error,
-                true -> {
-                    let upper_error: u8 = check_input(tables, resolved, typed, prepared, upper.handle, type_id, InputRole::Referent);
-                    match upper_error == |lowered_program|::LOWER_REFUSAL_NONE {
-                        true -> range_refusal(tables, resolved, typed, prepared, bounds, type_id, |typed_syntax_side_table|::TY_KIND_INT),
-                        false -> upper_error
-                    }
-                }
+                true -> check_input(tables, resolved, typed, prepared, upper.handle, type_id, InputRole::Referent)
             }
         }
     };
@@ -1006,43 +989,6 @@ machine catalog_natural(
     let width: u32 = |typed_syntax_side_table|::type_data_b(pool, ty);
     |typed_syntax_side_table|::type_kind(pool, ty) == |typed_syntax_side_table|::TY_KIND_INT && ty != |typed_syntax_side_table|::TYPE_ADDRESS
         && |typed_syntax_side_table|::type_data_a(pool, ty) == 0 && width > 0 && width <= 64
-}
-
-// A length view yields u64 regardless of the element type. A scalar
-// view keeps its own integer type. Do not insert a conversion or an
-// implicit dereference on either authored endpoint.
-machine range_refusal(
-    tables: @|trees|::SyntaxTreeTables,
-    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
-    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
-    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
-    bounds: |relocation|::PageHandle,
-    ty: u32,
-    kind: u8
-) -> u8
-    reaches |virtual_memory|::OsPageMemory
-{
-    let index: u64 = bounds.arena_index as u64;
-    let result: u32 = match kind == |typed_syntax_side_table|::TY_KIND_INT {
-        true -> ty,
-        false -> |typed_syntax_side_table|::TYPE_U64
-    };
-    let outcome: u8 = match {
-        index == 0 -> |lowered_program|::LOWER_REFUSAL_NONE,
-        index > tables.expressions.count || index > tables.expressions.nodes.length -> |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE,
-        _ ->
-            match |exprs|::expr_nodes_get(@tables.expressions, index - 1) {
-                |exprs|::ExpressionNode::Range { expression } -> {
-                    let lower: u8 = check_input(tables, resolved, typed, prepared, expression.start, result, InputRole::Operand);
-                    match lower == |lowered_program|::LOWER_REFUSAL_NONE {
-                        true -> check_input(tables, resolved, typed, prepared, expression.end, result, InputRole::Operand),
-                        false -> lower
-                    }
-                },
-                _ -> |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR
-            }
-    };
-    outcome
 }
 
 // lower/ranking.rs::rank_expression. Inspect one expression at a time.
@@ -1509,8 +1455,7 @@ machine admits(
     kind: u8,
     view: |resolved_syntax_side_table|::RankingViewSelection,
     supplied: u32,
-    written: bool8,
-    bounded: bool8
+    written: bool8
 ) -> bool8 {
     let collection: bool8 = kind == |typed_syntax_side_table|::TY_KIND_SLICE || kind == |typed_syntax_side_table|::TY_KIND_ARRAY;
     let integer: bool8 = kind == |typed_syntax_side_table|::TY_KIND_INT && (ty == |typed_syntax_side_table|::TYPE_ADDRESS || |rankings|::is_supported_rank_integer(
@@ -1518,7 +1463,7 @@ machine admits(
         |typed_syntax_side_table|::type_data_b(pool, ty) as u64
     ));
     let outcome: bool8 = match view {
-        |resolved_syntax_side_table|::RankingViewSelection::Unresolved -> !written && bounded && integer,
+        |resolved_syntax_side_table|::RankingViewSelection::Unresolved -> false,
         |resolved_syntax_side_table|::RankingViewSelection::Builtin { view_id } ->
             written && ((view_id == |catalog|::RANKING_VIEW_SLICE_LENGTH && collection) || (view_id == |catalog|::RANKING_VIEW_NAT_DESCENDING
                 && catalog_natural(pool, ty))),
@@ -1881,78 +1826,6 @@ public machine record_measure(
     }
 }
 
-data RangeBoundsI64 [copy] {
-    valid: bool8;
-    has_range: bool8;
-    minimum: i64;
-    maximum: i64;
-}
-
-machine extract_const_i64(
-    tables: @|trees|::SyntaxTreeTables,
-    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
-    handle: |relocation|::PageHandle
-) -> |numbers|::OptI64 {
-    let id: u64 = handle.arena_index as u64;
-    let generation: u32 = tables.text.sources[0].generation;
-    let outcome: |numbers|::OptI64 = match generation == 0u32 || handle.generation != generation || id == 0u64 || id > tables.expressions.count
-            || id > tables.expressions.nodes.length {
-        true -> |numbers|::OptI64 { .. },
-        false ->
-            match |exprs|::expr_nodes_get(@tables.expressions, id - 1u64) {
-                |exprs|::ExpressionNode::Integer { slot as int_slot } if (int_slot as u64) < tables.expressions.integer_expressions.length -> {
-                    let lit: |numbers|::IntegerLiteral = |exprs|::expr_integer_expressions_get(@tables.expressions, int_slot as u64).value;
-                    |numbers|::int_lit_value_i64(lit)
-                },
-                _ ->
-                    match id <= prepared.expr_const.length {
-                        false -> |numbers|::OptI64 { .. },
-                        true -> {
-                            let val: |prepared_syntax_side_table|::ConstValue = |prepared_syntax_side_table|::expr_const_get(prepared, id - 1u64);
-                            match {
-                                val.kind == |prepared_syntax_side_table|::CONST_INT -> |numbers|::OptI64 { some: true, value: val.i64_val },
-                                val.kind == |prepared_syntax_side_table|::CONST_UINT && val.u64_val <= 9223372036854775807u64 ->
-                                    |numbers|::OptI64 { some: true, value: val.u64_val as i64 },
-                                _ -> |numbers|::OptI64 { .. }
-                            }
-                        }
-                    }
-            }
-    };
-    outcome
-}
-
-machine extract_range_i64(
-    tables: @|trees|::SyntaxTreeTables,
-    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
-    bounds: |relocation|::PageHandle
-) -> RangeBoundsI64 {
-    let id: u64 = bounds.arena_index as u64;
-    let generation: u32 = tables.text.sources[0].generation;
-    let outcome: RangeBoundsI64 = match {
-        id == 0u64 -> RangeBoundsI64 { valid: true, has_range: false, .. },
-        generation == 0u32 || bounds.generation != generation || id > tables.expressions.count || id > tables.expressions.nodes.length -> RangeBoundsI64 { .. },
-        _ ->
-            match |exprs|::expr_nodes_get(@tables.expressions, id - 1u64) {
-                |exprs|::ExpressionNode::Range { expression } -> {
-                    let lo: |numbers|::OptI64 = extract_const_i64(tables, prepared, expression.start);
-                    let hi: |numbers|::OptI64 = extract_const_i64(tables, prepared, expression.end);
-                    match lo.some && hi.some && lo.value <= hi.value {
-                        true -> RangeBoundsI64 {
-                                valid: true,
-                                has_range: true,
-                                minimum: lo.value,
-                                maximum: hi.value
-                            },
-                        false -> RangeBoundsI64 { .. }
-                    }
-                },
-                _ -> RangeBoundsI64 { .. }
-            }
-    };
-    outcome
-}
-
 machine measure_refusal(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
@@ -1961,7 +1834,6 @@ machine measure_refusal(
     spec: |lowered_program|::MeasureSpec,
     written: bool8,
     rank: |typed_syntax_side_table|::RankingExpressionCustody,
-    bounds: |relocation|::PageHandle,
     first: u64
 ) -> u8
     reaches |virtual_memory|::OsPageMemory
@@ -1976,23 +1848,15 @@ machine measure_refusal(
                 spec.kind == |lowered_program|::MEASURE_KIND_LEXICOGRAPHIC -> {
                     let matches_record: bool8 = (kind == |typed_syntax_side_table|::TY_KIND_DATA || kind == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE)
                         && |typed_syntax_side_table|::type_data_a(@typed.pool, subject.ty) == spec.owner_record_symbol;
-                    match bounds.arena_index != 0u32 || !matches_record || spec.field_count == 0u32 {
+                    match !matches_record || spec.field_count == 0u32 {
                         true -> |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
                         false -> check_input(tables, resolved, typed, prepared, subject.handle, subject.ty, InputRole::Subject)
                     }
                 },
                 spec.kind == |lowered_program|::MEASURE_KIND_COMPUTED_CALL -> {
-                    let ret_signed: bool8 = |typed_syntax_side_table|::type_data_a(@typed.pool, spec.return_type) == 1u32;
-                    let range_ok: bool8 = bounds.arena_index == 0u32 || extract_range_i64(tables, prepared, bounds).valid;
-                    match subject.ty != spec.param_type || (ret_signed && bounds.arena_index == 0u32) || !range_ok {
+                    match subject.ty != spec.param_type {
                         true -> |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
-                        false -> {
-                            let error: u8 = check_input(tables, resolved, typed, prepared, subject.handle, subject.ty, InputRole::Subject);
-                            match error == |lowered_program|::LOWER_REFUSAL_NONE {
-                                true -> range_refusal(tables, resolved, typed, prepared, bounds, spec.return_type, |typed_syntax_side_table|::TY_KIND_INT),
-                                false -> error
-                            }
-                        }
+                        false -> check_input(tables, resolved, typed, prepared, subject.handle, subject.ty, InputRole::Subject)
                     }
                 },
                 _ -> |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR
@@ -2042,25 +1906,18 @@ machine bind_measure(
             }
         },
         spec.kind == |lowered_program|::MEASURE_KIND_COMPUTED_CALL -> {
-            let range: RangeBoundsI64 = extract_range_i64(tables, prepared, declaration.ranking_range);
-            match !range.valid {
-                true -> false,
-                false -> {
-                    let row: |lowered_program|::RankingComponent = bind_computed_subject(
-                        tables,
-                        resolved,
-                        typed,
-                        prepared,
-                        declaration,
-                        spec,
-                        range,
-                        program,
-                        first_local,
-                        subject_id
-                    );
-                    row.rank_local != 0u32 && |lowered_program|::append_rank_component(program, row)
-                }
-            }
+            let row: |lowered_program|::RankingComponent = bind_computed_subject(
+                tables,
+                resolved,
+                typed,
+                prepared,
+                declaration,
+                spec,
+                program,
+                first_local,
+                subject_id
+            );
+            row.rank_local != 0u32 && |lowered_program|::append_rank_component(program, row)
         },
         _ -> false
     };
@@ -2170,7 +2027,6 @@ machine bind_measure(
         prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
         declaration: @|machines|::Machine,
         spec: |lowered_program|::MeasureSpec,
-        range: RangeBoundsI64,
         program: @mutable |lowered_program|::LoweredProgram,
         first_local: u32,
         subject_id: u64
@@ -2196,9 +2052,6 @@ machine bind_measure(
                             rank_path: base.path,
                             rank_index_local: idx_local,
                             rank_measure_symbol: spec.measure_symbol,
-                            rank_has_range: range.has_range,
-                            rank_range_min: range.minimum,
-                            rank_range_max: range.maximum,
                             ..
                         },
                     false -> |lowered_program|::RankingComponent { .. }
@@ -2207,14 +2060,10 @@ machine bind_measure(
             _ -> {
                 let base: |parameter_bounds|::ParameterPath = bind_place_base(tables, resolved, typed, prepared, declaration, program, first_local, subject_id);
                 match base.local != 0u32 {
-                    true ->
-                        |lowered_program|::RankingComponent {
+                    true -> |lowered_program|::RankingComponent {
                             rank_local: base.local,
                             rank_path: base.path,
                             rank_measure_symbol: spec.measure_symbol,
-                            rank_has_range: range.has_range,
-                            rank_range_min: range.minimum,
-                            rank_range_max: range.maximum,
                             ..
                         },
                     false -> |lowered_program|::RankingComponent { .. }

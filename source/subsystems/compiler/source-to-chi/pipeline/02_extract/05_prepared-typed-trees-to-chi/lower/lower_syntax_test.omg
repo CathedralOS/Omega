@@ -15651,13 +15651,12 @@ public machine test_increasing_to_and_ranged_bounded_distance_progress_twins()
     |support|::require_ok(inc_row.rank_local == 2u32 && inc_row.bounded_distance && inc_row.fixed_limit == 8u64 && inc_row.rank_upper_local == 0u32
         && inc_row.rank_scale == 1u64 && inc_row.rank_offset == 0u64);
 
-    // Positive B: `terminates by (position, bytes.length) -> Nat::BoundedDistance in 0..=bytes.length`.
+    // Positive B: `terminates by (position, bytes.length) -> Nat::BoundedDistance`.
     mutable decl_bd: |machine_declarations|::Machine = |machine_declarations|::Machine {
         terminates_guarantee: true,
         parameters: |relocation|::PageHandleSpan { count: 2u32, .. },
         ranking_subjects: |support|::make_span(0u64, 2u64),
         ranking_view: |support|::make_span(0u64, 2u64),
-        ranking_range: |support|::make_handle(0u64),
         ..
     };
     |ranking_inputs|::progress(@tables, @resolved, @typed, @prepared, @decl_bd, 0u64, @mutable program, 0u32, 1u64);
@@ -15677,12 +15676,11 @@ public machine test_increasing_to_and_ranged_bounded_distance_progress_twins()
     |ranking_inputs|::progress(@tables, @resolved, @typed, @prepared, @decl_inc, 0u64, @mutable program, 0u32, 3u64);
     |support|::require_ok(|lowered_program|::is_ok(@program) && |lowered_program|::progress_at(@program, 3u64).rank_count == 0u32);
 
-    // Negative twin E: tuple ranking with explicit range (`ranking_view.count == 0`) fails closed.
+    // Negative twin E: tuple ranking with no view (`ranking_view.count == 0`) fails closed.
     mutable decl_tuple_range: |machine_declarations|::Machine = |machine_declarations|::Machine {
         terminates_guarantee: true,
         parameters: |relocation|::PageHandleSpan { count: 2u32, .. },
         ranking_subjects: |support|::make_span(0u64, 2u64),
-        ranking_range: |support|::make_handle(0u64),
         ..
     };
     |ranking_inputs|::progress(@tables, @resolved, @typed, @prepared, @decl_tuple_range, 0u64, @mutable program, 0u32, 4u64);
@@ -18199,7 +18197,6 @@ public machine test_lexicographic_and_computed_measure_ranking_twins()
         parameters: |relocation|::PageHandleSpan { count: 2u32, .. },
         ranking_subjects: |support|::make_span(6u64, 1u64),
         ranking_view: |support|::make_span(0u64, 2u64),
-        ranking_range: |support|::make_handle(12u64),
         ..
     };
     |resolved_syntax_side_table|::ranking_views_set(
@@ -18213,7 +18210,6 @@ public machine test_lexicographic_and_computed_measure_ranking_twins()
         |typed_syntax_side_table|::RankingExpressionCustody {
             subjects: loop_decl.ranking_subjects,
             view: |resolved_syntax_side_table|::RankingViewSelection::Declaration { symbol: comp_sym },
-            rank_range: loop_decl.ranking_range,
             ..
         }
     );
@@ -18227,51 +18223,12 @@ public machine test_lexicographic_and_computed_measure_ranking_twins()
     let comp_prog: |lowered_program|::MachineProgress = |lowered_program|::progress_at(@program, 1u64);
     |support|::require_ok(|lowered_program|::is_ok(@program) && comp_prog.rank_count == 1u32);
     let crc: |lowered_program|::RankingComponent = |lowered_program|::rank_components_at(@program, comp_prog.rank_start as u64);
-    |support|::require_ok(crc.rank_local == rem_local && crc.rank_path.field == 2u32 && crc.rank_index_local == slot_local && crc.rank_measure_symbol == comp_sym
-        && crc.rank_has_range && crc.rank_range_min == -128i64 && crc.rank_range_max == 127i64);
+    |support|::require_ok(crc.rank_local == rem_local && crc.rank_path.field == 2u32 && crc.rank_index_local == slot_local && crc.rank_measure_symbol == comp_sym);
 
     // Negative twin 1: non-parameter local index `remaining.values[tmp]` fails closed.
     |resolved_syntax_side_table|::expr_syms_set(@mutable resolved, 8u64, local_var_sym);
     |support|::require_ok(|ranking_inputs|::refusal(@pool, false, false, @tables, @resolved, @typed, @prepared, @program, @loop_decl, loop_sym as u64) == |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
     |resolved_syntax_side_table|::expr_syms_set(@mutable resolved, 8u64, slot_param_sym);
-
-    // Negative twin 2: out-of-carrier lower bound (`-200..=127` for `i8`) fails closed.
-    let bad_lo: u32 = |expression_values|::store_integer(
-        @mutable tables.expressions,
-        |numbers|::IntegerLiteral { magnitude: 200u64, negative: true, .. },
-        |relocation|::SyntaxSpan { .. },
-        0u64
-    );
-    |expression_values|::expr_nodes_set(@mutable tables.expressions, 10u64, |expression_values|::ExpressionNode::Integer { slot: bad_lo });
-    |support|::require_ok(|ranking_inputs|::refusal(@pool, false, false, @tables, @resolved, @typed, @prepared, @program, @loop_decl, loop_sym as u64) == |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
-    |expression_values|::expr_nodes_set(@mutable tables.expressions, 10u64, |expression_values|::ExpressionNode::Integer { slot: lo_int });
-
-    // Negative twin 3: inverted range (`127..=-128`) fails closed.
-    |expression_values|::expr_nodes_set(
-        @mutable tables.expressions,
-        12u64,
-        |expression_values|::ExpressionNode::Range {
-            expression: |expression_values|::TableRangeExpression {
-                start: |support|::make_handle(11u64),
-                end: |support|::make_handle(10u64),
-                end_inclusive: true
-            }
-        }
-    );
-    |support|::require_ok(|ranking_inputs|::refusal(@pool, false, false, @tables, @resolved, @typed, @prepared, @program, @loop_decl, loop_sym as u64) == |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
-
-    // Negative twin 4: missing range on signed `i8` measure fails closed.
-    loop_decl.ranking_range = |relocation|::PageHandle { .. };
-    |typed_syntax_side_table|::ranking_expression_custody_set(
-        @mutable typed,
-        measure_test_slot(loop_sym),
-        |typed_syntax_side_table|::RankingExpressionCustody {
-            subjects: loop_decl.ranking_subjects,
-            view: |resolved_syntax_side_table|::RankingViewSelection::Declaration { symbol: comp_sym },
-            ..
-        }
-    );
-    |support|::require_ok(|ranking_inputs|::refusal(@pool, false, false, @tables, @resolved, @typed, @prepared, @program, @loop_decl, loop_sym as u64) == |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
 
     |string_pool|::string_pool_release(move pool);
     |support|::release_tables_and_program(move tables, move resolved, move typed, move prepared, move program);
