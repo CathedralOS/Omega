@@ -5,10 +5,10 @@
 // Note: This implementation has not undergone an independent side-channel or
 // memory-erasure audit. Callers must supply cryptographically secure random
 // bytes for `d`, `z`, and `randomness` from an OS CSPRNG.
-use collections/byte_observation.omg as byte_obs;
-use collections/slice.omg as slice_ops;
-use cryptography/sha3.omg;
-use math/nat.omg;
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {omega}/language/core/collections/slice.omg as slice_ops;
+use sha3.omg;
+use {omega}/language/core/math/nat.omg;
 
 public const MODULUS_Q: u32 = 3329u32;
 public const MODULE_RANK: u64 = 3u64;

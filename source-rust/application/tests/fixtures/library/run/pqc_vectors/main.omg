@@ -1,9 +1,9 @@
 // Official NIST FIPS 202 (SHA-3/SHAKE), FIPS 203 (ML-KEM-768), and
 // FIPS 204 (ML-DSA-65) ACVP test vectors plus round-trip and negative checks.
-use {omega}/language/core/cryptography/ml_dsa.omg as mldsa;
-use {omega}/language/core/cryptography/ml_kem.omg as mlkem;
+use {cryptography}/ml_dsa.omg as mldsa;
+use {cryptography}/ml_kem.omg as mlkem;
 use {omega}/language/core/cryptography/sha256.omg;
-use {omega}/language/core/cryptography/sha3.omg;
+use {cryptography}/sha3.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
 
 machine bytes_equal(

@@ -5,11 +5,11 @@
 // secret material. Keep all fields together and never substitute a public
 // key from an untrusted source. This implementation has not been audited
 // for side-channel resistance or secure erasure.
-use collections/byte_observation.omg;
-use collections/slice.omg as slice_operations;
-use cryptography/ed25519_table.omg;
-use cryptography/field25519.omg;
-use cryptography/sha512.omg;
+use {omega}/language/core/collections/byte_observation.omg;
+use {omega}/language/core/collections/slice.omg as slice_operations;
+use ed25519_table.omg;
+use field25519.omg;
+use sha512.omg;
 
 machine ed25519_done() {
 }

@@ -1,7 +1,7 @@
 // Pure-Omega allocation-free FIPS 202 (SHA-3 and SHAKE) implementation.
 // Provides Keccak-f[1600], streaming absorb/squeeze sponges, and one-shot
 // SHA3-256, SHA3-512, SHAKE128, and SHAKE256.
-use collections/byte_observation.omg as byte_obs;
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 
 public const SHA3_256_DIGEST_LEN: u64 = 32u64;
 public const SHA3_512_DIGEST_LEN: u64 = 64u64;

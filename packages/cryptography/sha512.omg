@@ -1,8 +1,8 @@
 // SHA-512 over up to three byte slices. Each slice may contain up to
 // 1 MiB. digest writes 64 bytes in the big-endian order of FIPS 180-4.
 // sha512_3 returns the eight numerical words for scalar reduction.
-use collections/byte_observation.omg as byte_obs;
-use numeric/integer.omg as int_ops;
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {omega}/language/core/numeric/integer.omg as int_ops;
 
 const SHA512_K: [u64; 80] = [
     0x428a2f98d728ae22u64, 0x7137449123ef65cdu64, 0xb5c0fbcfec4d3b2fu64, 0xe9b5dba58189dbbcu64, 0x3956c25bf348b538u64, 0x59f111f1b605d019u64,
