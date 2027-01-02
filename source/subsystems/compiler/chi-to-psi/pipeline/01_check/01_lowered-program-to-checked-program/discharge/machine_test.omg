@@ -11073,3 +11073,446 @@ public machine test_session_ledger_and_verdict_bounded_across_multi_wave_checks(
         };
     }
 }
+
+// Positive & fail-closed negative twins for `PROP_NODE_CONTENT` (`ContentConservation`)
+// transitivity/symmetry discharge and `OBL_NORMAL_GUARANTEE` return-forwarding verification.
+public machine test_content_conservation_and_forwarding_twins()
+    satisfies ProofScopeTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sa|::symbolic_arena_create() {
+        |sa|::SymbolicPropArenaCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as arena_init } -> {
+            mutable arena: |sa|::SymbolicPropArena = move arena_init;
+            match |dynamic_buffer|::allocate::<u64>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |sa|::symbolic_arena_release(move arena);
+                    crash Trap;
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as work_init } -> {
+                    mutable work_u64: |dynamic_buffer|::DynamicBuffer<u64> = move work_init;
+                    let seg_a: [|sa|::PathSegmentRow; 1] = [|sa|::PathSegmentRow { kind: |st|::PATH_SEG_FIELD, payload: 10u64 }];
+                    let seg_b: [|sa|::PathSegmentRow; 1] = [|sa|::PathSegmentRow { kind: |st|::PATH_SEG_FIELD, payload: 20u64 }];
+                    let empty_segs: [|sa|::PathSegmentRow; 0] = [];
+
+                    // Positive 1: exact reflexivity (`old(p1).f10 == old(p1).f10`).
+                    let p_refl: u32 = |sa|::symbolic_arena_intern_content_conservation(
+                        @mutable arena,
+                        |st|::PLACE_VERSION_ENTRY,
+                        1u64,
+                        @seg_a[..],
+                        |st|::PLACE_VERSION_ENTRY,
+                        1u64,
+                        @seg_a[..]
+                    );
+                    let no_prems: [u32; 0] = [];
+                    assert_coord(|goals|::decide_content_conservation_symbolic(@arena, p_refl, @no_prems[..], @no_prems[..], @mutable work_u64) == |goals|::DECIDE_PROVED);
+
+                    // Positive 2: symmetry + 2-hop transitivity (`old(p1) == mid(p2)` && `cur(p3).f10 == mid(p2)` => `old(p1) == cur(p3).f10`).
+                    let p_hop1: u32 = |sa|::symbolic_arena_intern_content_conservation(
+                        @mutable arena,
+                        |st|::PLACE_VERSION_ENTRY,
+                        1u64,
+                        @empty_segs[..],
+                        |st|::PLACE_VERSION_CURRENT,
+                        2u64,
+                        @empty_segs[..]
+                    );
+                    let p_hop2_rev: u32 = |sa|::symbolic_arena_intern_content_conservation(
+                        @mutable arena,
+                        |st|::PLACE_VERSION_CURRENT,
+                        3u64,
+                        @seg_a[..],
+                        |st|::PLACE_VERSION_CURRENT,
+                        2u64,
+                        @empty_segs[..]
+                    );
+                    let p_goal_trans: u32 = |sa|::symbolic_arena_intern_content_conservation(
+                        @mutable arena,
+                        |st|::PLACE_VERSION_ENTRY,
+                        1u64,
+                        @empty_segs[..],
+                        |st|::PLACE_VERSION_CURRENT,
+                        3u64,
+                        @seg_a[..]
+                    );
+                    let trans_assms: [u32; 2] = [p_hop1, p_hop2_rev];
+                    assert_coord(|goals|::decide_content_conservation_symbolic(@arena, p_goal_trans, @trans_assms[..], @no_prems[..], @mutable work_u64) == |goals|::DECIDE_PROVED);
+
+                    // Negative 1: mismatched field path (`seg_b` != `seg_a`) must fail closed (`DECIDE_UNPROVED`).
+                    let p_bad_path: u32 = |sa|::symbolic_arena_intern_content_conservation(
+                        @mutable arena,
+                        |st|::PLACE_VERSION_ENTRY,
+                        1u64,
+                        @empty_segs[..],
+                        |st|::PLACE_VERSION_CURRENT,
+                        3u64,
+                        @seg_b[..]
+                    );
+                    assert_coord(|goals|::decide_content_conservation_symbolic(@arena, p_bad_path, @trans_assms[..], @no_prems[..], @mutable work_u64) == |goals|::DECIDE_UNPROVED);
+
+                    // Negative 2: mismatched version (`PLACE_VERSION_CURRENT` instead of `ENTRY`) must fail closed (`DECIDE_UNPROVED`).
+                    let p_bad_ver: u32 = |sa|::symbolic_arena_intern_content_conservation(
+                        @mutable arena,
+                        |st|::PLACE_VERSION_CURRENT,
+                        1u64,
+                        @empty_segs[..],
+                        |st|::PLACE_VERSION_CURRENT,
+                        3u64,
+                        @seg_a[..]
+                    );
+                    assert_coord(|goals|::decide_content_conservation_symbolic(@arena, p_bad_ver, @trans_assms[..], @no_prems[..], @mutable work_u64) == |goals|::DECIDE_UNPROVED);
+
+                    // 128-bit exact wide-math interval bound twins (`decide_wide_math_bound_symbolic`):
+                    let u64_ity: u32 = |sa|::symbolic_arena_intern_int_type(
+                        @mutable arena,
+                        |sa|::IntTypeRow {
+                            carrier: |lp_val|::INT_CARRIER_FIXED,
+                            sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                            bits: 64u16
+                        }
+                    );
+                    let u128_ity: u32 = |sa|::symbolic_arena_intern_int_type(
+                        @mutable arena,
+                        |sa|::IntTypeRow {
+                            carrier: |lp_val|::INT_CARRIER_FIXED,
+                            sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                            bits: 128u16
+                        }
+                    );
+                    let i64_ity: u32 = |sa|::symbolic_arena_intern_int_type(
+                        @mutable arena,
+                        |sa|::IntTypeRow {
+                            carrier: |lp_val|::INT_CARRIER_FIXED,
+                            sign: |lp_val|::SYMBOLIC_INT_SIGN_SIGNED,
+                            bits: 64u16
+                        }
+                    );
+                    let i128_ity: u32 = |sa|::symbolic_arena_intern_int_type(
+                        @mutable arena,
+                        |sa|::IntTypeRow {
+                            carrier: |lp_val|::INT_CARRIER_FIXED,
+                            sign: |lp_val|::SYMBOLIC_INT_SIGN_SIGNED,
+                            bits: 128u16
+                        }
+                    );
+                    let u64_sty: u32 = |sa|::symbolic_arena_intern_scalar_type(
+                        @mutable arena,
+                        |sa|::ScalarTypeRow {
+                            kind: |lp_val|::SCALAR_TYPE_INTEGER,
+                            int_carrier: |lp_val|::INT_CARRIER_FIXED,
+                            int_sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                            int_bits: 64u16,
+                            float_format: 0u8,
+                            callable_contract_id: 0u64
+                        }
+                    );
+                    let u128_sty: u32 = |sa|::symbolic_arena_intern_scalar_type(
+                        @mutable arena,
+                        |sa|::ScalarTypeRow {
+                            kind: |lp_val|::SCALAR_TYPE_INTEGER,
+                            int_carrier: |lp_val|::INT_CARRIER_FIXED,
+                            int_sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                            int_bits: 128u16,
+                            float_format: 0u8,
+                            callable_contract_id: 0u64
+                        }
+                    );
+                    let i64_sty: u32 = |sa|::symbolic_arena_intern_scalar_type(
+                        @mutable arena,
+                        |sa|::ScalarTypeRow {
+                            kind: |lp_val|::SCALAR_TYPE_INTEGER,
+                            int_carrier: |lp_val|::INT_CARRIER_FIXED,
+                            int_sign: |lp_val|::SYMBOLIC_INT_SIGN_SIGNED,
+                            int_bits: 64u16,
+                            float_format: 0u8,
+                            callable_contract_id: 0u64
+                        }
+                    );
+                    let s_u64_a: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 10u32, u64_sty);
+                    let s_u64_b: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 11u32, u64_sty);
+                    let s_u128_a: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 12u32, u128_sty);
+                    let s_u128_b: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 13u32, u128_sty);
+                    let s_i64_a: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 14u32, i64_sty);
+                    let s_i64_b: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 15u32, i64_sty);
+                    let w_u64_a: u32 = |sa|::symbolic_arena_intern_scalar_unary(@mutable arena, |st|::SCALAR_KIND_INTEGER_WIDEN, s_u64_a, u64_ity, u128_ity);
+                    let w_u64_b: u32 = |sa|::symbolic_arena_intern_scalar_unary(@mutable arena, |st|::SCALAR_KIND_INTEGER_WIDEN, s_u64_b, u64_ity, u128_ity);
+                    let w_i64_a: u32 = |sa|::symbolic_arena_intern_scalar_unary(@mutable arena, |st|::SCALAR_KIND_INTEGER_WIDEN, s_i64_a, i64_ity, i128_ity);
+                    let w_i64_b: u32 = |sa|::symbolic_arena_intern_scalar_unary(@mutable arena, |st|::SCALAR_KIND_INTEGER_WIDEN, s_i64_b, i64_ity, i128_ity);
+                    let w_u64_to_i128_a: u32 = |sa|::symbolic_arena_intern_scalar_unary(
+                        @mutable arena,
+                        |st|::SCALAR_KIND_INTEGER_WIDEN,
+                        s_u64_a,
+                        u64_ity,
+                        i128_ity
+                    );
+                    let w_u64_to_i128_b: u32 = |sa|::symbolic_arena_intern_scalar_unary(
+                        @mutable arena,
+                        |st|::SCALAR_KIND_INTEGER_WIDEN,
+                        s_u64_b,
+                        u64_ity,
+                        i128_ity
+                    );
+                    let u128_max_limbs: [u64; 2] = [18446744073709551615u64, 18446744073709551615u64];
+                    let i128_max_limbs: [u64; 2] = [18446744073709551615u64, 9223372036854775807u64];
+                    let m_u128_max: u32 = |sa|::symbolic_arena_intern_math_literal_wide(@mutable arena, false, @u128_max_limbs[..]);
+                    let m_i128_max: u32 = |sa|::symbolic_arena_intern_math_literal_wide(@mutable arena, false, @i128_max_limbs[..]);
+                    let m_u64_prod: u32 = |sa|::symbolic_arena_intern_math_binary(
+                        @mutable arena,
+                        |st|::MATH_KIND_MULTIPLY,
+                        |sa|::symbolic_arena_intern_math_embed(@mutable arena, w_u64_a),
+                        |sa|::symbolic_arena_intern_math_embed(@mutable arena, w_u64_b)
+                    );
+                    let m_i64_prod: u32 = |sa|::symbolic_arena_intern_math_binary(
+                        @mutable arena,
+                        |st|::MATH_KIND_MULTIPLY,
+                        |sa|::symbolic_arena_intern_math_embed(@mutable arena, w_i64_a),
+                        |sa|::symbolic_arena_intern_math_embed(@mutable arena, w_i64_b)
+                    );
+                    let m_u64_i128_prod: u32 = |sa|::symbolic_arena_intern_math_binary(
+                        @mutable arena,
+                        |st|::MATH_KIND_MULTIPLY,
+                        |sa|::symbolic_arena_intern_math_embed(@mutable arena, w_u64_to_i128_a),
+                        |sa|::symbolic_arena_intern_math_embed(@mutable arena, w_u64_to_i128_b)
+                    );
+                    let m_u128_prod: u32 = |sa|::symbolic_arena_intern_math_binary(
+                        @mutable arena,
+                        |st|::MATH_KIND_MULTIPLY,
+                        |sa|::symbolic_arena_intern_math_embed(@mutable arena, s_u128_a),
+                        |sa|::symbolic_arena_intern_math_embed(@mutable arena, s_u128_b)
+                    );
+                    let g_u64_mul_ok: u32 = |sa|::symbolic_arena_intern_math_relation(
+                        @mutable arena,
+                        |sa|::PROP_NODE_MATH_LESS_OR_EQUAL,
+                        m_u64_prod,
+                        m_u128_max
+                    );
+                    let g_i64_mul_ok: u32 = |sa|::symbolic_arena_intern_math_relation(
+                        @mutable arena,
+                        |sa|::PROP_NODE_MATH_LESS_OR_EQUAL,
+                        m_i64_prod,
+                        m_i128_max
+                    );
+                    let g_u64_i128_bad: u32 = |sa|::symbolic_arena_intern_math_relation(
+                        @mutable arena,
+                        |sa|::PROP_NODE_MATH_LESS_OR_EQUAL,
+                        m_u64_i128_prod,
+                        m_i128_max
+                    );
+                    let g_u128_mul_bad: u32 = |sa|::symbolic_arena_intern_math_relation(
+                        @mutable arena,
+                        |sa|::PROP_NODE_MATH_LESS_OR_EQUAL,
+                        m_u128_prod,
+                        m_u128_max
+                    );
+                    assert_coord(|goals|::decide_wide_math_bound_symbolic(@arena, g_u64_mul_ok, @no_prems[..], @no_prems[..]));
+                    assert_coord(|goals|::decide_wide_math_bound_symbolic(@arena, g_i64_mul_ok, @no_prems[..], @no_prems[..]));
+                    assert_coord(!|goals|::decide_wide_math_bound_symbolic(@arena, g_u64_i128_bad, @no_prems[..], @no_prems[..]));
+                    assert_coord(!|goals|::decide_wide_math_bound_symbolic(@arena, g_u128_mul_bad, @no_prems[..], @no_prems[..]));
+
+                    |dynamic_buffer|::release::<u64>(move work_u64);
+                    |sa|::symbolic_arena_release(move arena);
+                }
+            };
+        }
+    };
+
+    // End-to-end `check_wave_symbolic` forwarding positive & fail-closed negative twins:
+    // Case 0 (positive): unchanged forwarding `param1 -> OP_CAST -> TERM_RETURN` proves `old(param1) == result`.
+    // Case 1 (negative): mutating `OP_FIELD_WRITE` before returning refuses with `CHECK_REFUSAL_POSTCONDITION`.
+    // Case 2 (negative): returning `param2` when `ensures` promises `old(param1) == result` refuses with `CHECK_REFUSAL_POSTCONDITION`.
+    run_content_forwarding_case(0u8);
+    run_content_forwarding_case(1u8);
+    run_content_forwarding_case(2u8);
+
+    machine run_content_forwarding_case(
+        mode: u8
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        match |lp_ir|::lowered_program_create() {
+            |lp_ir|::LoweredProgramCreateOutcome::Failed -> {
+                crash Trap;
+            },
+            |lp_ir|::LoweredProgramCreateOutcome::Ok { program as program_init } ->
+                match |disc|::symbolic_discharge_session_create() {
+                    |disc|::SymbolicDischargeSessionCreateOutcome::Failed -> {
+                        |lp_ir|::lowered_program_release(move program_init);
+                        crash Trap;
+                    },
+                    |disc|::SymbolicDischargeSessionCreateOutcome::Ok { session as session_init } ->
+                        match |cverdict|::verdict_create() {
+                            |cverdict|::VerdictCreateOutcome::Failed -> {
+                                |disc|::symbolic_discharge_session_release(move session_init);
+                                |lp_ir|::lowered_program_release(move program_init);
+                                crash Trap;
+                            },
+                            |cverdict|::VerdictCreateOutcome::Ok { verdict as verdict_init } -> {
+                                mutable program: |lp_ir|::LoweredProgram = move program_init;
+                                mutable session: |disc|::SymbolicDischargeSession = move session_init;
+                                mutable verdict: |cverdict|::CheckedProgramVerdict = move verdict_init;
+                                |lp_ir|::init_lowered_program(@mutable program);
+
+                                let rec_ty: u32 = column_type(@mutable program.types.pool, |lp_ty|::TY_KIND_DATA, 910u32, 0u32);
+                                assert_coord(|lp_ir|::append_local(@mutable program, 9101u32, rec_ty, true, mode == 1u8) == 1u32);
+                                assert_coord(|lp_ir|::append_local(@mutable program, 9102u32, rec_ty, true, false) == 2u32);
+                                let b1: u32 = |lp_ir|::append_block(@mutable program);
+                                |lp_ir|::begin_block_insts(@mutable program, b1);
+                                let p1: u32 = |lp_ir|::append_inst(@mutable program, b1, |lp_ir|::OP_PARAM, rec_ty, 1u32, 0u32, 0u64);
+                                let p2: u32 = |lp_ir|::append_inst(@mutable program, b1, |lp_ir|::OP_PARAM, rec_ty, 2u32, 0u32, 0u64);
+                                let ret_inst: u32 = match {
+                                    mode == 0u8 -> |lp_ir|::append_inst(@mutable program, b1, |lp_ir|::OP_CAST, rec_ty, p1, 0u32, 1u64),
+                                    mode == 1u8 -> {
+                                        let zero_u64: u32 = |lp_ir|::append_inst(
+                                            @mutable program,
+                                            b1,
+                                            |lp_ir|::OP_CONST_UINT,
+                                            |lp_ty|::TYPE_U64,
+                                            0u32,
+                                            0u32,
+                                            0u64
+                                        );
+                                        _ = |lp_ir|::append_inst(@mutable program, b1, |lp_ir|::OP_FIELD_WRITE, |lp_ty|::TYPE_UNIT, p1, zero_u64, 0u64);
+                                        p1
+                                    },
+                                    _ -> |lp_ir|::append_inst(@mutable program, b1, |lp_ir|::OP_CAST, rec_ty, p2, 0u32, 1u64)
+                                };
+                                |lp_ir|::set_block_terminator(@mutable program, b1, |lp_ir|::TERM_RETURN, ret_inst, 0u32, 0u32, 0u32);
+
+                                assert_coord(|lp_ir|::append_machine(
+                                    @mutable program,
+                                    |lp_ir|::LoweredMachine {
+                                        sym_id: 9110u32,
+                                        spec_id: 9110u32,
+                                        param_start: 0u32,
+                                        param_count: 2u32,
+                                        block_start: 0u32,
+                                        block_count: 1u32,
+                                        entry_block: 1u32,
+                                        local_start: 0u32,
+                                        local_count: 2u32,
+                                        return_type: rec_ty,
+                                        ..
+                                    }
+                                ) == 1u32);
+
+                                let p1_place: u32 = |lp_bind|::place_table_intern_root(@mutable program.wave_tables.places, 1u32);
+                                let ret_place: u32 = |lp_bind|::place_table_intern_root(@mutable program.wave_tables.places, 100u32);
+                                assert_coord(p1_place == 1u32 && ret_place == 2u32);
+
+                                let empty_segs: [|sa|::PathSegmentRow; 0] = [];
+                                let cat_content_goal: u32 = |sa|::symbolic_arena_intern_content_conservation(
+                                    @mutable program.symbolic_catalog.contract_props,
+                                    |st|::PLACE_VERSION_ENTRY,
+                                    p1_place as u64,
+                                    @empty_segs[..],
+                                    |st|::PLACE_VERSION_CURRENT,
+                                    2147483640u64,
+                                    @empty_segs[..]
+                                );
+                                assert_coord(cat_content_goal != |sa|::SYMBOLIC_NONE);
+                                assert_coord(|sym_tables|::symbolic_catalog_push_machine_ensures(
+                                    @mutable program.symbolic_catalog,
+                                    |sym_tables|::ContractClauseRow {
+                                        machine_id: 1u32,
+                                        clause_index: 0u32,
+                                        prop_id: cat_content_goal,
+                                        flags: |sym_tables|::CATALOG_CLAUSE_FLAG_ORDINARY
+                                    }
+                                ) == 1u32);
+                                assert_coord(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineContractSpan>(
+                                    @mutable program.symbolic_catalog.machine_spans,
+                                    |sym_tables|::MachineContractSpan { machine_id: 1u32, ensures_start: 0u32, ensures_len: 1u32, .. }
+                                ));
+
+                                let body_content_goal: u32 = |sa|::symbolic_arena_intern_content_conservation(
+                                    @mutable program.wave_tables.body_props,
+                                    |st|::PLACE_VERSION_ENTRY,
+                                    p1_place as u64,
+                                    @empty_segs[..],
+                                    |st|::PLACE_VERSION_CURRENT,
+                                    2147483640u64,
+                                    @empty_segs[..]
+                                );
+                                assert_coord(body_content_goal != |sa|::SYMBOLIC_NONE);
+                                let empty_disps: [|lp_edges|::Disposition; 0] = [];
+                                let exit_edge: u32 = |lp_edges|::edge_table_push(
+                                    @mutable program.wave_tables.edges,
+                                    1u32,
+                                    |lp_edges|::Destination { kind: |lp_edges|::DEST_RETURN, block_id: 0u64 },
+                                    @empty_disps[..],
+                                    0u32
+                                );
+                                assert_coord(exit_edge == 1u32);
+                                let pub_obl: u32 = |lp_obl|::obligation_table_push(
+                                    @mutable program.wave_tables.obligations,
+                                    |lp_obl|::ObligationRow {
+                                        kind: |lp_obl|::OBL_PUBLISHED_GUARANTEE,
+                                        primary_id: 0u64,
+                                        secondary_id: 0u64,
+                                        aux_tag: 0u8,
+                                        aux_id: body_content_goal as u64,
+                                        created_at: |lp_obl|::ProgramPoint {
+                                            kind: |lp_obl|::PT_BLOCK_ENTRY,
+                                            primary_id: 1u64,
+                                            action_ordinal: 0u32
+                                        }
+                                    }
+                                );
+                                let ng_obl: u32 = |lp_obl|::obligation_table_push(
+                                    @mutable program.wave_tables.obligations,
+                                    |lp_obl|::ObligationRow {
+                                        kind: |lp_obl|::OBL_NORMAL_GUARANTEE,
+                                        primary_id: exit_edge as u64,
+                                        secondary_id: 0u64,
+                                        aux_tag: 0u8,
+                                        aux_id: pub_obl as u64,
+                                        created_at: |lp_obl|::ProgramPoint {
+                                            kind: |lp_obl|::PT_EDGE,
+                                            primary_id: exit_edge as u64,
+                                            action_ordinal: 0u32
+                                        }
+                                    }
+                                );
+                                assert_coord(pub_obl == 1u32 && ng_obl == 2u32);
+                                assert_coord(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineWaveSpan>(
+                                    @mutable program.wave_tables.machine_spans,
+                                    |sym_tables|::MachineWaveSpan {
+                                        machine_id: 1u32,
+                                        place_len: 2u32,
+                                        edge_len: 1u32,
+                                        obligation_len: 2u32,
+                                        ..
+                                    }
+                                ));
+                                program.wave_start = 0u32;
+                                program.wave_end = program.machine_count;
+
+                                let outcome: |disc|::WaveCheckOutcome = |disc|::check_wave_symbolic(
+                                    @program,
+                                    @mutable session,
+                                    64u64,
+                                    0u64,
+                                    1u64,
+                                    |mach|::machine_check_policy_default(),
+                                    @mutable verdict
+                                );
+                                match mode == 0u8 {
+                                    true -> assert_coord(outcome.ok && outcome.status == |disc|::WAVE_CHECK_OK),
+                                    false ->
+                                        assert_coord(!outcome.ok && outcome.status == |disc|::WAVE_CHECK_ERR_MACHINE_REFUSED && outcome.refusal_kind == |cverdict|::CHECK_REFUSAL_POSTCONDITION)
+                                };
+
+                                |disc|::symbolic_discharge_session_release(move session);
+                                |cverdict|::verdict_release(move verdict);
+                                |lp_ir|::lowered_program_release(move program);
+                            }
+                        }
+                }
+        };
+    }
+}

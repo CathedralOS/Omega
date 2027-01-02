@@ -5677,3 +5677,140 @@ public machine test_fixed_array_index_extent_emitted_at_operation_point_twins()
         out
     }
 }
+
+// Positive & negative twins for pool-allocated `TY_KIND_INT` (`u128` / `i128`)
+// arithmetic safety obligations, 128-bit wide carrier bounds, and exact vs widening casts.
+public machine test_u128_i128_type_pool_arithmetic_and_cast_twins()
+    satisfies WaveObligationsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |lowered_program|::lowered_program_create() {
+        |lowered_program|::LoweredProgramCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |lowered_program|::LoweredProgramCreateOutcome::Ok { program as program_init } -> {
+            mutable program: |lowered_program|::LoweredProgram = move program_init;
+            |lowered_program|::init_lowered_program(@mutable program);
+
+            let u128_ty: u32 = push_test_type(@mutable program, |lowered_types|::TY_KIND_INT, 0u32, 128u32);
+            let i128_ty: u32 = push_test_type(@mutable program, |lowered_types|::TY_KIND_INT, 1u32, 128u32);
+            assert_true(u128_ty > |lowered_types|::TYPE_ADDRESS && i128_ty > |lowered_types|::TYPE_ADDRESS);
+
+            assert_true(|lowered_program|::append_local(@mutable program, 7901u32, |lowered_types|::TYPE_U64, true, false) == 1u32);
+            assert_true(|lowered_program|::append_local(@mutable program, 7902u32, |lowered_types|::TYPE_U64, true, false) == 2u32);
+            assert_true(|lowered_program|::append_local(@mutable program, 7903u32, i128_ty, true, false) == 3u32);
+            assert_true(|lowered_program|::append_local(@mutable program, 7904u32, |lowered_types|::TYPE_F64, true, false) == 4u32);
+
+            let b1: u32 = |lowered_program|::append_block(@mutable program);
+            |lowered_program|::begin_block_insts(@mutable program, b1);
+
+            let p_count: u32 = |lowered_program|::append_inst(@mutable program, b1, |lowered_program|::OP_PARAM, |lowered_types|::TYPE_U64, 1u32, 0u32, 0u64);
+            let p_stride: u32 = |lowered_program|::append_inst(@mutable program, b1, |lowered_program|::OP_PARAM, |lowered_types|::TYPE_U64, 2u32, 0u32, 0u64);
+            let p_signed: u32 = |lowered_program|::append_inst(@mutable program, b1, |lowered_program|::OP_PARAM, i128_ty, 3u32, 0u32, 0u64);
+            let p_flt: u32 = |lowered_program|::append_inst(@mutable program, b1, |lowered_program|::OP_PARAM, |lowered_types|::TYPE_F64, 4u32, 0u32, 0u64);
+
+            // Positive 1: widening cast `u64 as u128` emits OBL_OPERATION_SAFETY with goal `Truth`.
+            let widen_count: u32 = |lowered_program|::append_inst(@mutable program, b1, |lowered_program|::OP_CAST, u128_ty, p_count, 0u32, 0u64);
+            let widen_stride: u32 = |lowered_program|::append_inst(@mutable program, b1, |lowered_program|::OP_CAST, u128_ty, p_stride, 0u32, 0u64);
+            // Positive 2: exact `u128 * u128` (`checked_byte_count` pattern) emits OBL_OPERATION_SAFETY with 128-bit wide max bound.
+            let exact_mul_u128: u32 = |lowered_program|::append_inst(@mutable program, b1, |lowered_program|::OP_MUL, u128_ty, widen_count, widen_stride, 0u64);
+            // Positive 3: narrowing exact cast `u128 as u64` emits OBL_OPERATION_SAFETY with non-trivial upper bound (`PROP_NODE_MATH_LESS_OR_EQUAL`).
+            let narrow_u64: u32 = |lowered_program|::append_inst(
+                @mutable program,
+                b1,
+                |lowered_program|::OP_CAST,
+                |lowered_types|::TYPE_U64,
+                exact_mul_u128,
+                0u32,
+                0u64
+            );
+            // Positive 4: exact `i128 + i128` emits OBL_OPERATION_SAFETY with conjunction of 128-bit signed lower and upper bounds.
+            let exact_add_i128: u32 = |lowered_program|::append_inst(@mutable program, b1, |lowered_program|::OP_ADD, i128_ty, p_signed, p_signed, 0u64);
+            // Positive 5: narrowing exact cast `i128 as u64` requires BOTH lower and upper bounds (`PROP_NODE_CONJUNCTION`).
+            let narrow_i128_to_u64: u32 = |lowered_program|::append_inst(
+                @mutable program,
+                b1,
+                |lowered_program|::OP_CAST,
+                |lowered_types|::TYPE_U64,
+                p_signed,
+                0u32,
+                0u64
+            );
+            // Negative twin 1: wrapping `u128 *% u128` (`imm_u64 = 1`) must NOT emit OBL_OPERATION_SAFETY.
+            let wrap_mul_u128: u32 = |lowered_program|::append_inst(@mutable program, b1, |lowered_program|::OP_MUL, u128_ty, widen_count, widen_stride, 1u64);
+            // Negative twin 2: float `f64 * f64` must NOT emit OBL_OPERATION_SAFETY.
+            let flt_mul: u32 = |lowered_program|::append_inst(@mutable program, b1, |lowered_program|::OP_MUL, |lowered_types|::TYPE_F64, p_flt, p_flt, 0u64);
+
+            assert_true(widen_count != 0u32 && widen_stride != 0u32 && exact_mul_u128 != 0u32 && narrow_u64 != 0u32 && exact_add_i128 != 0u32
+                && narrow_i128_to_u64 != 0u32 && wrap_mul_u128 != 0u32 && flt_mul != 0u32);
+            |lowered_program|::set_block_terminator(@mutable program, b1, |lowered_program|::TERM_RETURN, narrow_u64, 0u32, 0u32, 0u32);
+
+            assert_true(|lowered_program|::append_machine(
+                @mutable program,
+                |lowered_program|::LoweredMachine {
+                    sym_id: 7910u32,
+                    spec_id: 7910u32,
+                    param_start: 0u32,
+                    param_count: 4u32,
+                    block_start: 0u32,
+                    block_count: 1u32,
+                    entry_block: 1u32,
+                    local_start: 0u32,
+                    local_count: 4u32,
+                    return_type: |lowered_types|::TYPE_U64,
+                    ..
+                }
+            ) == 1u32);
+
+            let res: |wave_builder|::WaveBuildOutcome = |wave_builder|::build_wave_tables(@mutable program, 0u64, 1u64);
+            assert_true(res.ok && res.machines_built == 1u32);
+
+            let obls: @[|lp_obl|::ObligationRow] = |dynamic_buffer|::as_slice::<|lp_obl|::ObligationRow>(@program.wave_tables.obligations.rows);
+            let widen_goal: u32 = find_safety_goal_for_op(obls, widen_count as u64, 0u64);
+            let mul_goal: u32 = find_safety_goal_for_op(obls, exact_mul_u128 as u64, 0u64);
+            let narrow_goal: u32 = find_safety_goal_for_op(obls, narrow_u64 as u64, 0u64);
+            let add_i128_goal: u32 = find_safety_goal_for_op(obls, exact_add_i128 as u64, 0u64);
+            let i128_to_u64_goal: u32 = find_safety_goal_for_op(obls, narrow_i128_to_u64 as u64, 0u64);
+            let wrap_mul_goal: u32 = find_safety_goal_for_op(obls, wrap_mul_u128 as u64, 0u64);
+            let flt_mul_goal: u32 = find_safety_goal_for_op(obls, flt_mul as u64, 0u64);
+
+            // Assert positive obligations exist with exact proposition kinds.
+            assert_true(widen_goal != 0u32 && |sa|::symbolic_arena_get_prop(@program.wave_tables.body_props, widen_goal).node.kind == |sa|::PROP_NODE_TRUTH);
+            assert_true(mul_goal != 0u32);
+            let mul_node: |sa|::PropositionNode = |sa|::symbolic_arena_get_prop(@program.wave_tables.body_props, mul_goal).node;
+            assert_true(mul_node.kind == |sa|::PROP_NODE_MATH_LESS_OR_EQUAL);
+            let max_u128_math: |sa|::MathNodeLookup = |sa|::symbolic_arena_get_math(@program.wave_tables.body_props, mul_node.b);
+            assert_true(max_u128_math.found && max_u128_math.node.flags == |sa|::MATH_LIT_WIDE);
+            assert_true(narrow_goal != 0u32 && |sa|::symbolic_arena_get_prop(@program.wave_tables.body_props, narrow_goal).node.kind == |sa|::PROP_NODE_MATH_LESS_OR_EQUAL);
+            assert_true(add_i128_goal != 0u32 && |sa|::symbolic_arena_get_prop(@program.wave_tables.body_props, add_i128_goal).node.kind == |sa|::PROP_NODE_CONJUNCTION);
+            assert_true(i128_to_u64_goal != 0u32 && |sa|::symbolic_arena_get_prop(@program.wave_tables.body_props, i128_to_u64_goal).node.kind == |sa|::PROP_NODE_CONJUNCTION);
+            // Assert negative twins emit NO safety obligation.
+            assert_true(wrap_mul_goal == 0u32 && flt_mul_goal == 0u32);
+
+            |lowered_program|::lowered_program_release(move program);
+        }
+    };
+
+    machine find_safety_goal_for_op(
+        rows: @[|lp_obl|::ObligationRow],
+        target_op: u64,
+        cursor: u64
+    ) -> u32
+        requires cursor <= rows.length
+        reaches none
+        terminates by rows.length - cursor
+    {
+        let found: u32 = match cursor == rows.length {
+            true -> 0u32,
+            false -> {
+                let r: |lp_obl|::ObligationRow = rows[cursor];
+                match r.kind == |lp_obl|::OBL_OPERATION_SAFETY && r.primary_id == target_op {
+                    true -> (r.secondary_id & 4294967295u64) as u32,
+                    false -> find_safety_goal_for_op(rows, target_op, cursor + 1u64)
+                }
+            }
+        };
+        found
+    }
+}

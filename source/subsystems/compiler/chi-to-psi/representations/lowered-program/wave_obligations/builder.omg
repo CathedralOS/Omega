@@ -2464,6 +2464,29 @@ machine transplant_scalar_between_arenas(
 // Integer type classification and canonical arithmetic/cast/bounds safety goals
 // ---------------------------------------------------------------------------
 
+machine unwrap_int_carrier_type(
+    pool: @|lowered_types|::TypePool,
+    type_id: u32
+) -> u32
+    reaches none
+{
+    let unwrapped: u32 = match |lowered_types|::type_kind(pool, type_id) == |lowered_types|::TY_KIND_POLICY_INTEGER {
+        true -> |lowered_types|::type_data_a(pool, type_id),
+        false -> type_id
+    };
+    unwrapped
+}
+
+machine is_int_type_in_pool(
+    pool: @|lowered_types|::TypePool,
+    type_id: u32
+) -> bool8
+    reaches none
+{
+    let carrier: u32 = unwrap_int_carrier_type(pool, type_id);
+    (carrier >= |lowered_types|::TYPE_U8 && carrier <= |lowered_types|::TYPE_ADDRESS) || |lowered_types|::type_kind(pool, carrier) == |lowered_types|::TY_KIND_INT
+}
+
 machine classify_value_scalar_type(
     pool: @|lowered_types|::TypePool,
     type_id: u32
@@ -2471,9 +2494,10 @@ machine classify_value_scalar_type(
     reaches none
 {
     let is_bool: bool8 = type_id == |lowered_types|::TYPE_BOOL || |lowered_types|::is_boolean_type(pool, type_id);
+    let is_int: bool8 = is_int_type_in_pool(pool, type_id);
     transition {
         is_bool -> |lp_val|::SCALAR_TYPE_BOOLEAN,
-        type_id >= |lowered_types|::TYPE_U8 && type_id <= |lowered_types|::TYPE_ADDRESS -> |lp_val|::SCALAR_TYPE_INTEGER,
+        is_int -> |lp_val|::SCALAR_TYPE_INTEGER,
         type_id == |lowered_types|::TYPE_F32 || type_id == |lowered_types|::TYPE_F64 -> |lp_val|::SCALAR_TYPE_IEEE_FLOAT,
         _ -> |lp_val|::SCALAR_TYPE_NONE
     }
@@ -2485,6 +2509,23 @@ machine is_signed_int_type(
     reaches none
 {
     type_id >= |lowered_types|::TYPE_I8 && type_id <= |lowered_types|::TYPE_I64
+}
+
+machine is_signed_int_type_in_pool(
+    pool: @|lowered_types|::TypePool,
+    type_id: u32
+) -> bool8
+    reaches none
+{
+    let carrier: u32 = unwrap_int_carrier_type(pool, type_id);
+    let carrier_kind: u8 = |lowered_types|::type_kind(pool, carrier);
+    let carrier_signed_flag: u32 = |lowered_types|::type_data_a(pool, carrier);
+    transition {
+        carrier >= |lowered_types|::TYPE_I8 && carrier <= |lowered_types|::TYPE_I64 -> true,
+        (carrier >= |lowered_types|::TYPE_U8 && carrier <= |lowered_types|::TYPE_U64) || carrier == |lowered_types|::TYPE_ADDRESS -> false,
+        carrier_kind == |lowered_types|::TY_KIND_INT -> carrier_signed_flag == 1u32,
+        _ -> false
+    }
 }
 
 machine int_type_bits_u16(
@@ -2500,30 +2541,24 @@ machine int_type_bits_u16(
     }
 }
 
-machine int_type_unsigned_max_u64(
-    bits: u16
-) -> u64
+machine int_type_bits_in_pool(
+    pool: @|lowered_types|::TypePool,
+    type_id: u32
+) -> u16
     reaches none
 {
-    transition {
-        bits == 8u16 -> 255u64,
-        bits == 16u16 -> 65535u64,
-        bits == 32u16 -> 4294967295u64,
-        _ -> 18446744073709551615u64
-    }
-}
-
-machine int_type_signed_max_u64(
-    bits: u16
-) -> u64
-    reaches none
-{
-    transition {
-        bits == 8u16 -> 127u64,
-        bits == 16u16 -> 32767u64,
-        bits == 32u16 -> 2147483647u64,
-        _ -> 9223372036854775807u64
-    }
+    let carrier: u32 = unwrap_int_carrier_type(pool, type_id);
+    let carrier_kind: u8 = |lowered_types|::type_kind(pool, carrier);
+    let raw_bits: u32 = |lowered_types|::type_data_b(pool, carrier);
+    let bits: u16 = match {
+        carrier == |lowered_types|::TYPE_U8 || carrier == |lowered_types|::TYPE_I8 -> 8u16,
+        carrier == |lowered_types|::TYPE_U16 || carrier == |lowered_types|::TYPE_I16 -> 16u16,
+        carrier == |lowered_types|::TYPE_U32 || carrier == |lowered_types|::TYPE_I32 -> 32u16,
+        carrier == |lowered_types|::TYPE_U64 || carrier == |lowered_types|::TYPE_I64 || carrier == |lowered_types|::TYPE_ADDRESS -> 64u16,
+        carrier_kind == |lowered_types|::TY_KIND_INT && raw_bits > 0u32 && raw_bits <= 65535u32 -> raw_bits as u16,
+        _ -> 64u16
+    };
+    bits
 }
 
 machine int_type_signed_min_mag_u64(
@@ -2539,31 +2574,108 @@ machine int_type_signed_min_mag_u64(
     }
 }
 
-machine intern_carrier_min_math(
+machine intern_carrier_min_math_for_spec(
     arena: @mutable |sa|::SymbolicPropArena,
-    type_id: u32
+    is_signed: bool8,
+    bits: u16
 ) -> u32
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: u32 = match is_signed_int_type(type_id) {
-        false -> |sa|::symbolic_arena_intern_math_literal_inline(arena, 0u64, false),
-        true -> |sa|::symbolic_arena_intern_math_literal_inline(arena, int_type_signed_min_mag_u64(int_type_bits_u16(type_id)), true)
+    let outcome: u32 = match !is_signed {
+        true -> |sa|::symbolic_arena_intern_math_literal_inline(arena, 0u64, false),
+        false ->
+            match {
+                bits == 0u16 -> |sa|::SYMBOLIC_NONE,
+                bits <= 64u16 -> {
+                    let min_mag: u64 = match {
+                        bits == 8u16 -> 128u64,
+                        bits == 16u16 -> 32768u64,
+                        bits == 32u16 -> 2147483648u64,
+                        bits == 64u16 -> 9223372036854775808u64,
+                        _ -> 1u64 << ((bits - 1u16) as u64)
+                    };
+                    |sa|::symbolic_arena_intern_math_literal_inline(arena, min_mag, true)
+                },
+                bits <= 128u16 -> {
+                    let high_shift: u64 = (bits - 65u16) as u64;
+                    let limbs: [u64; 2] = [0u64, 1u64 << high_shift];
+                    |sa|::symbolic_arena_intern_math_literal_wide(arena, true, @limbs[..])
+                },
+                _ -> |sa|::SYMBOLIC_NONE
+            }
     };
     outcome
 }
 
-machine intern_carrier_max_math(
+machine intern_carrier_max_math_for_spec(
+    arena: @mutable |sa|::SymbolicPropArena,
+    is_signed: bool8,
+    bits: u16
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u32 = match {
+        bits == 0u16 -> |sa|::SYMBOLIC_NONE,
+        !is_signed && bits <= 64u16 -> {
+            let max_val: u64 = match {
+                bits == 8u16 -> 255u64,
+                bits == 16u16 -> 65535u64,
+                bits == 32u16 -> 4294967295u64,
+                bits == 64u16 -> 18446744073709551615u64,
+                _ -> (1u64 << (bits as u64)) - 1u64
+            };
+            |sa|::symbolic_arena_intern_math_literal_inline(arena, max_val, false)
+        },
+        is_signed && bits <= 64u16 -> {
+            let max_val: u64 = match {
+                bits == 8u16 -> 127u64,
+                bits == 16u16 -> 32767u64,
+                bits == 32u16 -> 2147483647u64,
+                bits == 64u16 -> 9223372036854775807u64,
+                _ -> (1u64 << ((bits - 1u16) as u64)) - 1u64
+            };
+            |sa|::symbolic_arena_intern_math_literal_inline(arena, max_val, false)
+        },
+        !is_signed && bits <= 128u16 -> {
+            let high_limb: u64 = match bits == 128u16 {
+                true -> 18446744073709551615u64,
+                false -> (1u64 << ((bits - 64u16) as u64)) - 1u64
+            };
+            let limbs: [u64; 2] = [18446744073709551615u64, high_limb];
+            |sa|::symbolic_arena_intern_math_literal_wide(arena, false, @limbs[..])
+        },
+        is_signed && bits <= 128u16 -> {
+            let high_bits: u16 = bits - 65u16;
+            let high_limb: u64 = match high_bits == 0u16 {
+                true -> 0u64,
+                false -> (1u64 << (high_bits as u64)) - 1u64
+            };
+            let limbs: [u64; 2] = [18446744073709551615u64, high_limb];
+            |sa|::symbolic_arena_intern_math_literal_wide(arena, false, @limbs[..])
+        },
+        _ -> |sa|::SYMBOLIC_NONE
+    };
+    outcome
+}
+
+machine intern_carrier_min_math_in_pool(
+    pool: @|lowered_types|::TypePool,
     arena: @mutable |sa|::SymbolicPropArena,
     type_id: u32
 ) -> u32
     reaches |virtual_memory|::OsPageMemory
 {
-    let bits: u16 = int_type_bits_u16(type_id);
-    let outcome: u32 = match is_signed_int_type(type_id) {
-        false -> |sa|::symbolic_arena_intern_math_literal_inline(arena, int_type_unsigned_max_u64(bits), false),
-        true -> |sa|::symbolic_arena_intern_math_literal_inline(arena, int_type_signed_max_u64(bits), false)
-    };
-    outcome
+    intern_carrier_min_math_for_spec(arena, is_signed_int_type_in_pool(pool, type_id), int_type_bits_in_pool(pool, type_id))
+}
+
+machine intern_carrier_max_math_in_pool(
+    pool: @|lowered_types|::TypePool,
+    arena: @mutable |sa|::SymbolicPropArena,
+    type_id: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    intern_carrier_max_math_for_spec(arena, is_signed_int_type_in_pool(pool, type_id), int_type_bits_in_pool(pool, type_id))
 }
 
 machine intern_body_scalar_type_for(
@@ -2599,12 +2711,13 @@ machine intern_body_scalar_type_for(
             }
         },
         _ -> {
-            let sign: u8 = match is_signed_int_type(type_id) {
+            let carrier_id: u32 = unwrap_int_carrier_type(pool, type_id);
+            let sign: u8 = match is_signed_int_type_in_pool(pool, carrier_id) {
                 true -> |lp_val|::SYMBOLIC_INT_SIGN_SIGNED,
                 false -> |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED
             };
-            let bits: u16 = int_type_bits_u16(type_id);
-            let carrier: u8 = match type_id == |lowered_types|::TYPE_ADDRESS {
+            let bits: u16 = int_type_bits_in_pool(pool, carrier_id);
+            let carrier: u8 = match carrier_id == |lowered_types|::TYPE_ADDRESS {
                 true -> |lp_val|::INT_CARRIER_ADDRESS,
                 false -> |lp_val|::INT_CARRIER_FIXED
             };
@@ -2709,16 +2822,17 @@ machine nominal_data_symbol_for_type(
 }
 
 machine decode_signed_const(
+    pool: @|lowered_types|::TypePool,
     type_id: u32,
     arg_a: u32,
     raw_bits: u64
 ) -> SignedConstDecoded
     reaches none
 {
-    let bits: u16 = int_type_bits_u16(type_id);
+    let bits: u16 = int_type_bits_in_pool(pool, type_id);
     let outcome: SignedConstDecoded = match {
         arg_a != 0u32 -> SignedConstDecoded { is_neg: true, mag: raw_bits },
-        !is_signed_int_type(type_id) -> SignedConstDecoded { is_neg: false, mag: raw_bits },
+        !is_signed_int_type_in_pool(pool, type_id) -> SignedConstDecoded { is_neg: false, mag: raw_bits },
         bits == 8u16 -> {
             let low: u64 = raw_bits & 255u64;
             match low >= 128u64 {
@@ -2858,7 +2972,7 @@ machine intern_path_scalar_term_for(
                 skind == |lp_val|::SCALAR_TYPE_BOOLEAN ->
                     |sa|::symbolic_arena_intern_scalar_field_or_extent(arena, |st|::SCALAR_KIND_BOOLEAN_FIELD, version, 0u8, root_place as u64, 0u32, segs),
                 skind == |lp_val|::SCALAR_TYPE_INTEGER -> {
-                    let ity: u32 = intern_body_int_type_for(arena, leaf_type_id);
+                    let ity: u32 = intern_body_int_type_in_pool(pool, arena, leaf_type_id);
                     match ity != |sa|::SYMBOLIC_NONE {
                         true ->
                             |sa|::symbolic_arena_intern_scalar_field_or_extent(
@@ -3143,7 +3257,7 @@ machine intern_field_scalar_term_for(
                         @segs[..]
                     ),
                 skind == |lp_val|::SCALAR_TYPE_INTEGER -> {
-                    let ity: u32 = intern_body_int_type_for(arena, field_type_id);
+                    let ity: u32 = intern_body_int_type_in_pool(pool, arena, field_type_id);
                     match ity != |sa|::SYMBOLIC_NONE {
                         true ->
                             |sa|::symbolic_arena_intern_scalar_field_or_extent(
@@ -4944,32 +5058,52 @@ machine intern_body_int_type_for(
     |sa|::symbolic_arena_intern_int_type(arena, |sa|::IntTypeRow { carrier: carrier, sign: sign, bits: bits })
 }
 
-machine build_arith_safety_goal(
+machine intern_body_int_type_in_pool(
+    pool: @|lowered_types|::TypePool,
+    arena: @mutable |sa|::SymbolicPropArena,
+    type_id: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let carrier_id: u32 = unwrap_int_carrier_type(pool, type_id);
+    let sign: u8 = match is_signed_int_type_in_pool(pool, carrier_id) {
+        true -> |lp_val|::SYMBOLIC_INT_SIGN_SIGNED,
+        false -> |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED
+    };
+    let bits: u16 = int_type_bits_in_pool(pool, carrier_id);
+    let carrier: u8 = match carrier_id == |lowered_types|::TYPE_ADDRESS {
+        true -> |lp_val|::INT_CARRIER_ADDRESS,
+        false -> |lp_val|::INT_CARRIER_FIXED
+    };
+    |sa|::symbolic_arena_intern_int_type(arena, |sa|::IntTypeRow { carrier: carrier, sign: sign, bits: bits })
+}
+
+machine build_arith_safety_goal_spec(
     arena: @mutable |sa|::SymbolicPropArena,
     op: u8,
     is_exact: bool8,
-    type_id: u32,
-    count_type_id: u32,
+    is_signed: bool8,
+    bits: u16,
+    count_is_signed: bool8,
+    count_int_tid: u32,
     left_term: u32,
     right_term: u32,
     int_tid: u32
 ) -> u32
     reaches |virtual_memory|::OsPageMemory
 {
-    let is_signed: bool8 = is_signed_int_type(type_id);
-    let bits: u16 = int_type_bits_u16(type_id);
     let outcome: u32 = match {
         left_term == |sa|::SYMBOLIC_NONE || right_term == |sa|::SYMBOLIC_NONE -> |sa|::SYMBOLIC_NONE,
         op == |lowered_program|::OP_ADD -> {
             let ml: u32 = |sa|::symbolic_arena_intern_math_embed(arena, left_term);
             let mr: u32 = |sa|::symbolic_arena_intern_math_embed(arena, right_term);
             let sum: u32 = |sa|::symbolic_arena_intern_math_binary(arena, |st|::MATH_KIND_ADD, ml, mr);
-            let max_m: u32 = intern_carrier_max_math(arena, type_id);
+            let max_m: u32 = intern_carrier_max_math_for_spec(arena, is_signed, bits);
             let upper: u32 = |sa|::symbolic_arena_intern_math_relation(arena, |sa|::PROP_NODE_MATH_LESS_OR_EQUAL, sum, max_m);
             match is_signed {
                 false -> upper,
                 true -> {
-                    let min_m: u32 = intern_carrier_min_math(arena, type_id);
+                    let min_m: u32 = intern_carrier_min_math_for_spec(arena, is_signed, bits);
                     let lower: u32 = |sa|::symbolic_arena_intern_math_relation(arena, |sa|::PROP_NODE_MATH_LESS_OR_EQUAL, min_m, sum);
                     let parts: [u32; 2] = [lower, upper];
                     |sa|::symbolic_arena_intern_conjunction(arena, @parts[..])
@@ -4980,12 +5114,12 @@ machine build_arith_safety_goal(
             let ml: u32 = |sa|::symbolic_arena_intern_math_embed(arena, left_term);
             let mr: u32 = |sa|::symbolic_arena_intern_math_embed(arena, right_term);
             let diff: u32 = |sa|::symbolic_arena_intern_math_binary(arena, |st|::MATH_KIND_SUBTRACT, ml, mr);
-            let min_m: u32 = intern_carrier_min_math(arena, type_id);
+            let min_m: u32 = intern_carrier_min_math_for_spec(arena, is_signed, bits);
             let lower: u32 = |sa|::symbolic_arena_intern_math_relation(arena, |sa|::PROP_NODE_MATH_LESS_OR_EQUAL, min_m, diff);
             match is_signed {
                 false -> lower,
                 true -> {
-                    let max_m: u32 = intern_carrier_max_math(arena, type_id);
+                    let max_m: u32 = intern_carrier_max_math_for_spec(arena, is_signed, bits);
                     let upper: u32 = |sa|::symbolic_arena_intern_math_relation(arena, |sa|::PROP_NODE_MATH_LESS_OR_EQUAL, diff, max_m);
                     let parts: [u32; 2] = [lower, upper];
                     |sa|::symbolic_arena_intern_conjunction(arena, @parts[..])
@@ -4996,12 +5130,12 @@ machine build_arith_safety_goal(
             let ml: u32 = |sa|::symbolic_arena_intern_math_embed(arena, left_term);
             let mr: u32 = |sa|::symbolic_arena_intern_math_embed(arena, right_term);
             let prod: u32 = |sa|::symbolic_arena_intern_math_binary(arena, |st|::MATH_KIND_MULTIPLY, ml, mr);
-            let max_m: u32 = intern_carrier_max_math(arena, type_id);
+            let max_m: u32 = intern_carrier_max_math_for_spec(arena, is_signed, bits);
             let upper: u32 = |sa|::symbolic_arena_intern_math_relation(arena, |sa|::PROP_NODE_MATH_LESS_OR_EQUAL, prod, max_m);
             match is_signed {
                 false -> upper,
                 true -> {
-                    let min_m: u32 = intern_carrier_min_math(arena, type_id);
+                    let min_m: u32 = intern_carrier_min_math_for_spec(arena, is_signed, bits);
                     let lower: u32 = |sa|::symbolic_arena_intern_math_relation(arena, |sa|::PROP_NODE_MATH_LESS_OR_EQUAL, min_m, prod);
                     let parts: [u32; 2] = [lower, upper];
                     |sa|::symbolic_arena_intern_conjunction(arena, @parts[..])
@@ -5028,8 +5162,22 @@ machine build_arith_safety_goal(
                             let neg_two: u32 = |sa|::symbolic_arena_intern_scalar_int(arena, int_tid, 2u64, true);
                             let neg_one: u32 = |sa|::symbolic_arena_intern_scalar_int(arena, int_tid, 1u64, true);
                             let pos_one: u32 = |sa|::symbolic_arena_intern_scalar_int(arena, int_tid, 1u64, false);
-                            let min_plus_one_mag: u64 = int_type_signed_min_mag_u64(bits) -| 1u64;
-                            let min_p1: u32 = |sa|::symbolic_arena_intern_scalar_int(arena, int_tid, min_plus_one_mag, true);
+                            let min_p1: u32 = match {
+                                bits <= 64u16 -> {
+                                    let min_plus_one_mag: u64 = int_type_signed_min_mag_u64(bits) -| 1u64;
+                                    |sa|::symbolic_arena_intern_scalar_int(arena, int_tid, min_plus_one_mag, true)
+                                },
+                                bits <= 128u16 -> {
+                                    let high_bits: u16 = bits - 65u16;
+                                    let high_limb: u64 = match high_bits == 0u16 {
+                                        true -> 0u64,
+                                        false -> (1u64 << (high_bits as u64)) - 1u64
+                                    };
+                                    let limbs: [u64; 2] = [18446744073709551615u64, high_limb];
+                                    |sa|::symbolic_arena_intern_scalar_wide_int(arena, int_tid, true, @limbs[..])
+                                },
+                                _ -> |sa|::SYMBOLIC_NONE
+                            };
                             let b_neg2: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_OR_EQUAL, right_term, neg_two);
                             let b_pos1: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_OR_EQUAL, pos_one, right_term);
                             let c_neg1: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_OR_EQUAL, right_term, neg_one);
@@ -5042,11 +5190,10 @@ machine build_arith_safety_goal(
                     }
             },
         op == |lowered_program|::OP_SHR || op == |lowered_program|::OP_SHL -> {
-            let count_int_tid: u32 = intern_body_int_type_for(arena, count_type_id);
             let max_shift: u64 = (bits as u64) -| 1u64;
             let max_s: u32 = |sa|::symbolic_arena_intern_scalar_int(arena, count_int_tid, max_shift, false);
             let upper_cnt: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_OR_EQUAL, right_term, max_s);
-            let cnt_prop: u32 = match is_signed_int_type(count_type_id) {
+            let cnt_prop: u32 = match count_is_signed {
                 false -> upper_cnt,
                 true -> {
                     let zero_s: u32 = |sa|::symbolic_arena_intern_scalar_int(arena, count_int_tid, 0u64, false);
@@ -5061,7 +5208,7 @@ machine build_arith_safety_goal(
                     let ml: u32 = |sa|::symbolic_arena_intern_math_embed(arena, left_term);
                     let mr: u32 = |sa|::symbolic_arena_intern_math_embed(arena, right_term);
                     let shl_m: u32 = |sa|::symbolic_arena_intern_math_binary(arena, |st|::MATH_KIND_SHIFT_LEFT, ml, mr);
-                    let max_m: u32 = intern_carrier_max_math(arena, type_id);
+                    let max_m: u32 = intern_carrier_max_math_for_spec(arena, is_signed, bits);
                     let shl_hi: u32 = |sa|::symbolic_arena_intern_math_relation(arena, |sa|::PROP_NODE_MATH_LESS_OR_EQUAL, shl_m, max_m);
                     match is_signed {
                         false -> {
@@ -5069,7 +5216,7 @@ machine build_arith_safety_goal(
                             |sa|::symbolic_arena_intern_conjunction(arena, @sp[..])
                         },
                         true -> {
-                            let min_m: u32 = intern_carrier_min_math(arena, type_id);
+                            let min_m: u32 = intern_carrier_min_math_for_spec(arena, is_signed, bits);
                             let shl_lo: u32 = |sa|::symbolic_arena_intern_math_relation(arena, |sa|::PROP_NODE_MATH_LESS_OR_EQUAL, min_m, shl_m);
                             let sp: [u32; 3] = [cnt_prop, shl_lo, shl_hi];
                             |sa|::symbolic_arena_intern_conjunction(arena, @sp[..])
@@ -5083,7 +5230,39 @@ machine build_arith_safety_goal(
     outcome
 }
 
+machine build_arith_safety_goal(
+    pool: @|lowered_types|::TypePool,
+    arena: @mutable |sa|::SymbolicPropArena,
+    op: u8,
+    is_exact: bool8,
+    type_id: u32,
+    count_type_id: u32,
+    left_term: u32,
+    right_term: u32,
+    int_tid: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let count_int_tid: u32 = match op == |lowered_program|::OP_SHR || op == |lowered_program|::OP_SHL {
+        true -> intern_body_int_type_in_pool(pool, arena, count_type_id),
+        false -> int_tid
+    };
+    build_arith_safety_goal_spec(
+        arena,
+        op,
+        is_exact,
+        is_signed_int_type_in_pool(pool, type_id),
+        int_type_bits_in_pool(pool, type_id),
+        is_signed_int_type_in_pool(pool, count_type_id),
+        count_int_tid,
+        left_term,
+        right_term,
+        int_tid
+    )
+}
+
 machine build_exact_cast_safety_goal(
+    pool: @|lowered_types|::TypePool,
     arena: @mutable |sa|::SymbolicPropArena,
     src_type_id: u32,
     dst_type_id: u32,
@@ -5091,15 +5270,15 @@ machine build_exact_cast_safety_goal(
 ) -> u32
     reaches |virtual_memory|::OsPageMemory
 {
-    let src_is_int: bool8 = src_type_id >= |lowered_types|::TYPE_U8 && src_type_id <= |lowered_types|::TYPE_ADDRESS;
-    let dst_is_int: bool8 = dst_type_id >= |lowered_types|::TYPE_U8 && dst_type_id <= |lowered_types|::TYPE_ADDRESS;
+    let src_is_int: bool8 = is_int_type_in_pool(pool, src_type_id);
+    let dst_is_int: bool8 = is_int_type_in_pool(pool, dst_type_id);
     let outcome: u32 = match !src_is_int || !dst_is_int || src_term == |sa|::SYMBOLIC_NONE {
         true -> |sa|::symbolic_arena_intern_truth(arena),
         false -> {
-            let src_signed: bool8 = is_signed_int_type(src_type_id);
-            let dst_signed: bool8 = is_signed_int_type(dst_type_id);
-            let src_bits: u16 = int_type_bits_u16(src_type_id);
-            let dst_bits: u16 = int_type_bits_u16(dst_type_id);
+            let src_signed: bool8 = is_signed_int_type_in_pool(pool, src_type_id);
+            let dst_signed: bool8 = is_signed_int_type_in_pool(pool, dst_type_id);
+            let src_bits: u16 = int_type_bits_in_pool(pool, src_type_id);
+            let dst_bits: u16 = int_type_bits_in_pool(pool, dst_type_id);
             let need_lower: bool8 = match {
                 !src_signed -> false,
                 !dst_signed -> true,
@@ -5117,19 +5296,19 @@ machine build_exact_cast_safety_goal(
                     let mv: u32 = |sa|::symbolic_arena_intern_math_embed(arena, src_term);
                     match {
                         need_lower && need_upper -> {
-                            let min_m: u32 = intern_carrier_min_math(arena, dst_type_id);
-                            let max_m: u32 = intern_carrier_max_math(arena, dst_type_id);
+                            let min_m: u32 = intern_carrier_min_math_in_pool(pool, arena, dst_type_id);
+                            let max_m: u32 = intern_carrier_max_math_in_pool(pool, arena, dst_type_id);
                             let lo: u32 = |sa|::symbolic_arena_intern_math_relation(arena, |sa|::PROP_NODE_MATH_LESS_OR_EQUAL, min_m, mv);
                             let hi: u32 = |sa|::symbolic_arena_intern_math_relation(arena, |sa|::PROP_NODE_MATH_LESS_OR_EQUAL, mv, max_m);
                             let pair: [u32; 2] = [lo, hi];
                             |sa|::symbolic_arena_intern_conjunction(arena, @pair[..])
                         },
                         need_lower -> {
-                            let min_m: u32 = intern_carrier_min_math(arena, dst_type_id);
+                            let min_m: u32 = intern_carrier_min_math_in_pool(pool, arena, dst_type_id);
                             |sa|::symbolic_arena_intern_math_relation(arena, |sa|::PROP_NODE_MATH_LESS_OR_EQUAL, min_m, mv)
                         },
                         _ -> {
-                            let max_m: u32 = intern_carrier_max_math(arena, dst_type_id);
+                            let max_m: u32 = intern_carrier_max_math_in_pool(pool, arena, dst_type_id);
                             |sa|::symbolic_arena_intern_math_relation(arena, |sa|::PROP_NODE_MATH_LESS_OR_EQUAL, mv, max_m)
                         }
                     }
@@ -5688,27 +5867,23 @@ machine collect_rank_term_safety(
                                     n.kind == |st|::SCALAR_KIND_EXACT_DIVIDE -> |lowered_program|::OP_DIV,
                                     _ -> |lowered_program|::OP_MOD
                                 };
-                                let ty_id: u32 = match !it.found {
-                                    true -> |lowered_types|::TYPE_U64,
-                                    false ->
-                                        match it.row.sign == |lp_val|::SYMBOLIC_INT_SIGN_SIGNED {
-                                            true ->
-                                                match {
-                                                    it.row.bits == 8u16 -> |lowered_types|::TYPE_I8,
-                                                    it.row.bits == 16u16 -> |lowered_types|::TYPE_I16,
-                                                    it.row.bits == 32u16 -> |lowered_types|::TYPE_I32,
-                                                    _ -> |lowered_types|::TYPE_I64
-                                                },
-                                            false ->
-                                                match {
-                                                    it.row.bits == 8u16 -> |lowered_types|::TYPE_U8,
-                                                    it.row.bits == 16u16 -> |lowered_types|::TYPE_U16,
-                                                    it.row.bits == 32u16 -> |lowered_types|::TYPE_U32,
-                                                    _ -> |lowered_types|::TYPE_U64
-                                                }
-                                        }
+                                let is_signed_spec: bool8 = it.found && it.row.sign == |lp_val|::SYMBOLIC_INT_SIGN_SIGNED;
+                                let bits_spec: u16 = match it.found && it.row.bits > 0u16 {
+                                    true -> it.row.bits,
+                                    false -> 64u16
                                 };
-                                let self_safe: u32 = build_arith_safety_goal(arena, op_code, true, ty_id, ty_id, n.a, n.b, n.aux);
+                                let self_safe: u32 = build_arith_safety_goal_spec(
+                                    arena,
+                                    op_code,
+                                    true,
+                                    is_signed_spec,
+                                    bits_spec,
+                                    is_signed_spec,
+                                    n.aux,
+                                    n.a,
+                                    n.b,
+                                    n.aux
+                                );
                                 let next_acc: u32 = conjoin_opt_props(arena, acc, self_safe);
                                 let next_depth: u64 = match cur_idx + 2u64 <= 32u64 {
                                     true -> {
@@ -6322,7 +6497,12 @@ machine build_machine_with_scratch(
                                                         ii.op == |lowered_program|::OP_CONST_UINT ->
                                                             MutIndexKey { local_id: base_l, is_const: true, const_idx: ii.imm_u64 },
                                                         ii.op == |lowered_program|::OP_CONST_INT -> {
-                                                            let dec: SignedConstDecoded = decode_signed_const(ii.type_id, ii.arg_a, ii.imm_u64);
+                                                            let dec: SignedConstDecoded = decode_signed_const(
+                                                                @program.types.pool,
+                                                                ii.type_id,
+                                                                ii.arg_a,
+                                                                ii.imm_u64
+                                                            );
                                                             match !dec.is_neg {
                                                                 true -> MutIndexKey { local_id: base_l, is_const: true, const_idx: dec.mag },
                                                                 false -> MutIndexKey { local_id: base_l, is_const: false, const_idx: 0u64 }
@@ -11593,7 +11773,7 @@ machine build_machine_with_scratch(
                             @segs[0u64..depth]
                         ),
                     skind == |lp_val|::SCALAR_TYPE_INTEGER -> {
-                        let ity: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, leaf_ty);
+                        let ity: u32 = intern_body_int_type_in_pool(@program.types.pool, @mutable program.wave_tables.body_props, leaf_ty);
                         match ity != |sa|::SYMBOLIC_NONE {
                             true ->
                                 |sa|::symbolic_arena_intern_scalar_field_or_extent(
@@ -12296,7 +12476,7 @@ machine build_machine_with_scratch(
                         let ii_ir: |lowered_program|::LoweredInst = |lowered_program|::insts_at(@$program, (idx_ri.arg_b - 1u32) as u64);
                         match {
                             ii_ir.op == |lowered_program|::OP_CONST_UINT -> SignedConstDecoded { is_neg: false, mag: ii_ir.imm_u64 },
-                            ii_ir.op == |lowered_program|::OP_CONST_INT -> decode_signed_const(ii_ir.type_id, ii_ir.arg_a, ii_ir.imm_u64),
+                            ii_ir.op == |lowered_program|::OP_CONST_INT -> decode_signed_const(@program.types.pool, ii_ir.type_id, ii_ir.arg_a, ii_ir.imm_u64),
                             _ -> SignedConstDecoded { is_neg: true, mag: 0u64 }
                         }
                     }
@@ -12611,7 +12791,7 @@ machine build_machine_with_scratch(
             let outcome: u32 = match {
                 sk == |lp_val|::SCALAR_TYPE_BOOLEAN -> |sa|::symbolic_arena_intern_scalar_bool(arena, false),
                 sk == |lp_val|::SCALAR_TYPE_INTEGER -> {
-                    let ity: u32 = intern_body_int_type_for(arena, ty);
+                    let ity: u32 = intern_body_int_type_in_pool(pool, arena, ty);
                     |sa|::symbolic_arena_intern_scalar_int(arena, ity, 0u64, false)
                 },
                 sk == |lp_val|::SCALAR_TYPE_IEEE_FLOAT -> {
@@ -13205,7 +13385,8 @@ machine build_machine_with_scratch(
                                                                         match dp_call.range {
                                                                             |lowered_program|::EntryRange::Unrestricted -> b4_ok,
                                                                             |lowered_program|::EntryRange::Bounded { minimum, maximum } -> {
-                                                                                let dp_ity: u32 = intern_body_int_type_for(
+                                                                                let dp_ity: u32 = intern_body_int_type_in_pool(
+                                                                                    @program.types.pool,
                                                                                     @mutable program.wave_tables.body_props,
                                                                                     ref_ty
                                                                                 );
@@ -13697,14 +13878,14 @@ machine build_machine_with_scratch(
                 false,
             // --- Constants ---
             op == |lowered_program|::OP_CONST_UINT -> {
-                let int_tid: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, inst.type_id);
+                let int_tid: u32 = intern_body_int_type_in_pool(@program.types.pool, @mutable program.wave_tables.body_props, inst.type_id);
                 let rhs: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable program.wave_tables.body_props, int_tid, inst.imm_u64, false);
                 let eq: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable program.wave_tables.body_props, |sa|::PROP_NODE_EQUAL, val_term, rhs);
                 emit_op_semantics_fact(program, @$scratch, inst_id, pt_after, eq)
             },
             op == |lowered_program|::OP_CONST_INT -> {
-                let int_tid: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, inst.type_id);
-                let dec: SignedConstDecoded = decode_signed_const(inst.type_id, inst.arg_a, inst.imm_u64);
+                let int_tid: u32 = intern_body_int_type_in_pool(@program.types.pool, @mutable program.wave_tables.body_props, inst.type_id);
+                let dec: SignedConstDecoded = decode_signed_const(@program.types.pool, inst.type_id, inst.arg_a, inst.imm_u64);
                 let rhs: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable program.wave_tables.body_props, int_tid, dec.mag, dec.is_neg);
                 let eq: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable program.wave_tables.body_props, |sa|::PROP_NODE_EQUAL, val_term, rhs);
                 emit_op_semantics_fact(program, @$scratch, inst_id, pt_after, eq)
@@ -13715,7 +13896,7 @@ machine build_machine_with_scratch(
                 emit_op_semantics_fact(program, @$scratch, inst_id, pt_after, eq)
             },
             op == |lowered_program|::OP_CONST_INTEGER128 -> {
-                let int_tid: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, inst.type_id);
+                let int_tid: u32 = intern_body_int_type_in_pool(@program.types.pool, @mutable program.wave_tables.body_props, inst.type_id);
                 let lo: u64 = inst.imm_u64;
                 let hi: u64 = ((inst.arg_b as u64) << 32u64) | (inst.arg_a as u64);
                 let is_neg_128: bool8 = |lowered_types|::type_kind(@program.types.pool, inst.type_id) == |lowered_types|::TY_KIND_INT && |lowered_types|::type_data_a(
@@ -14354,7 +14535,7 @@ machine build_machine_with_scratch(
                 let needs_safety: bool8 = arith_is_int && (is_exact || ((op == |lowered_program|::OP_DIV || op == |lowered_program|::OP_MOD) && !is_trap));
                 let left_term: u32 = read_u32_map(@scratch.inst_scalar_terms, inst.arg_a);
                 let right_term: u32 = read_u32_map(@scratch.inst_scalar_terms, inst.arg_b);
-                let int_tid: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, inst.type_id);
+                let int_tid: u32 = intern_body_int_type_in_pool(@program.types.pool, @mutable program.wave_tables.body_props, inst.type_id);
                 let rhs_ty_raw: u32 = read_u32_map(@scratch.extra.inst_type_ids, inst.arg_b);
                 let rhs_ty: u32 = match rhs_ty_raw != 0u32 {
                     true -> rhs_ty_raw,
@@ -14364,6 +14545,7 @@ machine build_machine_with_scratch(
                     false -> true,
                     true -> {
                         let goal_prop: u32 = build_arith_safety_goal(
+                            @program.types.pool,
                             @mutable program.wave_tables.body_props,
                             op,
                             is_exact,
@@ -14407,7 +14589,7 @@ machine build_machine_with_scratch(
                         let is_wrap: bool8 = inst.imm_u64 == 1u64;
                         let is_sat: bool8 = inst.imm_u64 == 2u64;
                         let is_sat_shift: bool8 = is_sat && (op == |lowered_program|::OP_SHL || op == |lowered_program|::OP_SHR);
-                        let is_unsigned_arith: bool8 = !is_signed_int_type(inst.type_id);
+                        let is_unsigned_arith: bool8 = !is_signed_int_type_in_pool(@program.types.pool, inst.type_id);
                         match is_sat_shift {
                             true -> {
                                 // Saturating shifts (`<<|`, `>>|`) are NOT exact shifts; never mis-emit `SCALAR_KIND_EXACT_SHIFT_*`.
@@ -14449,7 +14631,11 @@ machine build_machine_with_scratch(
                                 };
                                 let type_or_pair: u32 = match op == |lowered_program|::OP_SHL || op == |lowered_program|::OP_SHR {
                                     true -> {
-                                        let rhs_int_tid: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, rhs_ty);
+                                        let rhs_int_tid: u32 = intern_body_int_type_in_pool(
+                                            @program.types.pool,
+                                            @mutable program.wave_tables.body_props,
+                                            rhs_ty
+                                        );
                                         |sa|::symbolic_arena_intern_int_type_pair(@mutable program.wave_tables.body_props, int_tid, rhs_int_tid)
                                     },
                                     false -> int_tid
@@ -14512,7 +14698,11 @@ machine build_machine_with_scratch(
                                                         ),
                                                     false -> |sa|::SYMBOLIC_NONE
                                                 };
-                                                let m_max: u32 = intern_carrier_max_math(@mutable program.wave_tables.body_props, inst.type_id);
+                                                let m_max: u32 = intern_carrier_max_math_in_pool(
+                                                    @program.types.pool,
+                                                    @mutable program.wave_tables.body_props,
+                                                    inst.type_id
+                                                );
                                                 let wrap_cond: u32 = match m_max != |sa|::SYMBOLIC_NONE && m_sum != |sa|::SYMBOLIC_NONE {
                                                     true ->
                                                         |sa|::symbolic_arena_intern_math_relation(
@@ -14672,7 +14862,11 @@ machine build_machine_with_scratch(
                                                         ),
                                                     false -> |sa|::SYMBOLIC_NONE
                                                 };
-                                                let m_max_mul: u32 = intern_carrier_max_math(@mutable program.wave_tables.body_props, inst.type_id);
+                                                let m_max_mul: u32 = intern_carrier_max_math_in_pool(
+                                                    @program.types.pool,
+                                                    @mutable program.wave_tables.body_props,
+                                                    inst.type_id
+                                                );
                                                 let mul_ovf: u32 = match m_max_mul != |sa|::SYMBOLIC_NONE && m_prod != |sa|::SYMBOLIC_NONE {
                                                     true ->
                                                         |sa|::symbolic_arena_intern_math_relation(
@@ -15140,7 +15334,7 @@ machine build_machine_with_scratch(
                 match !guard_ok || left_term == |sa|::SYMBOLIC_NONE || right_term == |sa|::SYMBOLIC_NONE || lhs_is_flt {
                     true -> guard_ok,
                     false -> {
-                        let int_tid: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, lhs_ty);
+                        let int_tid: u32 = intern_body_int_type_in_pool(@program.types.pool, @mutable program.wave_tables.body_props, lhs_ty);
                         let rhs_term: u32 = match {
                             op == |lowered_program|::OP_BIT_AND ->
                                 |sa|::symbolic_arena_intern_scalar_binary(
@@ -15322,11 +15516,15 @@ machine build_machine_with_scratch(
                                     true -> opnd_ty_raw,
                                     false -> inst.type_id
                                 };
-                                let opnd_bits: u16 = int_type_bits_u16(opnd_ty);
+                                let opnd_bits: u16 = int_type_bits_in_pool(@program.types.pool, opnd_ty);
                                 match opnd_bits == 0u16 {
                                     true -> true,
                                     false -> {
-                                        let res_ity: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, inst.type_id);
+                                        let res_ity: u32 = intern_body_int_type_in_pool(
+                                            @program.types.pool,
+                                            @mutable program.wave_tables.body_props,
+                                            inst.type_id
+                                        );
                                         let zero_t: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable program.wave_tables.body_props, res_ity, 0u64, false);
                                         let width_t: u32 = |sa|::symbolic_arena_intern_scalar_int(
                                             @mutable program.wave_tables.body_props,
@@ -15378,7 +15576,7 @@ machine build_machine_with_scratch(
                                     0u32
                                 ),
                             false -> {
-                                let int_tid: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, inst.type_id);
+                                let int_tid: u32 = intern_body_int_type_in_pool(@program.types.pool, @mutable program.wave_tables.body_props, inst.type_id);
                                 |sa|::symbolic_arena_intern_scalar_unary(
                                     @mutable program.wave_tables.body_props,
                                     |st|::SCALAR_KIND_INTEGER_BITWISE_NOT,
@@ -15420,7 +15618,13 @@ machine build_machine_with_scratch(
                         match inst.imm_u64 == 0u64 {
                             false -> true,
                             true -> {
-                                let cast_goal: u32 = build_exact_cast_safety_goal(@mutable program.wave_tables.body_props, src_ty, inst.type_id, src_term);
+                                let cast_goal: u32 = build_exact_cast_safety_goal(
+                                    @program.types.pool,
+                                    @mutable program.wave_tables.body_props,
+                                    src_ty,
+                                    inst.type_id,
+                                    src_term
+                                );
                                 |lp_obl|::obligation_table_push(
                                     @mutable program.wave_tables.obligations,
                                     |lp_obl|::ObligationRow {
@@ -15458,12 +15662,12 @@ machine build_machine_with_scratch(
                                 }
                             },
                             classify_value_scalar_type(@program.types.pool, src_ty) == |lp_val|::SCALAR_TYPE_INTEGER && classify_value_scalar_type(@program.types.pool, inst.type_id) == |lp_val|::SCALAR_TYPE_INTEGER -> {
-                                let src_ity: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, src_ty);
-                                let dst_ity: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, inst.type_id);
-                                let src_signed: bool8 = is_signed_int_type(src_ty);
-                                let dst_signed: bool8 = is_signed_int_type(inst.type_id);
-                                let src_bits: u16 = int_type_bits_u16(src_ty);
-                                let dst_bits: u16 = int_type_bits_u16(inst.type_id);
+                                let src_ity: u32 = intern_body_int_type_in_pool(@program.types.pool, @mutable program.wave_tables.body_props, src_ty);
+                                let dst_ity: u32 = intern_body_int_type_in_pool(@program.types.pool, @mutable program.wave_tables.body_props, inst.type_id);
+                                let src_signed: bool8 = is_signed_int_type_in_pool(@program.types.pool, src_ty);
+                                let dst_signed: bool8 = is_signed_int_type_in_pool(@program.types.pool, inst.type_id);
+                                let src_bits: u16 = int_type_bits_in_pool(@program.types.pool, src_ty);
+                                let dst_bits: u16 = int_type_bits_in_pool(@program.types.pool, inst.type_id);
                                 let is_widen: bool8 = (src_signed == dst_signed && dst_bits > src_bits) || (!src_signed && dst_signed && dst_bits > src_bits);
                                 match {
                                     inst.imm_u64 == 0u64 || is_widen -> {
@@ -15490,7 +15694,11 @@ machine build_machine_with_scratch(
                                         // Unsigned narrowing cast (`as%`, `as|`): `(dst_max < src) || (val == src)`.
                                         let m_src: u32 = |sa|::symbolic_arena_intern_math_embed(@mutable program.wave_tables.body_props, src_term);
                                         let m_val: u32 = |sa|::symbolic_arena_intern_math_embed(@mutable program.wave_tables.body_props, val_term);
-                                        let m_dst_max: u32 = intern_carrier_max_math(@mutable program.wave_tables.body_props, inst.type_id);
+                                        let m_dst_max: u32 = intern_carrier_max_math_in_pool(
+                                            @program.types.pool,
+                                            @mutable program.wave_tables.body_props,
+                                            inst.type_id
+                                        );
                                         let trunc_cond: u32 = match m_dst_max != |sa|::SYMBOLIC_NONE && m_src != |sa|::SYMBOLIC_NONE {
                                             true ->
                                                 |sa|::symbolic_arena_intern_math_relation(
@@ -15527,7 +15735,7 @@ machine build_machine_with_scratch(
                                 }
                             },
                             classify_value_scalar_type(@program.types.pool, src_ty) == |lp_val|::SCALAR_TYPE_INTEGER && (inst.type_id == |lowered_types|::TYPE_F32 || inst.type_id == |lowered_types|::TYPE_F64) -> {
-                                let src_bits_f: u16 = int_type_bits_u16(src_ty);
+                                let src_bits_f: u16 = int_type_bits_in_pool(@program.types.pool, src_ty);
                                 let is_f32_dst: bool8 = inst.type_id == |lowered_types|::TYPE_F32;
                                 let is_lossless_if: bool8 = match is_f32_dst {
                                     true -> src_bits_f > 0u16 && src_bits_f <= 24u16,
@@ -16693,7 +16901,7 @@ machine build_machine_with_scratch(
                         let ii: |lowered_program|::LoweredInst = |lowered_program|::insts_at(@$program, (inst.arg_b - 1u32) as u64);
                         match {
                             ii.op == |lowered_program|::OP_CONST_UINT -> SignedConstDecoded { is_neg: false, mag: ii.imm_u64 },
-                            ii.op == |lowered_program|::OP_CONST_INT -> decode_signed_const(ii.type_id, ii.arg_a, ii.imm_u64),
+                            ii.op == |lowered_program|::OP_CONST_INT -> decode_signed_const(@program.types.pool, ii.type_id, ii.arg_a, ii.imm_u64),
                             _ -> SignedConstDecoded { is_neg: true, mag: 0u64 }
                         }
                     }
@@ -18061,7 +18269,7 @@ machine build_machine_with_scratch(
                         match fsrc_term == |sa|::SYMBOLIC_NONE {
                             true -> true,
                             false -> {
-                                let dst_ity_f: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, inst.type_id);
+                                let dst_ity_f: u32 = intern_body_int_type_in_pool(@program.types.pool, @mutable program.wave_tables.body_props, inst.type_id);
                                 let flt_fmt_f: u8 = match inst.arg_a <= 47u32 {
                                     true -> |lp_val|::IEEE_FMT_BINARY32,
                                     false -> |lp_val|::IEEE_FMT_BINARY64
