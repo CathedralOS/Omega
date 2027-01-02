@@ -2322,8 +2322,8 @@ machine fetch_open_pull_requests(
         "--limit",
         "1000"
     ];
-    let gh_env: [@[u8]; 1] = ["GH_PROMPT_DISABLED=1"];
-    let capture: CommandCapture = blocks? capture_command("gh", @gh_args[..], repository, @gh_env[..], 30000u64, "", false);
+    let empty_env: [@[u8]; 0] = [];
+    let capture: CommandCapture = blocks? capture_command("gh", @gh_args[..], repository, @empty_env[..], 30000u64, "", false);
     let outcome: OpenPullRequestsOutcome = match !capture.succeeded {
         true -> {
             |stderr|::ErrorConsole::write("claims: warning: open PRs unavailable, showing claims only: ");
@@ -2438,8 +2438,8 @@ machine fetch_open_pull_requests(
                 "--slurp",
                 |byte_buffer|::buffer_as_bytes(@endpoint)
             ];
-            let gh_env: [@[u8]; 1] = ["GH_PROMPT_DISABLED=1"];
-            let capture: CommandCapture = blocks? capture_command("gh", @args[..], repo, @gh_env[..], 30000u64, "", false);
+            let empty_env: [@[u8]; 0] = [];
+            let capture: CommandCapture = blocks? capture_command("gh", @args[..], repo, @empty_env[..], 30000u64, "", false);
             |byte_buffer|::buffer_release(move endpoint);
             mutable flattened: |byte_buffer|::ByteBuffer = |byte_buffer|::buffer_create(512u64);
             match !capture.succeeded {
@@ -2677,8 +2677,8 @@ machine hide_finished_claims(
         reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemMetadataQuery + |process_authority|::StandardError + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
     {
         let gh_args: [@[u8]; 5] = ["pr", "view", number_text, "--json", "state"];
-        let gh_env: [@[u8]; 1] = ["GH_PROMPT_DISABLED=1"];
-        let capture: CommandCapture = blocks? capture_command("gh", @gh_args[..], repo, @gh_env[..], 30000u64, "", false);
+        let empty_env: [@[u8]; 0] = [];
+        let capture: CommandCapture = blocks? capture_command("gh", @gh_args[..], repo, @empty_env[..], 30000u64, "", false);
         let is_finished: bool8 = match !capture.succeeded {
             true -> {
                 |stderr|::ErrorConsole::write("claims: warning: keeping claims with unknown PR state (#");

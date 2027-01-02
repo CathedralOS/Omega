@@ -1521,12 +1521,14 @@ public machine run_git_captured(
                 stderr_bytes: |byte_buffer|::buffer_create(64u64)
             },
         EnvReadOutcome::Ok { value as git_executable } -> {
-            let environment_overrides: [@[u8]; 1] = ["GIT_TERMINAL_PROMPT=0"];
+            // Inherit full host environment (`PATH`, `HOME`, `SystemRoot`) on
+            // Linux, macOS, and Windows instead of replacing POSIX `envp`.
+            let inherited_environment: [@[u8]; 0] = [];
             let captured: |process|::CommandResult = blocks? |process|::run_captured_command(
                 |byte_buffer|::buffer_as_bytes(@git_executable),
                 arguments,
                 repository_root,
-                @environment_overrides[..],
+                @inherited_environment[..],
                 |process|::DEFAULT_GIT_TIMEOUT_MS
             );
             |byte_buffer|::buffer_release(move git_executable);
