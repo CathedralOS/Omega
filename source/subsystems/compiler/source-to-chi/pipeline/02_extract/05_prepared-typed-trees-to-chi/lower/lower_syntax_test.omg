@@ -12201,6 +12201,69 @@ public trait ConstStringLowerTests {
         crashes? Trap;
 }
 
+public machine test_repeated_byte_literals_share_producers_not_array_positions()
+    satisfies ConstStringLowerTests::run
+    crashes? Trap
+{
+    mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = |support|::create_resolved();
+    let symbol: u32 = |support|::declare_machine(@mutable resolved, "f", 0, 0, 1);
+    mutable typed: |typed_syntax_side_table|::TypedSyntaxSideTable = |support|::create_typed();
+    let signature: u32 = |support|::intern_machine_type(@mutable typed, 0, 0, |typed_syntax_side_table|::TYPE_UNIT);
+    |support|::set_symbol_type(@mutable typed, symbol, signature);
+    mutable prepared: |prepared_syntax_side_table|::PreparedSyntaxSideTable = |support|::create_prepared();
+    |support|::require_ok(|prepared_syntax_side_table|::register_monomorphic_spec(@mutable prepared, symbol, 0, false) != |prepared_syntax_side_table|::SPEC_NONE);
+    mutable tables: |syntax_trees|::SyntaxTreeTables = |support|::create_tables();
+    mutable parameters: |machine_declarations|::ParameterPage = |support|::create_parameters();
+    mutable clauses: |machine_declarations|::ClausePage = |support|::create_clauses();
+    literal(@mutable tables, @mutable typed, @mutable prepared, 0, 7);
+    literal(@mutable tables, @mutable typed, @mutable prepared, 1, 42);
+    literal(@mutable tables, @mutable typed, @mutable prepared, 2, 7);
+    tables.expressions.count = 4;
+    tables.expressions.handle_count = 3;
+    |expression_values|::expr_nodes_set(
+        @mutable tables.expressions,
+        3,
+        |expression_values|::ExpressionNode::ArrayLiteral { elements: |support|::make_span(0, 3) }
+    );
+    let array: u32 = |typed_syntax_side_table|::intern_array(
+        @mutable typed.pool,
+        |typed_syntax_side_table|::TYPE_U8,
+        |typed_syntax_side_table|::FixedArrayLength::Literal { value: 3 }
+    );
+    |typed_syntax_side_table|::expr_types_set(@mutable typed, 3, array);
+    |control_flow|::stmt_statements_set(@mutable tables.statements, 0, |control_flow|::StatementNode::Expression { expression: |support|::make_handle(3) });
+    |control_flow|::stmt_handles_set(@mutable tables.statements, 0, |support|::make_handle(0));
+    tables.statements.count = 1;
+    tables.statements.handle_count = 1;
+    let declaration: |machine_declarations|::Machine = |machine_declarations|::Machine { statements: |support|::make_span(0, 1), .. };
+    mutable program: |lowered_program|::LoweredProgram = |support|::create_program();
+    |support|::lower_spelled("", @mutable tables, @resolved, @typed, @prepared, @parameters, @clauses, declaration, symbol, @mutable program);
+    |support|::require_ok(|syntax_lowerer|::is_ok(@program) && program.inst_count == 3 && program.arg_count == 3);
+    |support|::require_ok(|lowered_program|::insts_at(@program, 2).op == |lowered_program|::OP_ARRAY_INIT && |lowered_program|::args_at(@program, 0) == 1
+        && |lowered_program|::args_at(@program, 1) == 2 && |lowered_program|::args_at(@program, 2) == 1);
+    |support|::release_lower_stack(move tables, move resolved, move typed, move prepared, move parameters, move clauses, move program);
+
+    machine literal(
+        tables: @mutable |syntax_trees|::SyntaxTreeTables,
+        typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+        prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable,
+        index: u64,
+        value: u64
+    )
+        requires index < 3
+    {
+        |expression_values|::expr_integer_expressions_set(
+            @mutable tables.expressions,
+            index,
+            |expression_values|::TableIntegerExpression { value: |numbers|::IntegerLiteral { magnitude: value,.. }, .. }
+        );
+        |expression_values|::expr_nodes_set(@mutable tables.expressions, index, |expression_values|::ExpressionNode::Integer { slot: index as u32 });
+        |expression_values|::expr_expression_handles_set(@mutable tables.expressions, index, |support|::make_handle(index));
+        |typed_syntax_side_table|::expr_types_set(typed, index, |typed_syntax_side_table|::TYPE_U8);
+        |prepared_syntax_side_table|::expr_const_set(prepared, index, |prepared_syntax_side_table|::const_uint(value));
+    }
+}
+
 public machine test_const_string_aggregate_lowers_and_refuses_bad_kind()
     satisfies ConstStringLowerTests::run
     crashes? Trap
