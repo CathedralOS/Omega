@@ -52,6 +52,12 @@ public data SecretTimingViolationKind [copy] {
     case SecretVariableTimeDivideOrRemainder;
     case SecretTrappingOperation;
     case UnadmittedSecretInstruction;
+    case MissingTimingFeature;
+    case UnprotectedTimingState;
+    case UnsynchronizedTimingState;
+    case UnrestoredTimingState;
+    case InvalidTimingRestore;
+    case TimingStateJoinMismatch;
 }
 
 // The bound program retains the architecture and refusal site separately.
@@ -66,7 +72,13 @@ public machine refusal_code(
         SecretTimingViolationKind::SecretShiftCount -> 312u32,
         SecretTimingViolationKind::SecretVariableTimeDivideOrRemainder -> 313u32,
         SecretTimingViolationKind::SecretTrappingOperation -> 314u32,
-        SecretTimingViolationKind::UnadmittedSecretInstruction -> 315u32
+        SecretTimingViolationKind::UnadmittedSecretInstruction -> 315u32,
+        SecretTimingViolationKind::MissingTimingFeature -> 316u32,
+        SecretTimingViolationKind::UnprotectedTimingState -> 317u32,
+        SecretTimingViolationKind::UnsynchronizedTimingState -> 318u32,
+        SecretTimingViolationKind::UnrestoredTimingState -> 319u32,
+        SecretTimingViolationKind::InvalidTimingRestore -> 320u32,
+        SecretTimingViolationKind::TimingStateJoinMismatch -> 321u32
     }
 }
 

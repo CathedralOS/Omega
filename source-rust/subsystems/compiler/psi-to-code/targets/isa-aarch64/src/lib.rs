@@ -36,6 +36,7 @@ pub use target_aarch64::decode_aarch64_generated_entry;
 mod hosted_sequences;
 mod immediate_offset;
 mod machine_effects;
+pub mod timing_control;
 
 pub use register_model::aarch64_linux_system_call_keys;
 pub use register_model::{AARCH64_LOAD_ENCODED_SCALAR, AARCH64_STORE_ENCODED_SCALAR};
@@ -127,6 +128,11 @@ pub use machine_effects::{
 pub use target_aarch64::ORDINARY_DIRECT_CALL_BYTES;
 pub use target_aarch64::ORDINARY_RETURN_BYTES;
 pub use target_aarch64::aarch64_preservation_storage_catalog;
+pub use timing_control::{
+    MAX_DIT_ENTER_SEQUENCE_BYTES, MAX_DIT_RESTORE_SEQUENCE_BYTES, MRS_DIT_BASE, MSR_DIT_IMM0,
+    MSR_DIT_IMM1, MSR_DIT_REG_BASE, SB_BARRIER, encode_enter_dit_to_sp_displacement,
+    encode_mrs_dit, encode_msr_dit_reg, encode_restore_dit_from_sp_displacement,
+};
 
 #[cfg(test)]
 pub(crate) use register_model::AARCH64_REQUIRED_REGISTER_CONSTRAINTS;

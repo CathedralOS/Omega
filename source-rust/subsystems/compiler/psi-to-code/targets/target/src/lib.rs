@@ -35,11 +35,16 @@ mod machine_model;
 mod microarch;
 mod target_profile;
 mod target_semantics;
+mod timing_state;
 
 pub use data_oblivious::{
     DataObliviousTimingModel, SecretTimingViolationKind, supports_secret_data,
 };
 pub use image::entry_contract;
+pub use timing_state::{
+    SaveCarrier, TimingFeatureEvidence, TimingIntervalEntry, TimingSaveId, TimingStateError,
+    TimingStateEvent, TimingStateTracker,
+};
 
 pub use features::aarch64_features::{
     Aarch64FeatureRequirement, aarch64_linux_probe, aarch64_macos_probe, aarch64_windows_probe,

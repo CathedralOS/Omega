@@ -49,6 +49,46 @@ pub enum Aarch64InsnKind {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Aarch64TimingStateOp {
+    /// `mrs Xt, DIT` (`0xd53b_42a0 | rt`)
+    ReadDit { rt: u8 },
+    /// `msr DIT, #1` (`0xd503_415f`)
+    EnableDitImm1,
+    /// `msr DIT, #0` (`0xd503_405f`)
+    ClearDitImm0,
+    /// `msr DIT, Xt` (`0xd51b_42a0 | rt`)
+    RestoreDit { rt: u8 },
+    /// `sb` (`0xd503_30ff`)
+    SpeculationBarrier,
+}
+
+/// Decodes AArch64 checked processor timing-state instructions (`FEAT_DIT` and `FEAT_SB`).
+pub const fn decode_aarch64_timing_state_op(word: u32) -> Option<Aarch64TimingStateOp> {
+    if word == 0xd503_415f {
+        return Some(Aarch64TimingStateOp::EnableDitImm1);
+    }
+    if word == 0xd503_405f {
+        return Some(Aarch64TimingStateOp::ClearDitImm0);
+    }
+    if word == 0xd503_30ff {
+        return Some(Aarch64TimingStateOp::SpeculationBarrier);
+    }
+    if (word & 0xffff_ffe0) == 0xd53b_42a0 {
+        let rt = (word & 31) as u8;
+        if rt <= 30 {
+            return Some(Aarch64TimingStateOp::ReadDit { rt });
+        }
+    }
+    if (word & 0xffff_ffe0) == 0xd51b_42a0 {
+        let rt = (word & 31) as u8;
+        if rt <= 30 {
+            return Some(Aarch64TimingStateOp::RestoreDit { rt });
+        }
+    }
+    None
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DecodedAarch64Insn {
     pub kind: Aarch64InsnKind,
     pub gpr_reads: u32,
@@ -361,11 +401,21 @@ pub fn decode_aarch64_word(bytes: &[u8]) -> Result<DecodedAarch64Insn, Aarch64De
             })
         }
         0b1010 | 0b1011 => {
-            // System / barrier / exception (`svc`, `mrs`, `msr`, `dmb`, `dsb`, `isb`)
+            // System / barrier / exception (`svc`, `mrs`, `msr`, `dmb`, `dsb`, `isb`, `sb`)
+            let (gpr_reads, gpr_writes) = match decode_aarch64_timing_state_op(word) {
+                Some(Aarch64TimingStateOp::ReadDit { rt }) => (0, xreg_bit(rt)),
+                Some(Aarch64TimingStateOp::RestoreDit { rt }) => (xreg_bit(rt), 0),
+                Some(
+                    Aarch64TimingStateOp::EnableDitImm1
+                    | Aarch64TimingStateOp::ClearDitImm0
+                    | Aarch64TimingStateOp::SpeculationBarrier,
+                )
+                | None => (0, 0),
+            };
             Ok(DecodedAarch64Insn {
                 kind: Aarch64InsnKind::SystemOrBarrier,
-                gpr_reads: 0,
-                gpr_writes: 0,
+                gpr_reads,
+                gpr_writes,
                 vec_reads: 0,
                 vec_writes: 0,
                 stack_delta: 0,
@@ -501,5 +551,44 @@ mod tests {
         );
         // udf #0 must fail closed
         assert!(decode_aarch64_word(&0u32.to_le_bytes()).is_err());
+    }
+
+    #[test]
+    fn decodes_aarch64_dit_and_sb_timing_state_instructions() {
+        let mrs = 0xd53b_42a9u32; // mrs x9, DIT
+        assert_eq!(
+            decode_aarch64_timing_state_op(mrs),
+            Some(Aarch64TimingStateOp::ReadDit { rt: 9 })
+        );
+        let decoded_mrs = decode_aarch64_word(&mrs.to_le_bytes()).unwrap();
+        assert_eq!(decoded_mrs.kind, Aarch64InsnKind::SystemOrBarrier);
+        assert_eq!(decoded_mrs.gpr_reads, 0);
+        assert_eq!(decoded_mrs.gpr_writes, xreg_bit(9));
+
+        let msr_reg = 0xd51b_42a9u32; // msr DIT, x9
+        assert_eq!(
+            decode_aarch64_timing_state_op(msr_reg),
+            Some(Aarch64TimingStateOp::RestoreDit { rt: 9 })
+        );
+        let decoded_msr = decode_aarch64_word(&msr_reg.to_le_bytes()).unwrap();
+        assert_eq!(decoded_msr.kind, Aarch64InsnKind::SystemOrBarrier);
+        assert_eq!(decoded_msr.gpr_reads, xreg_bit(9));
+        assert_eq!(decoded_msr.gpr_writes, 0);
+
+        assert_eq!(
+            decode_aarch64_timing_state_op(0xd503_415f),
+            Some(Aarch64TimingStateOp::EnableDitImm1)
+        );
+        assert_eq!(
+            decode_aarch64_timing_state_op(0xd503_405f),
+            Some(Aarch64TimingStateOp::ClearDitImm0)
+        );
+        assert_eq!(
+            decode_aarch64_timing_state_op(0xd503_30ff),
+            Some(Aarch64TimingStateOp::SpeculationBarrier)
+        );
+        // xzr (`rt = 31`) is not a valid DIT save register.
+        assert_eq!(decode_aarch64_timing_state_op(0xd53b_42bf), None);
+        assert_eq!(decode_aarch64_timing_state_op(0xd51b_42bf), None);
     }
 }
