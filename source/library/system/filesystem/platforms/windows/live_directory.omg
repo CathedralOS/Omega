@@ -7,6 +7,7 @@ use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
 use filesystem/live_directory.omg as live;
+use filesystem/platforms/windows/directory_options.omg as native_options;
 use filesystem/platforms/windows/raw/transfer.omg;
 use text/platforms/windows/utf8.omg;
 
@@ -324,7 +325,7 @@ machine ntstatus_to_linux(
         status == NT_STATUS_OBJECT_NAME_COLLISION -> (-17),
         status == NT_STATUS_ACCESS_DENIED -> (-13),
         status == NT_STATUS_OBJECT_NAME_NOT_FOUND || status == NT_STATUS_OBJECT_PATH_NOT_FOUND -> (-2),
-        _ -> |live|::windows_error_to_linux(WindowsDirectoryIo::status_to_error(status))
+        _ -> |native_options|::canonical_errno(WindowsDirectoryIo::status_to_error(status))
     };
     outcome
 }
@@ -333,7 +334,7 @@ machine last_win32_error_to_linux(
 ) -> i32
     reaches none
 {
-    |live|::windows_error_to_linux(WindowsDirectoryIo::last_error())
+    |native_options|::canonical_errno(WindowsDirectoryIo::last_error())
 }
 
 machine normalize_transfer_i64(
@@ -348,7 +349,7 @@ machine normalize_transfer_i64(
                 true -> |numeric|::narrow_i64_to_u32_wrapping(0 - outcome),
                 false -> 0u32
             };
-            |live|::windows_error_to_linux(positive_code) as i64
+            |native_options|::canonical_errno(positive_code) as i64
         }
     };
     result
@@ -719,7 +720,7 @@ machine query_handle_canonical_stat(
     let outcome: i32 = match id_ok == 0 {
         true -> last_win32_error_to_linux(),
         false -> {
-            |live|::encode_canonical_stat_from_windows(
+            |native_options|::encode_stat(
                 file_id.volume_serial_number,
                 file_id.file_id_low,
                 basic.attributes,
@@ -913,13 +914,13 @@ public Windows satisfies |live|::DirectoryHost {
     machine open(
         root: i32,
         relative: @[u8],
-        flags: u32,
+        options: |live|::OpenOptions,
         mode: u32
     ) -> i32
         blocks?
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery
     {
-        let plan: |live|::WindowsOpenPlan = |live|::translate_linux_open_flags_to_windows(flags);
+        let plan: |native_options|::OpenPlan = |native_options|::open_plan(options);
         let outcome: i32 = match {
             root <= 0 -> (-22),
             relative.length >= 4096u64 -> (-36),
@@ -940,7 +941,7 @@ public Windows satisfies |live|::DirectoryHost {
                         let leaf: @[u8] = @relative[parent.leaf_start..parent.leaf_end];
                         let create_attrs: u32 = match {
                             plan.directory_only -> 16u32,
-                            (mode & 128u32) == 0u32 && (flags & 64u32) != 0u32 -> 1u32,
+                            (mode & 128u32) == 0u32 && options.create -> 1u32,
                             _ -> 128u32
                         };
                         let opened: i64 = blocks? nt_open_component(
@@ -1172,17 +1173,16 @@ public Windows satisfies |live|::DirectoryHost {
     machine remove_entry(
         parent: i32,
         name: @[u8],
-        flags: i32
+        directory: bool8
     ) -> i32
         blocks?
         reaches |filesystem_authority|::FilesystemNamespaceMutation
     {
         let outcome: i32 = match {
             parent <= 0 -> (-22),
-            flags != 0 && flags != 512 -> (-22),
             !|live|::is_single_confined_name(name, true) -> (-22),
             _ -> {
-                let want_dir: bool8 = flags == 512;
+                let want_dir: bool8 = directory;
                 let open_options: u32 = match want_dir {
                     true -> 2097185u32,
                     false -> 2097248u32
@@ -1309,7 +1309,7 @@ public Windows satisfies |live|::DirectoryHost {
                                     (entry.attributes & 16u32) != 0u32 -> 4u8,
                                     _ -> 8u8
                                 };
-                                let written: u64 = |live|::encode_posix_dirent_entry(1u64, entry_type, @utf8_name[..(utf8_len as u64)], output_buffer, 0u64);
+                                let written: u64 = |native_options|::encode_dirent(1u64, entry_type, @utf8_name[..(utf8_len as u64)], output_buffer, 0u64);
                                 match written == 0u64 || written > 65535u64 {
                                     true -> -22,
                                     false -> written as i64
@@ -1383,7 +1383,7 @@ public Windows satisfies |live|::DirectoryHost {
     machine metadata_at(
         root: i32,
         relative: @[u8],
-        flags: i32,
+        no_follow: bool8,
         output: @mutable [u8; 144]
     ) -> i32
         blocks?
@@ -1391,7 +1391,6 @@ public Windows satisfies |live|::DirectoryHost {
     {
         let outcome: i32 = match {
             root <= 0 -> (-22),
-            flags != 0 && flags != 256 -> (-22),
             relative.length >= 4096u64 -> (-36),
             !|live|::is_confined_relative_path(relative, true) -> (-22),
             _ -> {

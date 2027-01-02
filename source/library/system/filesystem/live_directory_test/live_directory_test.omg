@@ -2,6 +2,9 @@
 // path confinement, Darwin/Windows flag and error translation, and canonical
 // stat and dirent packing.
 use {system}/filesystem/live_directory.omg as live;
+use {system}/filesystem/platforms/linux/directory_options.omg as linux;
+use {system}/filesystem/platforms/darwin/directory_options.omg as darwin;
+use {system}/filesystem/platforms/windows/directory_options.omg as windows;
 
 trait LiveDirectoryTests {
     machine contracts()
@@ -118,37 +121,39 @@ machine darwin_and_windows_flag_and_errno_twins()
     reaches none
     crashes? Trap
 {
-    let darwin_rw_create: i32 = |live|::translate_linux_open_flags_to_darwin(2u32 | 64u32 | 512u32);
+    let darwin_rw_create: i32 = |darwin|::open_flags(|live|::OpenOptions { access: |live|::OpenAccess::ReadWrite, create: true, truncate: true,.. });
     check(darwin_rw_create == (2 | 512 | 1024 | 256 | 16777216));
-    check(|live|::translate_linux_open_flags_to_darwin(0u32) == (256 | 16777216));
-    check(|live|::translate_linux_open_flags_to_darwin(3u32) == -22);
-    check(|live|::translate_linux_open_flags_to_darwin(8388608u32) == -95);
+    check(|darwin|::open_flags(|live|::OpenOptions { access: |live|::OpenAccess::ReadOnly,.. }) == (256 | 16777216));
 
-    let win_create_excl: |live|::WindowsOpenPlan = |live|::translate_linux_open_flags_to_windows(1u32 | 64u32 | 128u32 | 512u32);
+    let win_create_excl: |windows|::OpenPlan = |windows|::open_plan(|live|::OpenOptions {
+        access: |live|::OpenAccess::WriteOnly,
+        create: true,
+        exclusive: true,
+        truncate: true,
+        ..
+    });
     check(win_create_excl.error == 0);
     check(win_create_excl.create_disposition == 2u32);
     check(win_create_excl.truncate);
     check(!win_create_excl.directory_only);
 
-    let win_dir: |live|::WindowsOpenPlan = |live|::translate_linux_open_flags_to_windows(65536u32);
+    let win_dir: |windows|::OpenPlan = |windows|::open_plan(|live|::OpenOptions { access: |live|::OpenAccess::ReadOnly, directory_only: true,.. });
     check(win_dir.error == 0);
     check(win_dir.directory_only);
     check(win_dir.create_disposition == 1u32);
     check((win_dir.create_options & 1u32) != 0u32);
 
-    check(|live|::translate_linux_open_flags_to_windows(65536u32 | 1u32).error == -21);
-    check(|live|::translate_linux_open_flags_to_windows(3u32).error == -22);
-    check(|live|::translate_linux_open_flags_to_windows(8388608u32).error == -95);
+    check(|windows|::open_plan(|live|::OpenOptions { access: |live|::OpenAccess::WriteOnly, directory_only: true,.. }).error == -21);
 
-    check(|live|::darwin_errno_to_linux(-62) == -40);
-    check(|live|::darwin_errno_to_linux(-66) == -39);
-    check(|live|::darwin_errno_to_linux(-35) == -11);
-    check(|live|::darwin_errno_to_linux(7) == 7);
-    check(|live|::windows_error_to_linux(2u32) == -2);
-    check(|live|::windows_error_to_linux(5u32) == -13);
-    check(|live|::windows_error_to_linux(183u32) == -17);
-    check(|live|::windows_error_to_linux(1921u32) == -40);
-    check(|live|::windows_error_to_linux(99999u32) == -5);
+    check(|darwin|::canonical_errno(-62) == -40);
+    check(|darwin|::canonical_errno(-66) == -39);
+    check(|darwin|::canonical_errno(-35) == -11);
+    check(|darwin|::canonical_errno(7) == 7);
+    check(|windows|::canonical_errno(2u32) == -2);
+    check(|windows|::canonical_errno(5u32) == -13);
+    check(|windows|::canonical_errno(183u32) == -17);
+    check(|windows|::canonical_errno(1921u32) == -40);
+    check(|windows|::canonical_errno(99999u32) == -5);
 }
 
 machine windows_stat_and_dirent_twins()
@@ -158,7 +163,7 @@ machine windows_stat_and_dirent_twins()
 {
     mutable stat_bytes: [u8; 144];
     let ts: u64 = 116444736000000000u64 + 1000000005u64;
-    |live|::encode_canonical_stat_from_windows(42u64, 999u64, 16u32, 2u32, 4096, ts, ts, ts, @mutable stat_bytes);
+    |windows|::encode_stat(42u64, 999u64, 16u32, 2u32, 4096, ts, ts, ts, @mutable stat_bytes);
     check(read_le_u64(@stat_bytes[..], 0u64) == 42u64);
     check(read_le_u64(@stat_bytes[..], 8u64) == 999u64);
     check(read_le_u64(@stat_bytes[..], 16u64) == 2u64);
@@ -167,14 +172,14 @@ machine windows_stat_and_dirent_twins()
     check(read_le_u64(@stat_bytes[..], 72u64) == 100u64);
     check(read_le_u64(@stat_bytes[..], 80u64) == 500u64);
 
-    |live|::encode_canonical_stat_from_windows(7u64, 11u64, 1u32, 1u32, -5, 0u64, 0u64, 0u64, @mutable stat_bytes);
+    |windows|::encode_stat(7u64, 11u64, 1u32, 1u32, -5, 0u64, 0u64, 0u64, @mutable stat_bytes);
     check(read_le_u32(@stat_bytes[..], 24u64) == 33060u32);
     check(read_le_u64(@stat_bytes[..], 48u64) == 0u64);
     check(read_le_u64(@stat_bytes[..], 72u64) == 0u64);
 
     mutable dirent_buf: [u8; 64];
     let entry_name: [u8; 9] = "hello.txt";
-    let reclen: u64 = |live|::encode_posix_dirent_entry(77u64, 8u8, @entry_name[..], @mutable dirent_buf[..], 0u64);
+    let reclen: u64 = |windows|::encode_dirent(77u64, 8u8, @entry_name[..], @mutable dirent_buf[..], 0u64);
     check(reclen == 32u64);
     check(read_le_u64(@dirent_buf[..], 0u64) == 77u64);
     check(read_le_u16(@dirent_buf[..], 16u64) == 32u16);
@@ -185,9 +190,9 @@ machine windows_stat_and_dirent_twins()
     mutable tiny_buf: [u8; 24];
     let empty_name: [u8; 0] = [];
     let nul_name: [u8; 3] = [97u8, 0u8, 98u8];
-    check(|live|::encode_posix_dirent_entry(77u64, 8u8, @entry_name[..], @mutable tiny_buf[..], 0u64) == 0u64);
-    check(|live|::encode_posix_dirent_entry(77u64, 8u8, @empty_name[..], @mutable dirent_buf[..], 0u64) == 0u64);
-    check(|live|::encode_posix_dirent_entry(77u64, 8u8, @nul_name[..], @mutable dirent_buf[..], 0u64) == 0u64);
+    check(|windows|::encode_dirent(77u64, 8u8, @entry_name[..], @mutable tiny_buf[..], 0u64) == 0u64);
+    check(|windows|::encode_dirent(77u64, 8u8, @empty_name[..], @mutable dirent_buf[..], 0u64) == 0u64);
+    check(|windows|::encode_dirent(77u64, 8u8, @nul_name[..], @mutable dirent_buf[..], 0u64) == 0u64);
 }
 
 machine dirent_nonzero_offset_and_full_buffer_twins()
@@ -199,9 +204,9 @@ machine dirent_nonzero_offset_and_full_buffer_twins()
     mutable buf: [u8; 96];
     let first: [u8; 3] = "dir";
     let second: [u8; 8] = "leaf.omg";
-    let first_len: u64 = |live|::encode_posix_dirent_entry(10u64, 4u8, @first[..], @mutable buf[..], 0u64);
+    let first_len: u64 = |windows|::encode_dirent(10u64, 4u8, @first[..], @mutable buf[..], 0u64);
     check(first_len == 24u64);
-    let second_len: u64 = |live|::encode_posix_dirent_entry(20u64, 8u8, @second[..], @mutable buf[..], 24u64);
+    let second_len: u64 = |windows|::encode_dirent(20u64, 8u8, @second[..], @mutable buf[..], 24u64);
     check(second_len == 32u64);
     check(read_le_u64(@buf[..], 24u64) == 20u64);
     check(read_le_u64(@buf[..], 32u64) == 56u64);
@@ -209,14 +214,51 @@ machine dirent_nonzero_offset_and_full_buffer_twins()
     check(buf[43u64] == 108u8);
 
     // Negative twin: insufficient remaining tail at non-zero offset fails closed (returns 0).
-    check(|live|::encode_posix_dirent_entry(30u64, 8u8, @second[..], @mutable buf[..], 80u64) == 0u64);
+    check(|windows|::encode_dirent(30u64, 8u8, @second[..], @mutable buf[..], 80u64) == 0u64);
 
     // Positive + negative twins for Darwin/Windows flag edge bits (O_APPEND, O_NONBLOCK, O_SYNC, O_DSYNC).
-    let darwin_sync: i32 = |live|::translate_linux_open_flags_to_darwin(1u32 | 1024u32 | 2048u32 | 4096u32 | 1048576u32);
+    let darwin_sync: i32 = |darwin|::open_flags(|live|::OpenOptions {
+        access: |live|::OpenAccess::WriteOnly,
+        append: true,
+        nonblocking: true,
+        sync_data: true,
+        sync_metadata: true,
+        ..
+    });
     check(darwin_sync == (1 | 8 | 4 | 4194304 | 128 | 256 | 16777216));
-    let win_sync: |live|::WindowsOpenPlan = |live|::translate_linux_open_flags_to_windows(2u32 | 64u32 | 1048576u32);
+    let win_sync: |windows|::OpenPlan = |windows|::open_plan(|live|::OpenOptions {
+        access: |live|::OpenAccess::ReadWrite,
+        create: true,
+        sync_metadata: true,
+        ..
+    });
     check(win_sync.error == 0);
     check(win_sync.create_disposition == 3u32);
     check((win_sync.create_options & 2u32) != 0u32);
-    check(|live|::translate_linux_open_flags_to_windows(65536u32 | 64u32).error == -21);
+    check(|windows|::open_plan(|live|::OpenOptions { access: |live|::OpenAccess::ReadOnly, create: true, directory_only: true,.. }).error == -21);
+}
+
+machine linux_guest_flags_round_trip_and_fail_closed()
+    satisfies LiveDirectoryTests::contracts
+    reaches none
+    crashes? Trap
+{
+    let flags: u32 = 2u32 | 64u32 | 128u32 | 512u32 | 1024u32 | 2048u32 | 4096u32 | 1048576u32;
+    let request: |linux|::DecodedOpen = |linux|::decode_open(flags);
+    let encoded: u32 = match request {
+        |linux|::DecodedOpen::Ready { options } -> |linux|::open_flags(options),
+        |linux|::DecodedOpen::Invalid { error } -> 0u32
+    };
+    check(encoded == (flags | 131072u32 | 524288u32));
+    check(|linux|::open_flags(|live|::read_directory()) == (65536u32 | 131072u32 | 524288u32));
+    let bad_access: i32 = match |linux|::decode_open(3u32) {
+        |linux|::DecodedOpen::Invalid { error } -> error,
+        _ -> 0
+    };
+    let unsupported: i32 = match |linux|::decode_open(8388608u32) {
+        |linux|::DecodedOpen::Invalid { error } -> error,
+        _ -> 0
+    };
+    check(bad_access == -22);
+    check(unsupported == -95);
 }

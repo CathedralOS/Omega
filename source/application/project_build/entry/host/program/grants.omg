@@ -178,9 +178,9 @@ machine walk(
                     let copied: bool8 = |slice|::copy_bytes_range(|buffers|::as_slice::<u8>(@table.pool), @mutable name[..], entry.start, 0, entry.length);
                     let descriptor: i32 = match {
                         !copied || entry.length >= name.length -> -1,
-                        entry.depth == 0 -> blocks? |live|::DirectoryHost::open(root, ".", 589824u32, 0u32),
+                        entry.depth == 0 -> blocks? |live|::DirectoryHost::open(root, ".", |live|::read_directory(), 0u32),
                         relative >= entry.length -> -1,
-                        _ -> blocks? |live|::DirectoryHost::open(root, @name[relative..entry.length], 589824u32, 0u32)
+                        _ -> blocks? |live|::DirectoryHost::open(root, @name[relative..entry.length], |live|::read_directory(), 0u32)
                     };
                     let scanned: bool8 = match descriptor >= 0 {
                         false -> false,
@@ -297,7 +297,8 @@ machine inspect(
         kind == 4u8 -> parent.depth >= 4 || queue(table, path, parent.depth +| 1, parent.root),
         kind != 8u8 && kind != 0u8 -> true,
         _ -> {
-            let descriptor: i32 = blocks? |live|::DirectoryHost::open(directory, name, 657408u32, 0u32);
+            let options: |live|::OpenOptions = |live|::OpenOptions { access: |live|::OpenAccess::ReadOnly, nonblocking: true, .. };
+            let descriptor: i32 = blocks? |live|::DirectoryHost::open(directory, name, options, 0u32);
             match descriptor >= 0 {
                 false -> true,
                 true -> {

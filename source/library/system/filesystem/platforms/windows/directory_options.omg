@@ -1,0 +1,295 @@
+use filesystem/live_directory.omg as live;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+
+public data OpenPlan [copy] {
+    error: i32;
+    desired_access: u32;
+    create_disposition: u32;
+    create_options: u32;
+    truncate: bool8;
+    directory_only: bool8;
+}
+
+public machine open_plan(
+    options: |live|::OpenOptions
+) -> OpenPlan
+    reaches none
+{
+    let creating: bool8 = options.create;
+    let exclusive: bool8 = options.exclusive;
+    let truncating: bool8 = options.truncate;
+    let appending: bool8 = options.append;
+    let directory_only: bool8 = options.directory_only;
+    let write_through: bool8 = options.sync_data || options.sync_metadata;
+    let reading: bool8 = match options.access {
+        |live|::OpenAccess::WriteOnly -> false,
+        _ -> true
+    };
+    let writing: bool8 = match options.access {
+        |live|::OpenAccess::ReadOnly -> false,
+        _ -> true
+    };
+    let outcome: OpenPlan = match directory_only && (writing || creating || truncating) {
+        true -> OpenPlan {
+                error: -21,
+                desired_access: 0u32,
+                create_disposition: 0u32,
+                create_options: 0u32,
+                truncate: false,
+                directory_only: false
+            },
+        false -> {
+            // SYNCHRONIZE (0x100000) | FILE_READ_ATTRIBUTES (0x80) | READ_CONTROL (0x20000)
+            let base_access: u32 = 1179776u32;
+            let read_access: u32 = match reading {
+                true -> 1u32 | 8u32,
+                false -> 0u32
+            };
+            let write_access: u32 = match writing {
+                true ->
+                    match appending {
+                        true -> 4u32 | 16u32 | 256u32,
+                        false -> 2u32 | 4u32 | 16u32 | 256u32
+                    },
+                false -> 0u32
+            };
+            let dir_access: u32 = match directory_only {
+                true -> 1u32 | 32u32,
+                false -> 0u32
+            };
+            let create_disposition: u32 = match {
+                creating && exclusive -> 2u32,
+                creating -> 3u32,
+                _ -> 1u32
+            };
+            // FILE_SYNCHRONOUS_IO_NONALERT (0x20) | FILE_OPEN_REPARSE_POINT (0x200000)
+            let base_options: u32 = 2097184u32;
+            let dir_option: u32 = match directory_only {
+                true -> 1u32,
+                false -> 0u32
+            };
+            let sync_option: u32 = match write_through {
+                true -> 2u32,
+                false -> 0u32
+            };
+            OpenPlan {
+                error: 0,
+                desired_access: base_access | read_access | write_access | dir_access,
+                create_disposition: create_disposition,
+                create_options: base_options | dir_option | sync_option,
+                truncate: truncating && !directory_only,
+                directory_only: directory_only
+            }
+        }
+    };
+    outcome
+}
+
+// Normalize a positive Win32 DOS error code into a negative Linux errno.
+public machine canonical_errno(
+    code: u32
+) -> i32
+    reaches none
+{
+    transition code {
+        0u32 -> -5,
+        2u32 -> -2,
+        3u32 -> -2,
+        4u32 -> -24,
+        5u32 -> -13,
+        6u32 -> -9,
+        8u32 -> -12,
+        14u32 -> -12,
+        17u32 -> -18,
+        19u32 -> -30,
+        32u32 -> -13,
+        33u32 -> -13,
+        39u32 -> -28,
+        50u32 -> -95,
+        80u32 -> -17,
+        87u32 -> -22,
+        112u32 -> -28,
+        123u32 -> -22,
+        145u32 -> -39,
+        183u32 -> -17,
+        206u32 -> -36,
+        267u32 -> -20,
+        1921u32 -> -40,
+        _ -> -5
+    }
+}
+
+machine put_le_u16(
+    out: @mutable [u8],
+    offset: u64,
+    value: u16
+)
+    requires out.length >= 2u64, offset <= out.length - 2u64
+{
+    out[offset] = (value & 255u16) as u8;
+    out[offset + 1u64] = ((value >> 8u16) & 255u16) as u8;
+}
+
+machine put_le_u32(
+    out: @mutable [u8],
+    offset: u64,
+    value: u32
+)
+    requires out.length >= 4u64, offset <= out.length - 4u64
+{
+    out[offset] = (value & 255u32) as u8;
+    out[offset + 1u64] = ((value >> 8u32) & 255u32) as u8;
+    out[offset + 2u64] = ((value >> 16u32) & 255u32) as u8;
+    out[offset + 3u64] = ((value >> 24u32) & 255u32) as u8;
+}
+
+machine put_le_u64(
+    out: @mutable [u8],
+    offset: u64,
+    value: u64
+)
+    requires out.length >= 8u64, offset <= out.length - 8u64
+{
+    out[offset] = (value & 255u64) as u8;
+    out[offset + 1u64] = ((value >> 8u64) & 255u64) as u8;
+    out[offset + 2u64] = ((value >> 16u64) & 255u64) as u8;
+    out[offset + 3u64] = ((value >> 24u64) & 255u64) as u8;
+    out[offset + 4u64] = ((value >> 32u64) & 255u64) as u8;
+    out[offset + 5u64] = ((value >> 40u64) & 255u64) as u8;
+    out[offset + 6u64] = ((value >> 48u64) & 255u64) as u8;
+    out[offset + 7u64] = ((value >> 56u64) & 255u64) as u8;
+}
+
+machine zero_bytes(
+    out: @mutable [u8],
+    index: u64,
+    end: u64
+) -> bool8
+    requires index <= end, end <= out.length
+    terminates by end - index
+{
+    let done: bool8 = match index == end {
+        true -> true,
+        false -> {
+            out[index] = 0u8;
+            zero_bytes(out, index + 1u64, end)
+        }
+    };
+    done
+}
+
+machine copy_name_bytes(
+    source: @[u8],
+    destination: @mutable [u8],
+    destination_offset: u64,
+    index: u64
+) -> bool8
+    requires index <= source.length, destination_offset <= destination.length, source.length <= destination.length - destination_offset
+    terminates by source.length - index
+{
+    let done: bool8 = match index == source.length {
+        true -> true,
+        false -> {
+            destination[destination_offset + index] = source[index];
+            copy_name_bytes(source, destination, destination_offset, index + 1u64)
+        }
+    };
+    done
+}
+
+machine write_nt_timestamp_to_stat(
+    out: @mutable [u8],
+    offset: u64,
+    ticks: u64
+)
+    requires out.length >= 16u64, offset <= out.length - 16u64
+{
+    // Windows FILETIME epoch (1601-01-01) to Unix epoch (1970-01-01) in 100ns ticks.
+    let epoch_ticks: u64 = 116444736000000000u64;
+    let unix_ticks: u64 = match ticks >= epoch_ticks {
+        true -> ticks - epoch_ticks,
+        false -> 0u64
+    };
+    let seconds: u64 = unix_ticks / 10000000u64;
+    let nanoseconds: u64 = (unix_ticks % 10000000u64) * 100u64;
+    put_le_u64(out, offset, seconds);
+    put_le_u64(out, offset + 8u64, nanoseconds);
+}
+
+// Encode Windows file metadata into the canonical 144-byte Linux x86_64 stat layout.
+public machine encode_stat(
+    volume_serial: u64,
+    file_id_low: u64,
+    file_attributes: u32,
+    link_count: u32,
+    byte_length: i64,
+    access_ticks: u64,
+    write_ticks: u64,
+    change_ticks: u64,
+    out: @mutable [u8; 144]
+)
+    reaches none
+{
+    let slice: @mutable [u8] = @mutable out[..];
+    _ = zero_bytes(slice, 0u64, 144u64);
+    let is_directory: bool8 = (file_attributes & 16u32) != 0u32;
+    let is_readonly: bool8 = (file_attributes & 1u32) != 0u32;
+    let mode: u32 = match {
+        is_directory && is_readonly -> 16749u32,
+        is_directory -> 16877u32,
+        is_readonly -> 33060u32,
+        _ -> 33188u32
+    };
+    let non_negative_size: u64 = match byte_length >= 0 {
+        true -> byte_length as u64,
+        false -> 0u64
+    };
+    let blocks_count: u64 = (non_negative_size +| 511u64) / 512u64;
+    put_le_u64(slice, 0u64, volume_serial);
+    put_le_u64(slice, 8u64, file_id_low);
+    put_le_u64(slice, 16u64, link_count as u64);
+    put_le_u32(slice, 24u64, mode);
+    put_le_u64(slice, 48u64, non_negative_size);
+    put_le_u64(slice, 56u64, 4096u64);
+    put_le_u64(slice, 64u64, blocks_count);
+    write_nt_timestamp_to_stat(slice, 72u64, access_ticks);
+    write_nt_timestamp_to_stat(slice, 88u64, write_ticks);
+    write_nt_timestamp_to_stat(slice, 104u64, change_ticks);
+}
+
+// Encode one 8-byte aligned `linux_dirent64` entry at `offset` in `out`.
+// Returns the written record length (> 0) or 0 if `name` is invalid or does not fit.
+public machine encode_dirent(
+    inode: u64,
+    entry_type: u8,
+    name: @[u8],
+    out: @mutable [u8],
+    offset: u64
+) -> u64
+    requires offset <= out.length
+    ensures result <= 65535u64
+    reaches none
+{
+    let dest: @mutable [u8] = @mutable out[offset..];
+    let outcome: u64 = match {
+        name.length == 0u64 || name.length > 4095u64 || !|bytes|::no_nul(name) -> 0u64,
+        _ -> {
+            let unaligned: u64 = 19u64 + name.length + 1u64;
+            let reclen: u64 = (unaligned + 7u64) & 18446744073709551608u64;
+            match dest.length < 24u64 || reclen < 24u64 || reclen > 65535u64 || dest.length < reclen || 19u64 + name.length > reclen || 8u64 > dest.length - 8u64
+                    || 16u64 > dest.length - 2u64 || name.length > dest.length - 19u64 {
+                true -> 0u64,
+                false -> {
+                    put_le_u64(dest, 0u64, inode);
+                    put_le_u64(dest, 8u64, offset +| reclen);
+                    put_le_u16(dest, 16u64, reclen as u16);
+                    dest[18u64] = entry_type;
+                    _ = copy_name_bytes(name, dest, 19u64, 0u64);
+                    _ = zero_bytes(dest, 19u64 + name.length, reclen);
+                    reclen
+                }
+            }
+        }
+    };
+    outcome
+}

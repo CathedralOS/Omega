@@ -1,0 +1,88 @@
+use filesystem/live_directory.omg as live;
+
+// Decode the Linux guest ABI before calling a host of any target.
+// O_LARGEFILE is implicit on 64-bit hosts. Confinement always enforces
+// O_NOFOLLOW and O_CLOEXEC, whether or not the guest requested them.
+public data DecodedOpen [copy] {
+    case Invalid(error: i32);
+    case Ready(options: |live|::OpenOptions);
+}
+
+public machine decode_open(
+    flags: u32
+) -> DecodedOpen
+    reaches none
+{
+    let supported: u32 = 3u32 | 64u32 | 128u32 | 512u32 | 1024u32 | 2048u32 | 4096u32 | 32768u32 | 65536u32 | 131072u32 | 524288u32 | 1048576u32;
+    let outcome: DecodedOpen = match {
+        (flags & supported) != flags -> DecodedOpen::Invalid { error: -95 },
+        (flags & 3u32) == 3u32 -> DecodedOpen::Invalid { error: -22 },
+        _ -> {
+            let access: |live|::OpenAccess = match flags & 3u32 {
+                0u32 -> |live|::OpenAccess::ReadOnly,
+                1u32 -> |live|::OpenAccess::WriteOnly,
+                _ -> |live|::OpenAccess::ReadWrite
+            };
+            DecodedOpen::Ready {
+                options: |live|::OpenOptions {
+                    access: access,
+                    create: (flags & 64u32) != 0u32,
+                    exclusive: (flags & 128u32) != 0u32,
+                    truncate: (flags & 512u32) != 0u32,
+                    append: (flags & 1024u32) != 0u32,
+                    nonblocking: (flags & 2048u32) != 0u32,
+                    sync_data: (flags & 4096u32) != 0u32,
+                    directory_only: (flags & 65536u32) != 0u32,
+                    sync_metadata: (flags & 1048576u32) != 0u32
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine open_flags(
+    options: |live|::OpenOptions
+) -> u32
+    reaches none
+{
+    let access: u32 = match options.access {
+        |live|::OpenAccess::ReadOnly -> 0,
+        |live|::OpenAccess::WriteOnly -> 1,
+        |live|::OpenAccess::ReadWrite -> 2
+    };
+    let create: u32 = match options.create {
+        true -> 64,
+        false -> 0
+    };
+    let exclusive: u32 = match options.exclusive {
+        true -> 128,
+        false -> 0
+    };
+    let truncate: u32 = match options.truncate {
+        true -> 512,
+        false -> 0
+    };
+    let append: u32 = match options.append {
+        true -> 1024,
+        false -> 0
+    };
+    let nonblocking: u32 = match options.nonblocking {
+        true -> 2048,
+        false -> 0
+    };
+    let sync_data: u32 = match options.sync_data {
+        true -> 4096,
+        false -> 0
+    };
+    let directory_only: u32 = match options.directory_only {
+        true -> 65536,
+        false -> 0
+    };
+    let sync_metadata: u32 = match options.sync_metadata {
+        true -> 1048576,
+        false -> 0
+    };
+    // Force O_NOFOLLOW and O_CLOEXEC on the confined host handle.
+    access | create | exclusive | truncate | append | nonblocking | sync_data | directory_only | sync_metadata | 131072 | 524288
+}

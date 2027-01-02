@@ -7,6 +7,7 @@ use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
 use filesystem/filesystem_host.omg as paths;
 use filesystem/live_directory.omg as live;
+use filesystem/platforms/darwin/directory_options.omg as native_options;
 use filesystem/platforms/darwin/filesystem_abi.omg as darwin_abi;
 use filesystem/platforms/posix/filesystem_adapter.omg as adapter;
 use filesystem/platforms/posix/filesystem_host.omg as posix;
@@ -58,7 +59,7 @@ machine normalize_darwin_i32(
                 true -> |numeric|::narrow_i64_to_i32_wrapping(0 - code),
                 false -> -5
             };
-            |live|::darwin_errno_to_linux(negative)
+            |native_options|::canonical_errno(negative)
         }
     };
     result
@@ -71,7 +72,7 @@ machine normalize_darwin_i64(
         false -> outcome,
         true -> {
             let mapped: i32 = match outcome >= -2147483647 {
-                true -> |live|::darwin_errno_to_linux(outcome as i32),
+                true -> |native_options|::canonical_errno(outcome as i32),
                 false -> -5
             };
             mapped as i64
@@ -89,7 +90,7 @@ machine check_darwin_fd_kind(
     mutable context: |adapter|::PosixFilesystem;
     let status: i32 = |posix|::PosixFilesystemHost::read_file_metadata(fd, @mutable context.stat_buf);
     let outcome: i32 = match status < 0 {
-        true -> |live|::darwin_errno_to_linux(status),
+        true -> |native_options|::canonical_errno(status),
         false -> {
             let kind: |adapter|::PosixDirectoryKind = |posix|::PosixFilesystemTarget::decode_directory_kind(@mutable context);
             match {
@@ -166,7 +167,7 @@ machine walk_confined_parent(
                     _ = close_if_owned(current_fd, owned_current);
                     match child < 0 {
                         true -> ResolvedParent {
-                                parent_fd: |live|::darwin_errno_to_linux(child),
+                                parent_fd: |native_options|::canonical_errno(child),
                                 owned_parent: false,
                                 leaf_start: 0u64,
                                 leaf_end: 0u64
@@ -191,7 +192,7 @@ machine darwin_anchor_root(
         _ -> {
             let fd: i32 = |posix|::PosixFilesystemHost::open(path as + |paths|::Path, DARWIN_OPEN_ANCHOR_FLAGS);
             match fd < 0 {
-                true -> |live|::darwin_errno_to_linux(fd),
+                true -> |native_options|::canonical_errno(fd),
                 false -> {
                     let verified: i32 = check_darwin_fd_kind(fd, true);
                     match verified < 0 {
@@ -211,17 +212,16 @@ machine darwin_anchor_root(
 machine darwin_open_confined(
     root: i32,
     relative: @[u8],
-    flags: u32,
+    options: |live|::OpenOptions,
     mode: u32
 ) -> i32
     reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery
 {
-    let darwin_flags: i32 = |live|::translate_linux_open_flags_to_darwin(flags);
+    let darwin_flags: i32 = |native_options|::open_flags(options);
     let outcome: i32 = match {
         root < 0 -> (-22),
         relative.length >= 4096u64 -> (-36),
         !|live|::is_confined_relative_path(relative, false) -> (-22),
-        darwin_flags < 0 -> darwin_flags,
         _ -> {
             let parent: ResolvedParent = walk_confined_parent(root, relative, root, false, 0u64);
             match parent.parent_fd < 0 || parent.leaf_start > relative.length || parent.leaf_end > relative.length || parent.leaf_start >= parent.leaf_end {
@@ -234,7 +234,7 @@ machine darwin_open_confined(
                 },
                 false -> {
                     let leaf: @[u8] = @relative[parent.leaf_start..parent.leaf_end];
-                    let creating: bool8 = (flags & 64u32) != 0u32;
+                    let creating: bool8 = options.create;
                     let opened: i32 = match creating {
                         true -> {
                             mutable terminated: [u8; 4096];
@@ -250,13 +250,13 @@ machine darwin_open_confined(
                                 false -> (-36)
                             }
                         },
-                        false -> |live|::darwin_errno_to_linux(|posix|::PosixFilesystemHost::open_at(parent.parent_fd, leaf, darwin_flags))
+                        false -> |native_options|::canonical_errno(|posix|::PosixFilesystemHost::open_at(parent.parent_fd, leaf, darwin_flags))
                     };
                     _ = close_if_owned(parent.parent_fd, parent.owned_parent);
                     match opened < 0 {
                         true -> opened,
                         false -> {
-                            let require_dir: bool8 = (flags & 65536u32) != 0u32;
+                            let require_dir: bool8 = options.directory_only;
                             let checked: i32 = check_darwin_fd_kind(opened, require_dir);
                             match checked < 0 {
                                 true -> {
@@ -305,7 +305,7 @@ machine darwin_inspect_confined(
                     );
                     _ = close_if_owned(parent.parent_fd, parent.owned_parent);
                     match status < 0 {
-                        true -> |live|::darwin_errno_to_linux(status),
+                        true -> |native_options|::canonical_errno(status),
                         false -> {
                             let kind: |adapter|::PosixDirectoryKind = |posix|::PosixFilesystemTarget::decode_directory_kind(@mutable context);
                             match kind in |adapter|::PosixDirectoryKind::Other {
@@ -324,14 +324,12 @@ machine darwin_inspect_confined(
 machine darwin_metadata_at_confined(
     root: i32,
     relative: @[u8],
-    flags: i32,
     out: @mutable [u8; 144]
 ) -> i32
     reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery
 {
     let outcome: i32 = match {
         root < 0 -> (-22),
-        flags != 0 && flags != 256 -> (-22),
         relative.length >= 4096u64 -> (-36),
         !|live|::is_confined_relative_path(relative, false) -> (-22),
         _ -> {
@@ -349,7 +347,7 @@ machine darwin_metadata_at_confined(
                     // Always use AT_SYMLINK_NOFOLLOW so confined metadata never traverses an escape symlink.
                     let status: i32 = |posix|::PosixFilesystemHost::read_metadata_at(parent.parent_fd, leaf, out, DARWIN_AT_SYMLINK_NOFOLLOW);
                     _ = close_if_owned(parent.parent_fd, parent.owned_parent);
-                    |live|::darwin_errno_to_linux(status)
+                    |native_options|::canonical_errno(status)
                 }
             }
         }
@@ -370,13 +368,13 @@ public Darwin satisfies |live|::DirectoryHost {
     machine open(
         root: i32,
         relative: @[u8],
-        flags: u32,
+        options: |live|::OpenOptions,
         mode: u32
     ) -> i32
         blocks?
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery
     {
-        darwin_open_confined(root, relative, flags, mode)
+        darwin_open_confined(root, relative, options, mode)
     }
 
     machine inspect(
@@ -424,7 +422,7 @@ public Darwin satisfies |live|::DirectoryHost {
     {
         let outcome: i32 = match file_descriptor < 0 {
             true -> -9,
-            false -> |live|::darwin_errno_to_linux(|posix|::PosixFilesystemHost::close(file_descriptor))
+            false -> |native_options|::canonical_errno(|posix|::PosixFilesystemHost::close(file_descriptor))
         };
         outcome
     }
@@ -470,21 +468,20 @@ public Darwin satisfies |live|::DirectoryHost {
     machine remove_entry(
         parent: i32,
         name: @[u8],
-        flags: i32
+        directory: bool8
     ) -> i32
         blocks?
         reaches |filesystem_authority|::FilesystemNamespaceMutation
     {
         let outcome: i32 = match {
             parent < 0 -> (-22),
-            flags != 0 && flags != 512 -> (-22),
             !|live|::is_single_confined_name(name, false) -> (-22),
             _ -> {
-                let darwin_flags: i32 = match flags == 512 {
+                let darwin_flags: i32 = match directory {
                     true -> DARWIN_AT_REMOVEDIR,
                     false -> 0
                 };
-                |live|::darwin_errno_to_linux(|posix|::PosixFilesystemHost::unlink_at(parent, name, darwin_flags))
+                |native_options|::canonical_errno(|posix|::PosixFilesystemHost::unlink_at(parent, name, darwin_flags))
             }
         };
         outcome
@@ -514,7 +511,7 @@ public Darwin satisfies |live|::DirectoryHost {
     {
         let outcome: i32 = match file_descriptor < 0 {
             true -> -9,
-            false -> |live|::darwin_errno_to_linux(|posix|::PosixFilesystemHost::set_file_permissions(file_descriptor, mode & 4095u32))
+            false -> |native_options|::canonical_errno(|posix|::PosixFilesystemHost::set_file_permissions(file_descriptor, mode & 4095u32))
         };
         outcome
     }
@@ -582,7 +579,7 @@ public Darwin satisfies |live|::DirectoryHost {
     {
         let outcome: i32 = match file_descriptor < 0 {
             true -> -9,
-            false -> |live|::darwin_errno_to_linux(|posix|::PosixFilesystemHost::read_file_metadata(file_descriptor, output))
+            false -> |native_options|::canonical_errno(|posix|::PosixFilesystemHost::read_file_metadata(file_descriptor, output))
         };
         outcome
     }
@@ -590,12 +587,12 @@ public Darwin satisfies |live|::DirectoryHost {
     machine metadata_at(
         root: i32,
         relative: @[u8],
-        flags: i32,
+        no_follow: bool8,
         output: @mutable [u8; 144]
     ) -> i32
         blocks?
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery
     {
-        darwin_metadata_at_confined(root, relative, flags, output)
+        darwin_metadata_at_confined(root, relative, output)
     }
 }

@@ -4,6 +4,7 @@ use filesystem/filesystem_host.omg as paths;
 use filesystem/platforms/posix/filesystem_host.omg as posix;
 use filesystem/platforms/linux/directory_io.omg as linux;
 use filesystem/live_directory.omg as live;
+use filesystem/platforms/linux/directory_options.omg as native_options;
 
 public Linux satisfies |live|::DirectoryHost {
     machine anchor(
@@ -18,13 +19,13 @@ public Linux satisfies |live|::DirectoryHost {
     machine open(
         root: i32,
         relative: @[u8],
-        flags: u32,
+        options: |live|::OpenOptions,
         mode: u32
     ) -> i32
         blocks?
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery
     {
-        blocks? open_file(root, relative, flags, mode)
+        blocks? open_file(root, relative, options, mode)
     }
 
     machine inspect(
@@ -100,11 +101,15 @@ public Linux satisfies |live|::DirectoryHost {
     machine remove_entry(
         parent: i32,
         name: @[u8],
-        flags: i32
+        directory: bool8
     ) -> i32
         blocks?
         reaches |filesystem_authority|::FilesystemNamespaceMutation
     {
+        let flags: i32 = match directory {
+            true -> 512,
+            false -> 0
+        };
         |posix|::PosixFilesystemHost::unlink_at(parent, name, flags)
     }
 
@@ -174,30 +179,25 @@ public Linux satisfies |live|::DirectoryHost {
     machine metadata_at(
         root: i32,
         relative: @[u8],
-        flags: i32,
+        no_follow: bool8,
         output: @mutable [u8; 144]
     ) -> i32
         blocks?
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery
     {
-        let outcome: i32 = match flags == 0 || flags == 256 {
-            false -> (-22),
-            true -> {
-                // O_PATH with O_NOFOLLOW can describe a final link without
-                // following it. The entire walk still uses openat2 confinement.
-                let options: u32 = match flags == 256 {
-                    true -> 2228224u32,
-                    false -> 2097152u32
-                };
-                let held: i32 = blocks? open_relative(root, relative, options, 0);
-                match held < 0 {
-                    true -> held,
-                    false -> {
-                        let result: i32 = |posix|::PosixFilesystemHost::read_file_metadata(held, output);
-                        _ = |posix|::PosixFilesystemHost::close(held);
-                        result
-                    }
-                }
+        // O_PATH with O_NOFOLLOW can describe a final link without
+        // following it. The entire walk still uses openat2 confinement.
+        let options: u32 = match no_follow {
+            true -> 2228224u32,
+            false -> 2097152u32
+        };
+        let held: i32 = blocks? open_relative(root, relative, options, 0);
+        let outcome: i32 = match held < 0 {
+            true -> held,
+            false -> {
+                let result: i32 = |posix|::PosixFilesystemHost::read_file_metadata(held, output);
+                _ = |posix|::PosixFilesystemHost::close(held);
+                result
             }
         };
         outcome
@@ -271,33 +271,26 @@ machine open_relative(
 machine open_file(
     root: i32,
     relative: @[u8],
-    flags: u32,
+    options: |live|::OpenOptions,
     mode: u32
 ) -> i32
     blocks?
     reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery
 {
-    let supported: u32 = 3u32 | 64u32 | 128u32 | 512u32 | 1024u32 | 2048u32 | 4096u32 | 32768u32 | 65536u32 | 131072u32 | 524288u32 | 1048576u32;
-    let creating: bool8 = (flags & 64u32) != 0;
+    let flags: u32 = |native_options|::open_flags(options);
+    let pinned: i32 = blocks? open_relative(root, relative, 2097152, 0);
     let descriptor: i32 = match {
-        (flags & supported) != flags -> (-95),
-        (flags & 3u32) == 3u32 -> (-22),
-        _ -> {
-            let pinned: i32 = blocks? open_relative(root, relative, 2097152, 0);
-            match {
-                pinned == -2 && creating -> {
-                    let created: i32 = blocks? open_relative(root, relative, flags | 128u32, mode & 4095u32);
-                    match created == -17 && (flags & 128u32) == 0 {
-                        false -> created,
-                        true -> {
-                            let raced: i32 = blocks? open_relative(root, relative, 2097152, 0);
-                            reopen(raced, flags)
-                        }
-                    }
-                },
-                _ -> reopen(pinned, flags)
+        pinned == -2 && options.create -> {
+            let created: i32 = blocks? open_relative(root, relative, flags | 128u32, mode & 4095u32);
+            match created == -17 && !options.exclusive {
+                false -> created,
+                true -> {
+                    let raced: i32 = blocks? open_relative(root, relative, 2097152, 0);
+                    reopen(raced, flags)
+                }
             }
-        }
+        },
+        _ -> reopen(pinned, flags)
     };
     descriptor
 }
