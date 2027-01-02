@@ -2648,3 +2648,340 @@ public machine test_assembly()
     check_assembly(@mutable program, true, true, false);
     |lpir|::lowered_program_release(move program);
 }
+
+// =========================================================================
+// Value-copy of a nested reference-free `[copy]` struct from a borrowed slice
+// (`pop_dfs_loop`: `let frame = as_slice(stack)[top_index]; truncate(stack); use(frame)`).
+//   mode 0 (positive): nested `WalkFrame { TextSpan { u64, u64 }, TextSpan { u64, u64 } }` -> ADMIT
+//   mode 1 (negative): nested struct containing `@[u8]` at depth 2 -> CHECK_REFUSAL_LOAN_CONFLICT
+//   mode 2 (negative): `SourceRecord::Opaque` record (fail-closed) -> CHECK_REFUSAL_LOAN_CONFLICT
+// =========================================================================
+machine check_value_copy_struct_from_borrowed_slice(
+    program: @mutable |lpir|::LoweredProgram,
+    mode: u8
+)
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    |lpir|::init_lowered_program(program);
+    |fixture_types|::seed(@mutable program.types);
+    let span_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 1, 0, 0);
+    let frame_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 2, 0, 0);
+    let buf_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 3, 0, 0);
+    let u8_slice: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0, 0);
+    let u8_view: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, u8_slice);
+    let frame_slice: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, frame_ty, 0, 0);
+    let frame_view: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, frame_slice);
+    let buf_shared: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, buf_ty);
+    let buf_mut: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, buf_ty);
+
+    // Record 1 (`span_ty`): mode 0 = { u64, u64 }, mode 1 = { @[u8], u64 }, mode 2 = Opaque
+    let span_field0_ty: u32 = match mode == 1u8 {
+        true -> u8_view,
+        false -> |types|::TYPE_U64
+    };
+    match mode == 2u8 {
+        true -> |lpir|::set_record_at(program, 0, |lpir|::SourceRecord::Opaque),
+        false -> |lpir|::set_record_at(program, 0, |lpir|::SourceRecord::Fields { first: 0, count: 2 })
+    };
+    |lpir|::set_record_at(program, 1, |lpir|::SourceRecord::Fields { first: 2, count: 2 });
+    |lpir|::set_record_at(program, 2, |lpir|::SourceRecord::Fields { first: 4, count: 1 });
+    _ = |lpir|::set_fields_at(program, 0, |lpir|::SourceField { symbol: 4, type_id: span_field0_ty,.. });
+    _ = |lpir|::set_fields_at(program, 1, |lpir|::SourceField { symbol: 5, type_id: |types|::TYPE_U64,.. });
+    _ = |lpir|::set_fields_at(program, 2, |lpir|::SourceField { symbol: 6, type_id: span_ty,.. });
+    _ = |lpir|::set_fields_at(program, 3, |lpir|::SourceField { symbol: 7, type_id: span_ty,.. });
+    _ = |lpir|::set_fields_at(program, 4, |lpir|::SourceField { symbol: 8, type_id: |types|::TYPE_U64,.. });
+    program.field_count = 5;
+
+    // Machine 1 (caller): stack: @mutable Buf; frame: Frame
+    let stack_loc: u32 = |lpir|::append_local(program, 9, buf_mut, true, false);
+    let frame_loc: u32 = |lpir|::append_local(program, 10, frame_ty, false, false);
+    let body: u32 = |lpir|::append_block(program);
+    |lpir|::begin_block_insts(program, body);
+
+    let s_load0: u32 = |lpir|::append_inst(program, body, |lpir|::OP_LOAD_LOCAL, buf_mut, stack_loc, 0, 0);
+    let s_sh: u32 = |lpir|::append_inst(program, body, |lpir|::OP_BORROW, buf_shared, s_load0, |types|::REF_ACCESS_SHARED, 0);
+    require_ok(|lpir|::append_arg(program, s_sh));
+    let slice_val: u32 = |lpir|::append_inst(program, body, |lpir|::OP_CALL, frame_view, 12, 0, 1);
+    let idx0: u32 = |lpir|::append_inst(program, body, |lpir|::OP_CONST_UINT, |types|::TYPE_U64, 0, 0, 0);
+    let elem: u32 = |lpir|::append_inst(program, body, |lpir|::OP_INDEX_READ, frame_ty, slice_val, idx0, 0);
+    _ = |lpir|::append_inst(program, body, |lpir|::OP_STORE_LOCAL, frame_ty, frame_loc, elem, 0);
+
+    // Mutate `stack` via `truncate(stack)` after copying `frame` out.
+    let s_load1: u32 = |lpir|::append_inst(program, body, |lpir|::OP_LOAD_LOCAL, buf_mut, stack_loc, 0, 0);
+    require_ok(|lpir|::append_arg(program, s_load1));
+    _ = |lpir|::append_inst(program, body, |lpir|::OP_CALL, |types|::TYPE_UNIT, 14, 1, 1);
+
+    // Keep `frame` live past `truncate(stack)`.
+    let f_load: u32 = |lpir|::append_inst(program, body, |lpir|::OP_LOAD_LOCAL, frame_ty, frame_loc, 0, 0);
+    let f_chain: u32 = |lpir|::append_inst(program, body, |lpir|::OP_FIELD_READ, span_ty, f_load, 1, 0);
+    let f_len: u32 = |lpir|::append_inst(program, body, |lpir|::OP_FIELD_READ, |types|::TYPE_U64, f_chain, 1, 0);
+    |lpir|::set_block_terminator(program, body, |lpir|::TERM_RETURN, f_len, 0, 0, 0);
+    require_ok(|lpir|::append_machine(program, |fixture|::row(11, |types|::TYPE_U64, |fixture|::frame(0, 1, 2), |fixture|::block_range(0, body, 1))) != 0);
+
+    // Machine 2 (`as_slice`, sym 12): returns `@[Frame]` borrowing param 0.
+    let p_as: u32 = |lpir|::append_local(program, 13, buf_shared, true, false);
+    let b_as: u32 = |lpir|::append_block(program);
+    |lpir|::begin_block_insts(program, b_as);
+    let p_val: u32 = |lpir|::append_inst(program, b_as, |lpir|::OP_PARAM, buf_shared, p_as, 0, 0);
+    let view_val: u32 = |lpir|::append_inst(program, b_as, |lpir|::OP_COLLECTION_WINDOW, frame_view, p_val, 0, 0);
+    |lpir|::set_block_terminator(program, b_as, |lpir|::TERM_RETURN, view_val, 0, 0, 0);
+    require_ok(|lpir|::append_machine(program, |fixture|::row(12, frame_view, |fixture|::parameters(2, 1), |fixture|::block_range(1, b_as, 1))) != 0);
+    require_ok(|lpir|::set_machine_result_lifetime(program, 1, true, 1));
+
+    // Machine 3 (`truncate`, sym 14): takes `@mutable Buf`.
+    _ = |lpir|::append_local(program, 15, buf_mut, true, false);
+    let b_tr: u32 = |lpir|::append_block(program);
+    |lpir|::begin_block_insts(program, b_tr);
+    let u_val: u32 = |lpir|::append_inst(program, b_tr, |lpir|::OP_CONST_UINT, |types|::TYPE_UNIT, 0, 0, 0);
+    |lpir|::set_block_terminator(program, b_tr, |lpir|::TERM_RETURN, u_val, 0, 0, 0);
+    require_ok(|lpir|::append_machine(program, |fixture|::row(14, |types|::TYPE_UNIT, |fixture|::parameters(3, 1), |fixture|::block_range(2, b_tr, 1))) != 0);
+
+    run_loan_phase_expect(program, mode == 0u8, |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT);
+}
+
+public machine test_value_copy_struct_from_borrowed_slice_twins()
+    satisfies FrameLoanTests::run
+    crashes? Trap
+    reaches |vm|::OsPageMemory
+{
+    mutable program: |lpir|::LoweredProgram = make_program();
+    check_value_copy_struct_from_borrowed_slice(@mutable program, 0u8);
+    check_value_copy_struct_from_borrowed_slice(@mutable program, 1u8);
+    check_value_copy_struct_from_borrowed_slice(@mutable program, 2u8);
+    |lpir|::lowered_program_release(move program);
+}
+
+// =========================================================================
+// Call-duration `@mutable` borrow + sibling pure reference-free field read
+// (`measure_single_app`: `emit(@mutable stages, stages.stage_count)`).
+//   mode 0 (positive): direct call-arg `@mutable stages`, then `stages.count` (u64) -> ADMIT
+//   mode 1 (negative): stored in local `let r = @mutable stages; stages.count; emit(r, ...)` -> CONFLICT
+//   mode 2 (negative): `@write stages`, then `stages.count` -> CONFLICT
+//   mode 3 (negative): double mutable borrow `emit(@mutable stages, @mutable stages)` -> CONFLICT
+//   mode 4 (negative): intervening call `mutate(@mutable stages)` before `stages.count` -> CONFLICT
+//   mode 5 (negative): sibling field read returning a reference `stages.ref_field` -> CONFLICT
+// =========================================================================
+machine check_call_duration_mut_borrow_sibling_read(
+    program: @mutable |lpir|::LoweredProgram,
+    mode: u8
+)
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    |lpir|::init_lowered_program(program);
+    |fixture_types|::seed(@mutable program.types);
+    let stages_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 1, 0, 0);
+    let stages_mut: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, stages_ty);
+    let stages_write: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, stages_ty, |types|::REF_ACCESS_WRITE_ONLY, 0);
+    let u8_slice: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0, 0);
+    let u8_view: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, u8_slice);
+
+    |lpir|::set_record_at(program, 0, |lpir|::SourceRecord::Fields { first: 0, count: 2 });
+    _ = |lpir|::set_fields_at(program, 0, |lpir|::SourceField { symbol: 2, type_id: |types|::TYPE_U64,.. });
+    _ = |lpir|::set_fields_at(program, 1, |lpir|::SourceField { symbol: 3, type_id: u8_view,.. });
+    program.field_count = 2;
+
+    let borrow_ref_ty: u32 = match mode == 2u8 {
+        true -> stages_write,
+        false -> stages_mut
+    };
+    let borrow_access: u32 = match mode == 2u8 {
+        true -> |types|::REF_ACCESS_WRITE_ONLY,
+        false -> |types|::REF_ACCESS_MUTABLE
+    };
+    let second_arg_ty: u32 = match {
+        mode == 3u8 -> stages_mut,
+        mode == 5u8 -> u8_view,
+        _ -> |types|::TYPE_U64
+    };
+
+    // Machine 1 (caller): stages (mutable local, initialized via param), r (optional stored ref)
+    let stages_loc: u32 = |lpir|::append_local(program, 4, stages_ty, true, true);
+    let r_loc: u32 = |lpir|::append_local(program, 5, borrow_ref_ty, false, false);
+    let body: u32 = |lpir|::append_block(program);
+    |lpir|::begin_block_insts(program, body);
+
+    let s_load0: u32 = |lpir|::append_inst(program, body, |lpir|::OP_LOAD_LOCAL, stages_ty, stages_loc, 0, 0);
+    let s_borrow: u32 = |lpir|::append_inst(program, body, |lpir|::OP_BORROW, borrow_ref_ty, s_load0, borrow_access, 0);
+    let first_arg: u32 = match mode == 1u8 {
+        true -> {
+            _ = |lpir|::append_inst(program, body, |lpir|::OP_STORE_LOCAL, borrow_ref_ty, r_loc, s_borrow, 0);
+            |lpir|::append_inst(program, body, |lpir|::OP_LOAD_LOCAL, borrow_ref_ty, r_loc, 0, 0)
+        },
+        false -> s_borrow
+    };
+    match mode == 4u8 {
+        true -> {
+            let s_m: u32 = |lpir|::append_inst(program, body, |lpir|::OP_LOAD_LOCAL, stages_ty, stages_loc, 0, 0);
+            let b_m: u32 = |lpir|::append_inst(program, body, |lpir|::OP_BORROW, stages_mut, s_m, |types|::REF_ACCESS_MUTABLE, 0);
+            require_ok(|lpir|::append_arg(program, b_m));
+            _ = |lpir|::append_inst(program, body, |lpir|::OP_CALL, |types|::TYPE_UNIT, 14, 0, 1);
+        },
+        false -> {}
+    };
+    let arg_start: u32 = match mode == 4u8 {
+        true -> 1u32,
+        false -> 0u32
+    };
+    let s_load1: u32 = |lpir|::append_inst(program, body, |lpir|::OP_LOAD_LOCAL, stages_ty, stages_loc, 0, 0);
+    let second_arg: u32 = match {
+        mode == 3u8 -> |lpir|::append_inst(program, body, |lpir|::OP_BORROW, stages_mut, s_load1, |types|::REF_ACCESS_MUTABLE, 0),
+        mode == 5u8 -> |lpir|::append_inst(program, body, |lpir|::OP_FIELD_READ, u8_view, s_load1, 1, 0),
+        _ -> |lpir|::append_inst(program, body, |lpir|::OP_FIELD_READ, |types|::TYPE_U64, s_load1, 0, 0)
+    };
+    require_ok(|lpir|::append_arg(program, first_arg));
+    require_ok(|lpir|::append_arg(program, second_arg));
+    let call_res: u32 = |lpir|::append_inst(program, body, |lpir|::OP_CALL, |types|::TYPE_U64, 12, arg_start, 2);
+    |lpir|::set_block_terminator(program, body, |lpir|::TERM_RETURN, call_res, 0, 0, 0);
+    require_ok(|lpir|::append_machine(program, |fixture|::row(11, |types|::TYPE_U64, |fixture|::frame(0, 1, 2), |fixture|::block_range(0, body, 1))) != 0);
+
+    // Machine 2 (`emit`, sym 12): takes (borrow_ref_ty, second_arg_ty) -> u64
+    _ = |lpir|::append_local(program, 13, borrow_ref_ty, true, false);
+    _ = |lpir|::append_local(program, 15, second_arg_ty, true, false);
+    let b_em: u32 = |lpir|::append_block(program);
+    |lpir|::begin_block_insts(program, b_em);
+    let z_val: u32 = |lpir|::append_inst(program, b_em, |lpir|::OP_CONST_UINT, |types|::TYPE_U64, 0, 0, 0);
+    |lpir|::set_block_terminator(program, b_em, |lpir|::TERM_RETURN, z_val, 0, 0, 0);
+    require_ok(|lpir|::append_machine(program, |fixture|::row(12, |types|::TYPE_U64, |fixture|::parameters(2, 2), |fixture|::block_range(1, b_em, 1))) != 0);
+
+    // Machine 3 (`mutate`, sym 14): takes `@mutable Stages` -> ()
+    _ = |lpir|::append_local(program, 16, stages_mut, true, false);
+    let b_mu: u32 = |lpir|::append_block(program);
+    |lpir|::begin_block_insts(program, b_mu);
+    let u_val: u32 = |lpir|::append_inst(program, b_mu, |lpir|::OP_CONST_UINT, |types|::TYPE_UNIT, 0, 0, 0);
+    |lpir|::set_block_terminator(program, b_mu, |lpir|::TERM_RETURN, u_val, 0, 0, 0);
+    require_ok(|lpir|::append_machine(program, |fixture|::row(14, |types|::TYPE_UNIT, |fixture|::parameters(4, 1), |fixture|::block_range(2, b_mu, 1))) != 0);
+
+    run_loan_phase_expect(program, mode == 0u8, |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT);
+}
+
+public machine test_call_duration_mut_borrow_sibling_field_read_twins()
+    satisfies FrameLoanTests::run
+    crashes? Trap
+    reaches |vm|::OsPageMemory
+{
+    mutable program: |lpir|::LoweredProgram = make_program();
+    check_call_duration_mut_borrow_sibling_read(@mutable program, 0u8);
+    check_call_duration_mut_borrow_sibling_read(@mutable program, 1u8);
+    check_call_duration_mut_borrow_sibling_read(@mutable program, 2u8);
+    check_call_duration_mut_borrow_sibling_read(@mutable program, 3u8);
+    check_call_duration_mut_borrow_sibling_read(@mutable program, 4u8);
+    check_call_duration_mut_borrow_sibling_read(@mutable program, 5u8);
+    |lpir|::lowered_program_release(move program);
+}
+
+// =========================================================================
+// Stored shared slice from a disjoint field (`compile_extracted_subject`):
+//   let files = as_slice(@workspace.field_a);
+//   use_slices(@files[..n], @mutable workspace.field_b);
+//   mode 0 (positive): disjoint sibling field `@mutable workspace.field_b` (known result mask) -> ADMIT
+//   mode 1 (positive): disjoint sibling field with 1-arg unknown result mask (`ALL_LOAN_PARAM_MASK`) -> ADMIT
+//   mode 2 (negative): overlapping same field `@mutable workspace.field_a` -> CHECK_REFUSAL_LOAN_CONFLICT
+//   mode 3 (negative): overlapping whole `@mutable workspace` -> CHECK_REFUSAL_LOAN_CONFLICT
+// =========================================================================
+machine check_stored_field_borrow_slice_disjoint_sibling(
+    program: @mutable |lpir|::LoweredProgram,
+    mode: u8
+)
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    |lpir|::init_lowered_program(program);
+    |fixture_types|::seed(@mutable program.types);
+    let buf_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 1, 0, 0);
+    let buf_shared: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, buf_ty);
+    let buf_mut: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, buf_ty);
+    let ws_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 2, 0, 0);
+    let ws_mut: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, ws_ty);
+    let u8_slice: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0, 0);
+    let u8_view: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, u8_slice);
+
+    |lpir|::set_record_at(program, 0, |lpir|::SourceRecord::Fields { first: 0, count: 1 });
+    |lpir|::set_record_at(program, 1, |lpir|::SourceRecord::Fields { first: 1, count: 2 });
+    _ = |lpir|::set_fields_at(program, 0, |lpir|::SourceField { symbol: 3, type_id: |types|::TYPE_U64,.. });
+    _ = |lpir|::set_fields_at(program, 1, |lpir|::SourceField { symbol: 4, type_id: buf_ty,.. });
+    _ = |lpir|::set_fields_at(program, 2, |lpir|::SourceField { symbol: 5, type_id: buf_ty,.. });
+    program.field_count = 3;
+
+    let mut_arg_ty: u32 = match mode == 3u8 {
+        true -> ws_mut,
+        false -> buf_mut
+    };
+
+    // Machine 1 (caller): workspace: @mutable Workspace, files: @[u8]
+    let ws_loc: u32 = |lpir|::append_local(program, 6, ws_mut, true, false);
+    let files_loc: u32 = |lpir|::append_local(program, 7, u8_view, false, false);
+    let body: u32 = |lpir|::append_block(program);
+    |lpir|::begin_block_insts(program, body);
+
+    // let files = as_slice(@workspace.field_a);
+    let w_load0: u32 = |lpir|::append_inst(program, body, |lpir|::OP_LOAD_LOCAL, ws_mut, ws_loc, 0, 0);
+    let a_fld: u32 = |lpir|::append_inst(program, body, |lpir|::OP_FIELD_READ, buf_ty, w_load0, 0, 0);
+    let a_sh: u32 = |lpir|::append_inst(program, body, |lpir|::OP_BORROW, buf_shared, a_fld, |types|::REF_ACCESS_SHARED, 0);
+    require_ok(|lpir|::append_arg(program, a_sh));
+    let slice_call: u32 = |lpir|::append_inst(program, body, |lpir|::OP_CALL, u8_view, 12, 0, 1);
+    _ = |lpir|::append_inst(program, body, |lpir|::OP_STORE_LOCAL, u8_view, files_loc, slice_call, 0);
+
+    // let win = @files[..];
+    let f_load: u32 = |lpir|::append_inst(program, body, |lpir|::OP_LOAD_LOCAL, u8_view, files_loc, 0, 0);
+    let f_win: u32 = |lpir|::append_inst(program, body, |lpir|::OP_COLLECTION_WINDOW, u8_view, f_load, 0, 0);
+
+    // Second arg: @mutable workspace.field_b (mode 0/1), @mutable workspace.field_a (mode 2), or @mutable workspace (mode 3)
+    let w_load1: u32 = |lpir|::append_inst(program, body, |lpir|::OP_LOAD_LOCAL, ws_mut, ws_loc, 0, 0);
+    let second_arg: u32 = match mode == 3u8 {
+        true -> |lpir|::append_inst(program, body, |lpir|::OP_BORROW, ws_mut, w_load1, |types|::REF_ACCESS_MUTABLE, 0),
+        false -> {
+            let target_field: u32 = match mode == 2u8 {
+                true -> 0u32,
+                false -> 1u32
+            };
+            let target_fld: u32 = |lpir|::append_inst(program, body, |lpir|::OP_FIELD_READ, buf_ty, w_load1, target_field, 0);
+            |lpir|::append_inst(program, body, |lpir|::OP_BORROW, buf_mut, target_fld, |types|::REF_ACCESS_MUTABLE, 0)
+        }
+    };
+    require_ok(|lpir|::append_arg(program, f_win));
+    require_ok(|lpir|::append_arg(program, second_arg));
+    let call_res: u32 = |lpir|::append_inst(program, body, |lpir|::OP_CALL, |types|::TYPE_U64, 14, 1, 2);
+    |lpir|::set_block_terminator(program, body, |lpir|::TERM_RETURN, call_res, 0, 0, 0);
+    require_ok(|lpir|::append_machine(program, |fixture|::row(11, |types|::TYPE_U64, |fixture|::frame(0, 1, 2), |fixture|::block_range(0, body, 1))) != 0);
+
+    // Machine 2 (`as_slice`, sym 12): takes `@Buf` -> `@[u8]`
+    let p_as: u32 = |lpir|::append_local(program, 13, buf_shared, true, false);
+    let b_as: u32 = |lpir|::append_block(program);
+    |lpir|::begin_block_insts(program, b_as);
+    let p_val: u32 = |lpir|::append_inst(program, b_as, |lpir|::OP_PARAM, buf_shared, p_as, 0, 0);
+    let view_val: u32 = |lpir|::append_inst(program, b_as, |lpir|::OP_COLLECTION_WINDOW, u8_view, p_val, 0, 0);
+    |lpir|::set_block_terminator(program, b_as, |lpir|::TERM_RETURN, view_val, 0, 0, 0);
+    require_ok(|lpir|::append_machine(program, |fixture|::row(12, u8_view, |fixture|::parameters(2, 1), |fixture|::block_range(1, b_as, 1))) != 0);
+    match mode != 1u8 {
+        true -> {
+            require_ok(|lpir|::set_machine_result_lifetime(program, 1, true, 1));
+        },
+        false -> {}
+    };
+
+    // Machine 3 (`use_slices`, sym 14): takes (`@[u8]`, mut_arg_ty) -> u64
+    _ = |lpir|::append_local(program, 15, u8_view, true, false);
+    _ = |lpir|::append_local(program, 16, mut_arg_ty, true, false);
+    let b_use: u32 = |lpir|::append_block(program);
+    |lpir|::begin_block_insts(program, b_use);
+    let z_val: u32 = |lpir|::append_inst(program, b_use, |lpir|::OP_CONST_UINT, |types|::TYPE_U64, 0, 0, 0);
+    |lpir|::set_block_terminator(program, b_use, |lpir|::TERM_RETURN, z_val, 0, 0, 0);
+    require_ok(|lpir|::append_machine(program, |fixture|::row(14, |types|::TYPE_U64, |fixture|::parameters(3, 2), |fixture|::block_range(2, b_use, 1))) != 0);
+
+    run_loan_phase_expect(program, mode == 0u8 || mode == 1u8, |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT);
+}
+
+public machine test_stored_field_borrow_slice_disjoint_sibling_twins()
+    satisfies FrameLoanTests::run
+    crashes? Trap
+    reaches |vm|::OsPageMemory
+{
+    mutable program: |lpir|::LoweredProgram = make_program();
+    check_stored_field_borrow_slice_disjoint_sibling(@mutable program, 0u8);
+    check_stored_field_borrow_slice_disjoint_sibling(@mutable program, 1u8);
+    check_stored_field_borrow_slice_disjoint_sibling(@mutable program, 2u8);
+    check_stored_field_borrow_slice_disjoint_sibling(@mutable program, 3u8);
+    |lpir|::lowered_program_release(move program);
+}
