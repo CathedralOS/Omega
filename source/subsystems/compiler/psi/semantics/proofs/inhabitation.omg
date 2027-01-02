@@ -1,8 +1,10 @@
 // Conservative emptiness prover for declared value domains across records, sums,
-// mixed types, fixed arrays, and readable references using reverse-edge propagation
-// from false `requires` clauses and excluded sum cases.
-// Mirrors `source-rust/subsystems/compiler/psi/semantics/src/proofs/inhabitation.rs`
-// over flat caller-owned slices with zero heap allocation.
+// mixed types, fixed arrays, and readable references.
+//
+// Emptiness propagates in reverse from false `requires` clauses and excluded sum
+// cases through flat caller-owned slices with zero heap allocation. All public
+// entry points fail closed (`STATUS_UNKNOWN`, `TRI_UNKNOWN`, or `INHAB_ERR_*`)
+// when caller scratch capacity is exhausted.
 
 public const STATUS_UNKNOWN: u8 = 0u8;
 public const STATUS_PROVED_EMPTY: u8 = 1u8;
@@ -144,9 +146,60 @@ public data ExternalResultCheck [copy] {
 }
 
 data WireEdgesResult [copy] {
-    err: InhabitationError;
-    link_len: u64;
-    queue_len: u64;
+    error: InhabitationError;
+    link_length: u64;
+    queue_length: u64;
+}
+
+machine inhabitation_ok(
+) -> InhabitationError {
+    InhabitationError { code: INHAB_OK, type_id: 0u64, case_index: 0u64 }
+}
+
+machine inhabitation_error(
+    code: u8,
+    type_id: u64,
+    case_index: u64
+) -> InhabitationError {
+    InhabitationError { code: code, type_id: type_id, case_index: case_index }
+}
+
+machine wire_ok(
+    link_length: u64,
+    queue_length: u64
+) -> WireEdgesResult
+    ensures result.link_length == link_length && result.queue_length == queue_length
+{
+    WireEdgesResult {
+        error: inhabitation_ok(),
+        link_length: link_length,
+        queue_length: queue_length
+    }
+}
+
+machine wire_error(
+    code: u8,
+    type_id: u64,
+    case_index: u64,
+    link_length: u64,
+    queue_length: u64
+) -> WireEdgesResult
+    ensures result.link_length == link_length && result.queue_length == queue_length
+{
+    WireEdgesResult {
+        error: inhabitation_error(code, type_id, case_index),
+        link_length: link_length,
+        queue_length: queue_length
+    }
+}
+
+machine tri_from_bool(
+    value: bool8
+) -> u8 {
+    transition value {
+        true -> TRI_TRUE,
+        false -> TRI_FALSE
+    }
 }
 
 const EVAL_FRAME_NARY: u8 = 0u8;
@@ -182,61 +235,21 @@ machine literals_compare(
 ) -> u8 {
     let outcome: u8 = match {
         left.kind == LITERAL_NONE || right.kind == LITERAL_NONE || left.kind != right.kind -> TRI_UNKNOWN,
-        left.kind == LITERAL_BOOL ->
-            match tag == PRED_EQUAL {
-                true ->
-                    match left.bool_value == right.bool_value {
-                        true -> TRI_TRUE,
-                        false -> TRI_FALSE
-                    },
-                false -> TRI_UNKNOWN
-            },
-        left.kind == LITERAL_UNSIGNED ->
-            match {
-                tag == PRED_EQUAL ->
-                    match left.unsigned_value == right.unsigned_value {
-                        true -> TRI_TRUE,
-                        false -> TRI_FALSE
-                    },
-                tag == PRED_LESS_THAN ->
-                    match left.unsigned_value < right.unsigned_value {
-                        true -> TRI_TRUE,
-                        false -> TRI_FALSE
-                    },
-                tag == PRED_LESS_OR_EQUAL ->
-                    match left.unsigned_value <= right.unsigned_value {
-                        true -> TRI_TRUE,
-                        false -> TRI_FALSE
-                    },
-                _ -> TRI_UNKNOWN
-            },
-        left.kind == LITERAL_SIGNED ->
-            match {
-                tag == PRED_EQUAL ->
-                    match left.signed_value == right.signed_value {
-                        true -> TRI_TRUE,
-                        false -> TRI_FALSE
-                    },
-                tag == PRED_LESS_THAN ->
-                    match left.signed_value < right.signed_value {
-                        true -> TRI_TRUE,
-                        false -> TRI_FALSE
-                    },
-                tag == PRED_LESS_OR_EQUAL ->
-                    match left.signed_value <= right.signed_value {
-                        true -> TRI_TRUE,
-                        false -> TRI_FALSE
-                    },
-                _ -> TRI_UNKNOWN
-            },
+        left.kind == LITERAL_BOOL && tag == PRED_EQUAL -> tri_from_bool(left.bool_value == right.bool_value),
+        left.kind == LITERAL_UNSIGNED && tag == PRED_EQUAL -> tri_from_bool(left.unsigned_value == right.unsigned_value),
+        left.kind == LITERAL_UNSIGNED && tag == PRED_LESS_THAN -> tri_from_bool(left.unsigned_value < right.unsigned_value),
+        left.kind == LITERAL_UNSIGNED && tag == PRED_LESS_OR_EQUAL -> tri_from_bool(left.unsigned_value <= right.unsigned_value),
+        left.kind == LITERAL_SIGNED && tag == PRED_EQUAL -> tri_from_bool(left.signed_value == right.signed_value),
+        left.kind == LITERAL_SIGNED && tag == PRED_LESS_THAN -> tri_from_bool(left.signed_value < right.signed_value),
+        left.kind == LITERAL_SIGNED && tag == PRED_LESS_OR_EQUAL -> tri_from_bool(left.signed_value <= right.signed_value),
         _ -> TRI_UNKNOWN
     };
     outcome
 }
 
-// Caller-scratch three-valued Kleene evaluation of a proposition tree matching
-// `closed_predicates.rs`. Supports arbitrary caller-owned `stack` depth and fails
-// closed (`TRI_UNKNOWN`) when `stack` is insufficient.
+// Caller-scratch three-valued Kleene evaluation of a proposition tree.
+// Supports arbitrary caller-owned `stack` depth and fails closed (`TRI_UNKNOWN`)
+// when `stack` or step budget is exhausted.
 public machine eval_predicate_tri_with_scratch(
     pred_nodes: @[PredNode],
     pred_children: @[u32],
@@ -261,328 +274,190 @@ public machine eval_predicate_tri_with_scratch(
         subject_root: u64,
         selected_case: u64,
         stack: @mutable [EvalPredFrame],
-        sp: u64,
+        stack_depth: u64,
         evaluating: bool8,
-        cur_node: u32,
-        cur_rem: u64,
-        cur_val: u8,
+        current_node: u32,
+        current_remaining: u64,
+        current_value: u8,
         budget: u64
     ) -> u8
-        requires sp <= stack.length
+        requires stack_depth <= stack.length
         terminates by budget
     {
         let outcome: u8 = match {
-            !evaluating && sp == 0u64 -> cur_val,
+            !evaluating && stack_depth == 0u64 -> current_value,
             budget == 0u64 -> TRI_UNKNOWN,
-            evaluating ->
-                match cur_rem == 0u64 || (cur_node as u64) >= pred_nodes.length {
+            _ -> {
+                mutable next_depth: u64 = stack_depth;
+                mutable next_evaluating: bool8 = false;
+                mutable next_node: u32 = 0u32;
+                mutable next_remaining: u64 = 0u64;
+                mutable next_value: u8 = TRI_UNKNOWN;
+                match evaluating {
                     true ->
-                        eval_step(pred_nodes, pred_children, match_case, subject_root, selected_case, stack, sp, false, 0u32, 0u64, TRI_UNKNOWN, budget - 1u64),
-                    false -> {
-                        let node: PredNode = pred_nodes[cur_node as u64];
-                        match {
-                            node.tag == PRED_TRUTH ->
-                                eval_step(
-                                    pred_nodes,
-                                    pred_children,
-                                    match_case,
-                                    subject_root,
-                                    selected_case,
-                                    stack,
-                                    sp,
-                                    false,
-                                    0u32,
-                                    0u64,
-                                    TRI_TRUE,
-                                    budget - 1u64
-                                ),
-                            node.tag == PRED_FALSEHOOD ->
-                                eval_step(
-                                    pred_nodes,
-                                    pred_children,
-                                    match_case,
-                                    subject_root,
-                                    selected_case,
-                                    stack,
-                                    sp,
-                                    false,
-                                    0u32,
-                                    0u64,
-                                    TRI_FALSE,
-                                    budget - 1u64
-                                ),
-                            node.tag == PRED_EQUAL || node.tag == PRED_LESS_THAN || node.tag == PRED_LESS_OR_EQUAL -> {
-                                let comparison_value: u8 = literals_compare(node.tag, node.left, node.right);
-                                eval_step(
-                                    pred_nodes,
-                                    pred_children,
-                                    match_case,
-                                    subject_root,
-                                    selected_case,
-                                    stack,
-                                    sp,
-                                    false,
-                                    0u32,
-                                    0u64,
-                                    comparison_value,
-                                    budget - 1u64
-                                )
-                            },
-                            node.tag == PRED_CASE_MEMBERSHIP -> {
-                                let case_value: u8 = match match_case && node.subject_root == subject_root && node.subject_path_empty {
-                                    true ->
-                                        match node.case_id == selected_case {
-                                            true -> TRI_TRUE,
-                                            false -> TRI_FALSE
-                                        },
-                                    false -> TRI_UNKNOWN
-                                };
-                                eval_step(
-                                    pred_nodes,
-                                    pred_children,
-                                    match_case,
-                                    subject_root,
-                                    selected_case,
-                                    stack,
-                                    sp,
-                                    false,
-                                    0u32,
-                                    0u64,
-                                    case_value,
-                                    budget - 1u64
-                                )
-                            },
-                            node.tag == PRED_CONJUNCTION || node.tag == PRED_DISJUNCTION -> {
-                                let start: u64 = node.child_start as u64;
-                                let count: u64 = node.child_count as u64;
-                                let is_conj: bool8 = node.tag == PRED_CONJUNCTION;
-                                let identity: u8 = match is_conj {
-                                    true -> TRI_TRUE,
-                                    false -> TRI_FALSE
-                                };
-                                let nary_remaining: u64 = cur_rem - 1u64;
+                        match current_remaining == 0u64 || (current_node as u64) >= pred_nodes.length {
+                            true -> {},
+                            false -> {
+                                let node: PredNode = pred_nodes[current_node as u64];
                                 match {
-                                    start > pred_children.length ->
-                                        eval_step(
-                                            pred_nodes,
-                                            pred_children,
-                                            match_case,
-                                            subject_root,
-                                            selected_case,
-                                            stack,
-                                            sp,
-                                            false,
-                                            0u32,
-                                            0u64,
-                                            TRI_UNKNOWN,
-                                            budget - 1u64
-                                        ),
-                                    count > pred_children.length - start ->
-                                        eval_step(
-                                            pred_nodes,
-                                            pred_children,
-                                            match_case,
-                                            subject_root,
-                                            selected_case,
-                                            stack,
-                                            sp,
-                                            false,
-                                            0u32,
-                                            0u64,
-                                            TRI_UNKNOWN,
-                                            budget - 1u64
-                                        ),
-                                    count == 0u64 ->
-                                        eval_step(
-                                            pred_nodes,
-                                            pred_children,
-                                            match_case,
-                                            subject_root,
-                                            selected_case,
-                                            stack,
-                                            sp,
-                                            false,
-                                            0u32,
-                                            0u64,
-                                            identity,
-                                            budget - 1u64
-                                        ),
-                                    nary_remaining == 0u64 || sp >= stack.length || start >= pred_children.length ->
-                                        eval_step(
-                                            pred_nodes,
-                                            pred_children,
-                                            match_case,
-                                            subject_root,
-                                            selected_case,
-                                            stack,
-                                            sp,
-                                            false,
-                                            0u32,
-                                            0u64,
-                                            TRI_UNKNOWN,
-                                            budget - 1u64
-                                        ),
-                                    _ -> {
-                                        let next_rem: u64 = nary_remaining - 1u64;
-                                        let first_child: u32 = pred_children[start];
-                                        stack[sp] = EvalPredFrame {
-                                            kind: EVAL_FRAME_NARY,
-                                            start: start,
-                                            count: count,
-                                            next_index: 1u64,
-                                            is_conj: is_conj,
-                                            saw_unknown: false,
-                                            conclusion: 0u32,
-                                            rem: next_rem
+                                    node.tag == PRED_TRUTH -> {
+                                        next_value = TRI_TRUE;
+                                    },
+                                    node.tag == PRED_FALSEHOOD -> {
+                                        next_value = TRI_FALSE;
+                                    },
+                                    node.tag == PRED_EQUAL || node.tag == PRED_LESS_THAN || node.tag == PRED_LESS_OR_EQUAL -> {
+                                        next_value = literals_compare(node.tag, node.left, node.right);
+                                    },
+                                    node.tag == PRED_CASE_MEMBERSHIP ->
+                                        match match_case && node.subject_root == subject_root && node.subject_path_empty {
+                                            true -> {
+                                                next_value = tri_from_bool(node.case_id == selected_case);
+                                            },
+                                            false -> {}
+                                        },
+                                    node.tag == PRED_CONJUNCTION || node.tag == PRED_DISJUNCTION -> {
+                                        let start: u64 = node.child_start as u64;
+                                        let count: u64 = node.child_count as u64;
+                                        let is_conjunction: bool8 = node.tag == PRED_CONJUNCTION;
+                                        let identity: u8 = tri_from_bool(is_conjunction);
+                                        let nary_remaining: u64 = current_remaining - 1u64;
+                                        match {
+                                            start > pred_children.length || count > pred_children.length - start -> {},
+                                            count == 0u64 -> {
+                                                next_value = identity;
+                                            },
+                                            nary_remaining == 0u64 || stack_depth >= stack.length || start >= pred_children.length -> {},
+                                            _ -> {
+                                                let child_remaining: u64 = nary_remaining - 1u64;
+                                                stack[stack_depth] = EvalPredFrame {
+                                                    kind: EVAL_FRAME_NARY,
+                                                    start: start,
+                                                    count: count,
+                                                    next_index: 1u64,
+                                                    is_conj: is_conjunction,
+                                                    saw_unknown: false,
+                                                    conclusion: 0u32,
+                                                    rem: child_remaining
+                                                };
+                                                next_depth = stack_depth + 1u64;
+                                                next_evaluating = true;
+                                                next_node = pred_children[start];
+                                                next_remaining = child_remaining;
+                                            }
                                         };
-                                        eval_step(
-                                            pred_nodes,
-                                            pred_children,
-                                            match_case,
-                                            subject_root,
-                                            selected_case,
-                                            stack,
-                                            sp + 1u64,
-                                            true,
-                                            first_child,
-                                            next_rem,
-                                            TRI_UNKNOWN,
-                                            budget - 1u64
-                                        )
-                                    }
-                                }
-                            },
-                            node.tag == PRED_IMPLICATION ->
-                                match sp >= stack.length {
-                                    true ->
-                                        eval_step(
-                                            pred_nodes,
-                                            pred_children,
-                                            match_case,
-                                            subject_root,
-                                            selected_case,
-                                            stack,
-                                            sp,
-                                            false,
-                                            0u32,
-                                            0u64,
-                                            TRI_UNKNOWN,
-                                            budget - 1u64
-                                        ),
-                                    false -> {
-                                        let child_remaining: u64 = cur_rem - 1u64;
-                                        stack[sp] = EvalPredFrame {
-                                            kind: EVAL_FRAME_IMPL_PREM,
+                                    },
+                                    node.tag == PRED_IMPLICATION ->
+                                        match stack_depth >= stack.length {
+                                            true -> {},
+                                            false -> {
+                                                let child_remaining: u64 = current_remaining - 1u64;
+                                                stack[stack_depth] = EvalPredFrame {
+                                                    kind: EVAL_FRAME_IMPL_PREM,
+                                                    start: 0u64,
+                                                    count: 0u64,
+                                                    next_index: 0u64,
+                                                    is_conj: false,
+                                                    saw_unknown: false,
+                                                    conclusion: node.conclusion,
+                                                    rem: child_remaining
+                                                };
+                                                next_depth = stack_depth + 1u64;
+                                                next_evaluating = true;
+                                                next_node = node.premise;
+                                                next_remaining = child_remaining;
+                                            }
+                                        },
+                                    _ -> {}
+                                };
+                            }
+                        },
+                    false -> {
+                        let parent_depth: u64 = stack_depth - 1u64;
+                        let frame: EvalPredFrame = stack[parent_depth];
+                        next_depth = parent_depth;
+                        match {
+                            frame.kind == EVAL_FRAME_IMPL_PREM ->
+                                match {
+                                    current_value == TRI_FALSE -> {
+                                        next_value = TRI_TRUE;
+                                    },
+                                    current_value == TRI_TRUE -> {
+                                        next_evaluating = true;
+                                        next_node = frame.conclusion;
+                                        next_remaining = frame.rem;
+                                    },
+                                    _ -> {
+                                        stack[parent_depth] = EvalPredFrame {
+                                            kind: EVAL_FRAME_IMPL_CONCL,
                                             start: 0u64,
                                             count: 0u64,
                                             next_index: 0u64,
                                             is_conj: false,
                                             saw_unknown: false,
-                                            conclusion: node.conclusion,
-                                            rem: child_remaining
+                                            conclusion: 0u32,
+                                            rem: 0u64
                                         };
-                                        eval_step(
-                                            pred_nodes,
-                                            pred_children,
-                                            match_case,
-                                            subject_root,
-                                            selected_case,
-                                            stack,
-                                            sp + 1u64,
-                                            true,
-                                            node.premise,
-                                            child_remaining,
-                                            TRI_UNKNOWN,
-                                            budget - 1u64
-                                        )
+                                        next_depth = stack_depth;
+                                        next_evaluating = true;
+                                        next_node = frame.conclusion;
+                                        next_remaining = frame.rem;
                                     }
                                 },
-                            _ ->
-                                eval_step(
-                                    pred_nodes,
-                                    pred_children,
-                                    match_case,
-                                    subject_root,
-                                    selected_case,
-                                    stack,
-                                    sp,
-                                    false,
-                                    0u32,
-                                    0u64,
-                                    TRI_UNKNOWN,
-                                    budget - 1u64
-                                )
-                        }
-                    }
-                },
-            _ -> {
-                let parent_sp: u64 = sp - 1u64;
-                let frame: EvalPredFrame = stack[parent_sp];
-                match {
-                    frame.kind == EVAL_FRAME_IMPL_PREM ->
-                        match {
-                            cur_val == TRI_FALSE ->
-                                eval_step(
-                                    pred_nodes,
-                                    pred_children,
-                                    match_case,
-                                    subject_root,
-                                    selected_case,
-                                    stack,
-                                    parent_sp,
-                                    false,
-                                    0u32,
-                                    0u64,
-                                    TRI_TRUE,
-                                    budget - 1u64
-                                ),
-                            cur_val == TRI_TRUE ->
-                                eval_step(
-                                    pred_nodes,
-                                    pred_children,
-                                    match_case,
-                                    subject_root,
-                                    selected_case,
-                                    stack,
-                                    parent_sp,
-                                    true,
-                                    frame.conclusion,
-                                    frame.rem,
-                                    TRI_UNKNOWN,
-                                    budget - 1u64
-                                ),
-                            _ -> {
-                                stack[parent_sp] = EvalPredFrame {
-                                    kind: EVAL_FRAME_IMPL_CONCL,
-                                    start: 0u64,
-                                    count: 0u64,
-                                    next_index: 0u64,
-                                    is_conj: false,
-                                    saw_unknown: false,
-                                    conclusion: 0u32,
-                                    rem: 0u64
+                            frame.kind == EVAL_FRAME_IMPL_CONCL -> {
+                                match current_value == TRI_TRUE {
+                                    true -> {
+                                        next_value = TRI_TRUE;
+                                    },
+                                    false -> {}
                                 };
-                                eval_step(
-                                    pred_nodes,
-                                    pred_children,
-                                    match_case,
-                                    subject_root,
-                                    selected_case,
-                                    stack,
-                                    sp,
-                                    true,
-                                    frame.conclusion,
-                                    frame.rem,
-                                    TRI_UNKNOWN,
-                                    budget - 1u64
-                                )
+                            },
+                            _ -> {
+                                let identity: u8 = tri_from_bool(frame.is_conj);
+                                let absorbing: u8 = tri_from_bool(!frame.is_conj);
+                                match current_value == absorbing {
+                                    true -> {
+                                        next_value = absorbing;
+                                    },
+                                    false -> {
+                                        let next_saw_unknown: bool8 = frame.saw_unknown || current_value == TRI_UNKNOWN;
+                                        match {
+                                            frame.next_index == frame.count -> {
+                                                match !next_saw_unknown {
+                                                    true -> {
+                                                        next_value = identity;
+                                                    },
+                                                    false -> {}
+                                                };
+                                            },
+                                            frame.rem == 0u64 -> {},
+                                            frame.start <= pred_children.length && frame.count <= pred_children.length - frame.start && frame.next_index < frame.count -> {
+                                                let child_remaining: u64 = frame.rem - 1u64;
+                                                stack[parent_depth] = EvalPredFrame {
+                                                    kind: EVAL_FRAME_NARY,
+                                                    start: frame.start,
+                                                    count: frame.count,
+                                                    next_index: frame.next_index + 1u64,
+                                                    is_conj: frame.is_conj,
+                                                    saw_unknown: next_saw_unknown,
+                                                    conclusion: 0u32,
+                                                    rem: child_remaining
+                                                };
+                                                next_depth = stack_depth;
+                                                next_evaluating = true;
+                                                next_node = pred_children[frame.start + frame.next_index];
+                                                next_remaining = child_remaining;
+                                            },
+                                            _ -> {}
+                                        };
+                                    }
+                                };
                             }
-                        },
-                    frame.kind == EVAL_FRAME_IMPL_CONCL -> {
-                        let implication_value: u8 = match cur_val == TRI_TRUE {
-                            true -> TRI_TRUE,
-                            false -> TRI_UNKNOWN
                         };
+                    }
+                };
+                match next_depth <= stack.length {
+                    true ->
                         eval_step(
                             pred_nodes,
                             pred_children,
@@ -590,124 +465,14 @@ public machine eval_predicate_tri_with_scratch(
                             subject_root,
                             selected_case,
                             stack,
-                            parent_sp,
-                            false,
-                            0u32,
-                            0u64,
-                            implication_value,
+                            next_depth,
+                            next_evaluating,
+                            next_node,
+                            next_remaining,
+                            next_value,
                             budget - 1u64
-                        )
-                    },
-                    _ -> {
-                        let identity: u8 = match frame.is_conj {
-                            true -> TRI_TRUE,
-                            false -> TRI_FALSE
-                        };
-                        let absorbing: u8 = match frame.is_conj {
-                            true -> TRI_FALSE,
-                            false -> TRI_TRUE
-                        };
-                        match cur_val == absorbing {
-                            true ->
-                                eval_step(
-                                    pred_nodes,
-                                    pred_children,
-                                    match_case,
-                                    subject_root,
-                                    selected_case,
-                                    stack,
-                                    parent_sp,
-                                    false,
-                                    0u32,
-                                    0u64,
-                                    absorbing,
-                                    budget - 1u64
-                                ),
-                            false -> {
-                                let next_saw_unknown: bool8 = frame.saw_unknown || cur_val == TRI_UNKNOWN;
-                                match {
-                                    frame.next_index == frame.count -> {
-                                        let done_value: u8 = match next_saw_unknown {
-                                            true -> TRI_UNKNOWN,
-                                            false -> identity
-                                        };
-                                        eval_step(
-                                            pred_nodes,
-                                            pred_children,
-                                            match_case,
-                                            subject_root,
-                                            selected_case,
-                                            stack,
-                                            parent_sp,
-                                            false,
-                                            0u32,
-                                            0u64,
-                                            done_value,
-                                            budget - 1u64
-                                        )
-                                    },
-                                    frame.rem == 0u64 ->
-                                        eval_step(
-                                            pred_nodes,
-                                            pred_children,
-                                            match_case,
-                                            subject_root,
-                                            selected_case,
-                                            stack,
-                                            parent_sp,
-                                            false,
-                                            0u32,
-                                            0u64,
-                                            TRI_UNKNOWN,
-                                            budget - 1u64
-                                        ),
-                                    frame.start <= pred_children.length && frame.count <= pred_children.length - frame.start && frame.next_index < frame.count -> {
-                                        let child_handle: u32 = pred_children[frame.start + frame.next_index];
-                                        let next_rem: u64 = frame.rem - 1u64;
-                                        stack[parent_sp] = EvalPredFrame {
-                                            kind: EVAL_FRAME_NARY,
-                                            start: frame.start,
-                                            count: frame.count,
-                                            next_index: frame.next_index + 1u64,
-                                            is_conj: frame.is_conj,
-                                            saw_unknown: next_saw_unknown,
-                                            conclusion: 0u32,
-                                            rem: next_rem
-                                        };
-                                        eval_step(
-                                            pred_nodes,
-                                            pred_children,
-                                            match_case,
-                                            subject_root,
-                                            selected_case,
-                                            stack,
-                                            sp,
-                                            true,
-                                            child_handle,
-                                            next_rem,
-                                            TRI_UNKNOWN,
-                                            budget - 1u64
-                                        )
-                                    },
-                                    _ ->
-                                        eval_step(
-                                            pred_nodes,
-                                            pred_children,
-                                            match_case,
-                                            subject_root,
-                                            selected_case,
-                                            stack,
-                                            parent_sp,
-                                            false,
-                                            0u32,
-                                            0u64,
-                                            TRI_UNKNOWN,
-                                            budget - 1u64
-                                        )
-                                }
-                            }
-                        }
-                    }
+                        ),
+                    false -> TRI_UNKNOWN
                 }
             }
         };
@@ -715,7 +480,7 @@ public machine eval_predicate_tri_with_scratch(
     }
 }
 
-// Three-valued Kleene evaluation of a proposition tree matching `closed_predicates.rs`.
+// Three-valued Kleene evaluation of a proposition tree.
 // When `match_case` is true, `self in case` at `subject_root` with empty path decides
 // true for `selected_case` and false for any other case.
 public machine eval_predicate_tri(
@@ -1016,25 +781,20 @@ public machine inhabitation_extend_with_scratch(
     let previous_sparse: u64 = state.sparse_count;
     let previous_cases: u64 = state.case_count;
     let outcome: InhabitationError = match {
-        total < start -> InhabitationError {
-                code: INHAB_ERR_CHANGED_FAMILY,
-                type_id: 0u64,
-                case_index: 0u64
-            },
-        total == start -> InhabitationError { code: INHAB_OK, type_id: 0u64, case_index: 0u64 },
-        total > type_entries.length -> InhabitationError { code: INHAB_ERR_CAPACITY, type_id: 0u64, case_index: 0u64 },
-        previous_sparse > sparse_ids.length || previous_cases > case_owners.length ->
-            InhabitationError { code: INHAB_ERR_CAPACITY, type_id: 0u64, case_index: 0u64 },
+        total < start -> inhabitation_error(INHAB_ERR_CHANGED_FAMILY, 0u64, 0u64),
+        total == start -> inhabitation_ok(),
+        total > type_entries.length -> inhabitation_error(INHAB_ERR_CAPACITY, 0u64, 0u64),
+        previous_sparse > sparse_ids.length || previous_cases > case_owners.length -> inhabitation_error(INHAB_ERR_CAPACITY, 0u64, 0u64),
         _ -> {
-            let suffix_len: u64 = total - start;
-            match suffix_len > heads.length {
-                true -> InhabitationError { code: INHAB_ERR_CAPACITY, type_id: 0u64, case_index: 0u64 },
+            let suffix_length: u64 = total - start;
+            match suffix_length > heads.length {
+                true -> inhabitation_error(INHAB_ERR_CAPACITY, 0u64, 0u64),
                 false -> {
-                    let prev_id: u64 = match previous_sparse > 0u64 {
+                    let previous_id: u64 = match previous_sparse > 0u64 {
                         true -> sparse_ids[previous_sparse - 1u64],
                         false -> start
                     };
-                    let err: InhabitationError = append_suffix(
+                    let error: InhabitationError = append_suffix(
                         state,
                         decls,
                         fields,
@@ -1046,7 +806,7 @@ public machine inhabitation_extend_with_scratch(
                         max_pred_steps,
                         start,
                         total,
-                        prev_id,
+                        previous_id,
                         sparse_ids,
                         type_entries,
                         case_owners,
@@ -1055,15 +815,15 @@ public machine inhabitation_extend_with_scratch(
                         queue,
                         pred_stack
                     );
-                    match err.code != INHAB_OK {
+                    match error.code != INHAB_OK {
                         true -> {
                             state.dense_count = previous_dense;
                             state.sparse_count = previous_sparse;
                             state.type_count = start;
                             state.case_count = previous_cases;
-                            err
+                            error
                         },
-                        false -> err
+                        false -> error
                     }
                 }
             }
@@ -1083,7 +843,7 @@ public machine inhabitation_extend_with_scratch(
         max_pred_steps: u64,
         start: u64,
         total: u64,
-        prev_id: u64,
+        previous_id: u64,
         sparse_ids: @mutable [u64],
         type_entries: @mutable [TypeEntry],
         case_owners: @mutable [u64],
@@ -1094,11 +854,11 @@ public machine inhabitation_extend_with_scratch(
     ) -> InhabitationError
         requires start < total && total <= decls.length && total <= type_entries.length && (total - start) <= heads.length
     {
-        let id_err: InhabitationError = register_ids(state, decls, start, total, prev_id, sparse_ids);
-        let outcome: InhabitationError = match id_err.code != INHAB_OK {
-            true -> id_err,
+        let id_error: InhabitationError = register_ids(state, decls, start, total, previous_id, sparse_ids);
+        let outcome: InhabitationError = match id_error.code != INHAB_OK {
+            true -> id_error,
             false -> {
-                let init_err: InhabitationError = init_types_and_cases(
+                let init_error: InhabitationError = init_types_and_cases(
                     state,
                     decls,
                     cases,
@@ -1113,11 +873,11 @@ public machine inhabitation_extend_with_scratch(
                     case_owners,
                     pred_stack
                 );
-                match init_err.code != INHAB_OK {
-                    true -> init_err,
+                match init_error.code != INHAB_OK {
+                    true -> init_error,
                     false -> {
-                        let suffix_len: u64 = total - start;
-                        zero_u64(heads, suffix_len, 0u64);
+                        let suffix_length: u64 = total - start;
+                        zero_u64(heads, suffix_length, 0u64);
                         state.type_count = total;
                         let wire_result: WireEdgesResult = wire_all_edges(
                             state,
@@ -1136,8 +896,8 @@ public machine inhabitation_extend_with_scratch(
                             0u64,
                             start
                         );
-                        match wire_result.err.code != INHAB_OK {
-                            true -> wire_result.err,
+                        match wire_result.error.code != INHAB_OK {
+                            true -> wire_result.error,
                             false -> {
                                 let drain_ok: bool8 = drain_queue(
                                     start,
@@ -1148,12 +908,12 @@ public machine inhabitation_extend_with_scratch(
                                     links,
                                     queue,
                                     0u64,
-                                    wire_result.queue_len,
+                                    wire_result.queue_length,
                                     links.length +| total +| 1u64
                                 );
                                 match drain_ok {
-                                    true -> InhabitationError { code: INHAB_OK, type_id: 0u64, case_index: 0u64 },
-                                    false -> InhabitationError { code: INHAB_ERR_CAPACITY, type_id: 0u64, case_index: 0u64 }
+                                    true -> inhabitation_ok(),
+                                    false -> inhabitation_error(INHAB_ERR_CAPACITY, 0u64, 0u64)
                                 }
                             }
                         }
@@ -1186,22 +946,18 @@ public machine inhabitation_extend_with_scratch(
         decls: @[StructuralTypeDecl],
         index: u64,
         total: u64,
-        prev_id: u64,
+        previous_id: u64,
         sparse_ids: @mutable [u64]
     ) -> InhabitationError
         requires index <= total && total <= decls.length
         terminates by total - index
     {
         let outcome: InhabitationError = match index < total {
-            false -> InhabitationError { code: INHAB_OK, type_id: 0u64, case_index: 0u64 },
+            false -> inhabitation_ok(),
             true -> {
                 let type_id: u64 = decls[index].id;
-                match type_id <= prev_id {
-                    true -> InhabitationError {
-                            code: INHAB_ERR_UNORDERED_IDENTITY,
-                            type_id: type_id,
-                            case_index: 0u64
-                        },
+                match type_id <= previous_id {
+                    true -> inhabitation_error(INHAB_ERR_UNORDERED_IDENTITY, type_id, 0u64),
                     false ->
                         match type_id == index + 1u64 && state.sparse_count == 0u64 {
                             true -> {
@@ -1210,7 +966,7 @@ public machine inhabitation_extend_with_scratch(
                             },
                             false ->
                                 match state.sparse_count < sparse_ids.length {
-                                    false -> InhabitationError { code: INHAB_ERR_CAPACITY, type_id: type_id, case_index: 0u64 },
+                                    false -> inhabitation_error(INHAB_ERR_CAPACITY, type_id, 0u64),
                                     true -> {
                                         sparse_ids[state.sparse_count] = type_id;
                                         state.sparse_count = state.sparse_count + 1u64;
@@ -1252,7 +1008,7 @@ public machine inhabitation_extend_with_scratch(
         terminates by total - index
     {
         let outcome: InhabitationError = match index < total {
-            false -> InhabitationError { code: INHAB_OK, type_id: 0u64, case_index: 0u64 },
+            false -> inhabitation_ok(),
             true -> {
                 let decl: StructuralTypeDecl = decls[index];
                 let count: u64 = decl_case_count(decl);
@@ -1262,7 +1018,7 @@ public machine inhabitation_extend_with_scratch(
                 let requirement_count: u64 = decl.require_count as u64;
                 let valid_requirement_range: bool8 = requirement_start <= require_roots.length && requirement_count <= require_roots.length - requirement_start;
                 match !valid_requirement_range || first_case > case_owners.length || count > case_owners.length - first_case {
-                    true -> InhabitationError { code: INHAB_ERR_CAPACITY, type_id: decl.id, case_index: 0u64 },
+                    true -> inhabitation_error(INHAB_ERR_CAPACITY, decl.id, 0u64),
                     false -> {
                         let req_slice: @[u32] = @require_roots[requirement_start..requirement_start + requirement_count];
                         let excluded: bool8 = requirement_count > 0u64 && predicates_are_false_with_scratch(
@@ -1444,18 +1200,10 @@ public machine inhabitation_extend_with_scratch(
                 }
         };
         let outcome: WireEdgesResult = match owner_result < total && owner_result < type_entries.length {
-            false -> WireEdgesResult {
-                    err: InhabitationError { code: INHAB_OK, type_id: 0u64, case_index: 0u64 },
-                    link_len: 0u64,
-                    queue_len: queue_len
-                },
+            false -> wire_ok(0u64, queue_len),
             true ->
                 match type_entries[owner_result].empty {
-                    true -> WireEdgesResult {
-                            err: InhabitationError { code: INHAB_OK, type_id: 0u64, case_index: 0u64 },
-                            link_len: 0u64,
-                            queue_len: queue_len
-                        },
+                    true -> wire_ok(0u64, queue_len),
                     false -> {
                         type_entries[owner_result].empty = true;
                         let head: u64 = match owner_result >= start && owner_result - start < heads.length {
@@ -1463,27 +1211,13 @@ public machine inhabitation_extend_with_scratch(
                             false -> 0u64
                         };
                         match head != 0u64 {
-                            false ->
-                                WireEdgesResult {
-                                    err: InhabitationError { code: INHAB_OK, type_id: 0u64, case_index: 0u64 },
-                                    link_len: 0u64,
-                                    queue_len: queue_len
-                                },
+                            false -> wire_ok(0u64, queue_len),
                             true ->
                                 match queue_len < queue.length {
-                                    false ->
-                                        WireEdgesResult {
-                                            err: InhabitationError { code: INHAB_ERR_CAPACITY, type_id: 0u64, case_index: 0u64 },
-                                            link_len: 0u64,
-                                            queue_len: queue_len
-                                        },
+                                    false -> wire_error(INHAB_ERR_CAPACITY, 0u64, 0u64, 0u64, queue_len),
                                     true -> {
                                         queue[queue_len] = head;
-                                        WireEdgesResult {
-                                            err: InhabitationError { code: INHAB_OK, type_id: 0u64, case_index: 0u64 },
-                                            link_len: 0u64,
-                                            queue_len: queue_len + 1u64
-                                        }
+                                        wire_ok(0u64, queue_len + 1u64)
                                     }
                                 }
                         }
@@ -1513,25 +1247,11 @@ public machine inhabitation_extend_with_scratch(
     ) -> WireEdgesResult {
         let child_index: u64 = find_type_index(state, sparse_ids, child_type_id);
         let outcome: WireEdgesResult = match child_index >= total || child_index >= type_entries.length || owner_index >= type_entries.length {
-            true ->
-                WireEdgesResult {
-                    err: InhabitationError {
-                        code: INHAB_ERR_MISSING_TYPE,
-                        type_id: child_type_id,
-                        case_index: 0u64
-                    },
-                    link_len: link_len,
-                    queue_len: queue_len
-                },
+            true -> wire_error(INHAB_ERR_MISSING_TYPE, child_type_id, 0u64, link_len, queue_len),
             false -> {
                 let already_excluded: bool8 = type_entries[owner_index].empty || (dependent_is_case && target_index < case_owners.length && case_owners[target_index] == 0u64);
                 match {
-                    already_excluded ->
-                        WireEdgesResult {
-                            err: InhabitationError { code: INHAB_OK, type_id: 0u64, case_index: 0u64 },
-                            link_len: link_len,
-                            queue_len: queue_len
-                        },
+                    already_excluded -> wire_ok(link_len, queue_len),
                     type_entries[child_index].empty -> {
                         let notified: WireEdgesResult = notify_dependent(
                             start,
@@ -1545,24 +1265,15 @@ public machine inhabitation_extend_with_scratch(
                             queue_len
                         );
                         WireEdgesResult {
-                            err: notified.err,
-                            link_len: link_len,
-                            queue_len: notified.queue_len
+                            error: notified.error,
+                            link_length: link_len,
+                            queue_length: notified.queue_length
                         }
                     },
                     child_index >= start -> {
                         let slot: u64 = child_index - start;
                         match slot < heads.length && link_len < links.length {
-                            false ->
-                                WireEdgesResult {
-                                    err: InhabitationError {
-                                        code: INHAB_ERR_CAPACITY,
-                                        type_id: owner_id,
-                                        case_index: 0u64
-                                    },
-                                    link_len: link_len,
-                                    queue_len: queue_len
-                                },
+                            false -> wire_error(INHAB_ERR_CAPACITY, owner_id, 0u64, link_len, queue_len),
                             true -> {
                                 links[link_len] = ReverseLink {
                                     dependent_is_case: dependent_is_case,
@@ -1570,20 +1281,11 @@ public machine inhabitation_extend_with_scratch(
                                     next_link: heads[slot]
                                 };
                                 heads[slot] = link_len + 1u64;
-                                WireEdgesResult {
-                                    err: InhabitationError { code: INHAB_OK, type_id: 0u64, case_index: 0u64 },
-                                    link_len: link_len + 1u64,
-                                    queue_len: queue_len
-                                }
+                                wire_ok(link_len + 1u64, queue_len)
                             }
                         }
                     },
-                    _ ->
-                        WireEdgesResult {
-                            err: InhabitationError { code: INHAB_OK, type_id: 0u64, case_index: 0u64 },
-                            link_len: link_len,
-                            queue_len: queue_len
-                        }
+                    _ -> wire_ok(link_len, queue_len)
                 }
             }
         };
@@ -1615,32 +1317,14 @@ public machine inhabitation_extend_with_scratch(
         terminates by field_count - field_offset
     {
         let outcome: WireEdgesResult = match field_offset < field_count {
-            false -> WireEdgesResult {
-                    err: InhabitationError { code: INHAB_OK, type_id: 0u64, case_index: 0u64 },
-                    link_len: link_len,
-                    queue_len: queue_len
-                },
+            false -> wire_ok(link_len, queue_len),
             true ->
                 match field_start <= fields.length && field_offset < fields.length - field_start {
-                    false ->
-                        WireEdgesResult {
-                            err: InhabitationError {
-                                code: INHAB_ERR_CAPACITY,
-                                type_id: owner_id,
-                                case_index: 0u64
-                            },
-                            link_len: link_len,
-                            queue_len: queue_len
-                        },
+                    false -> wire_error(INHAB_ERR_CAPACITY, owner_id, 0u64, link_len, queue_len),
                     true -> {
                         let field: StructuralFieldDecl = fields[field_start + field_offset];
                         let next: WireEdgesResult = match !field.is_erased && field.is_structural {
-                            false ->
-                                WireEdgesResult {
-                                    err: InhabitationError { code: INHAB_OK, type_id: 0u64, case_index: 0u64 },
-                                    link_len: link_len,
-                                    queue_len: queue_len
-                                },
+                            false -> wire_ok(link_len, queue_len),
                             true ->
                                 wire_one_edge(
                                     state,
@@ -1661,7 +1345,7 @@ public machine inhabitation_extend_with_scratch(
                                     queue_len
                                 )
                         };
-                        match next.err.code != INHAB_OK {
+                        match next.error.code != INHAB_OK {
                             true -> next,
                             false ->
                                 wire_field_slice(
@@ -1682,8 +1366,8 @@ public machine inhabitation_extend_with_scratch(
                                     heads,
                                     links,
                                     queue,
-                                    next.link_len,
-                                    next.queue_len
+                                    next.link_length,
+                                    next.queue_length
                                 )
                         }
                     }
@@ -1717,23 +1401,10 @@ public machine inhabitation_extend_with_scratch(
         terminates by case_count - case_offset
     {
         let outcome: WireEdgesResult = match case_offset < case_count {
-            false -> WireEdgesResult {
-                    err: InhabitationError { code: INHAB_OK, type_id: 0u64, case_index: 0u64 },
-                    link_len: link_len,
-                    queue_len: queue_len
-                },
+            false -> wire_ok(link_len, queue_len),
             true ->
                 match case_start <= cases.length && case_offset < cases.length - case_start && first_case <= case_owners.length && case_offset < case_owners.length - first_case {
-                    false ->
-                        WireEdgesResult {
-                            err: InhabitationError {
-                                code: INHAB_ERR_INVALID_CASE,
-                                type_id: owner_id,
-                                case_index: case_offset
-                            },
-                            link_len: link_len,
-                            queue_len: queue_len
-                        },
+                    false -> wire_error(INHAB_ERR_INVALID_CASE, owner_id, case_offset, link_len, queue_len),
                     true -> {
                         let case_declaration: StructuralCaseDecl = cases[case_start + case_offset];
                         let next: WireEdgesResult = wire_field_slice(
@@ -1757,7 +1428,7 @@ public machine inhabitation_extend_with_scratch(
                             link_len,
                             queue_len
                         );
-                        match next.err.code != INHAB_OK {
+                        match next.error.code != INHAB_OK {
                             true -> next,
                             false ->
                                 wire_cases(
@@ -1778,8 +1449,8 @@ public machine inhabitation_extend_with_scratch(
                                     heads,
                                     links,
                                     queue,
-                                    next.link_len,
-                                    next.queue_len
+                                    next.link_length,
+                                    next.queue_length
                                 )
                         }
                     }
@@ -1809,11 +1480,7 @@ public machine inhabitation_extend_with_scratch(
         terminates by total - owner_index
     {
         let outcome: WireEdgesResult = match owner_index < total {
-            false -> WireEdgesResult {
-                    err: InhabitationError { code: INHAB_OK, type_id: 0u64, case_index: 0u64 },
-                    link_len: link_len,
-                    queue_len: queue_len
-                },
+            false -> wire_ok(link_len, queue_len),
             true -> {
                 let decl: StructuralTypeDecl = decls[owner_index];
                 let first_case: u64 = type_entries[owner_index].first_case;
@@ -1861,15 +1528,10 @@ public machine inhabitation_extend_with_scratch(
                                     link_len,
                                     queue_len
                                 ),
-                            false ->
-                                WireEdgesResult {
-                                    err: InhabitationError { code: INHAB_OK, type_id: 0u64, case_index: 0u64 },
-                                    link_len: link_len,
-                                    queue_len: queue_len
-                                }
+                            false -> wire_ok(link_len, queue_len)
                         }
                 };
-                match common.err.code != INHAB_OK {
+                match common.error.code != INHAB_OK {
                     true -> common,
                     false -> {
                         let after_cases: WireEdgesResult = match decl.shape == SHAPE_SUM || decl.shape == SHAPE_MIXED || decl.shape == SHAPE_TARGET_SUM {
@@ -1893,11 +1555,11 @@ public machine inhabitation_extend_with_scratch(
                                     heads,
                                     links,
                                     queue,
-                                    common.link_len,
-                                    common.queue_len
+                                    common.link_length,
+                                    common.queue_length
                                 )
                         };
-                        match after_cases.err.code != INHAB_OK {
+                        match after_cases.error.code != INHAB_OK {
                             true -> after_cases,
                             false ->
                                 wire_all_edges(
@@ -1913,8 +1575,8 @@ public machine inhabitation_extend_with_scratch(
                                     heads,
                                     links,
                                     queue,
-                                    after_cases.link_len,
-                                    after_cases.queue_len,
+                                    after_cases.link_length,
+                                    after_cases.queue_length,
                                     owner_index + 1u64
                                 )
                         }
@@ -1955,10 +1617,21 @@ public machine inhabitation_extend_with_scratch(
                     queue_len,
                     remaining_steps - 1u64
                 );
-                match chain_result.err.code != INHAB_OK {
+                match chain_result.error.code != INHAB_OK {
                     true -> false,
                     false ->
-                        drain_queue(start, total, type_entries, case_owners, heads, links, queue, cursor + 1u64, chain_result.queue_len, remaining_steps - 1u64)
+                        drain_queue(
+                            start,
+                            total,
+                            type_entries,
+                            case_owners,
+                            heads,
+                            links,
+                            queue,
+                            cursor + 1u64,
+                            chain_result.queue_length,
+                            remaining_steps - 1u64
+                        )
                 }
             }
         };
@@ -1980,18 +1653,8 @@ public machine inhabitation_extend_with_scratch(
         terminates by remaining_steps
     {
         let outcome: WireEdgesResult = match {
-            link_token == 0u64 ->
-                WireEdgesResult {
-                    err: InhabitationError { code: INHAB_OK, type_id: 0u64, case_index: 0u64 },
-                    link_len: 0u64,
-                    queue_len: queue_len
-                },
-            remaining_steps == 0u64 || link_token - 1u64 >= links.length ->
-                WireEdgesResult {
-                    err: InhabitationError { code: INHAB_ERR_CAPACITY, type_id: 0u64, case_index: 0u64 },
-                    link_len: 0u64,
-                    queue_len: queue_len
-                },
+            link_token == 0u64 -> wire_ok(0u64, queue_len),
+            remaining_steps == 0u64 || link_token - 1u64 >= links.length -> wire_error(INHAB_ERR_CAPACITY, 0u64, 0u64, 0u64, queue_len),
             _ -> {
                 let edge: ReverseLink = links[link_token - 1u64];
                 let notified: WireEdgesResult = notify_dependent(
@@ -2005,10 +1668,10 @@ public machine inhabitation_extend_with_scratch(
                     queue,
                     queue_len
                 );
-                match notified.err.code != INHAB_OK {
+                match notified.error.code != INHAB_OK {
                     true -> notified,
                     false ->
-                        drain_chain(start, total, type_entries, case_owners, heads, links, queue, edge.next_link, notified.queue_len, remaining_steps - 1u64)
+                        drain_chain(start, total, type_entries, case_owners, heads, links, queue, edge.next_link, notified.queue_length, remaining_steps - 1u64)
                 }
             }
         };
@@ -2185,23 +1848,23 @@ public machine inhabitation_declared_path_status(
         payload_field_count: u64,
         target_id: u64
     ) -> u64 {
-        let f_start: u64 = match in_payload {
+        let field_start: u64 = match in_payload {
             true -> payload_field_start,
             false -> decl.field_start as u64
         };
-        let f_count: u64 = match in_payload {
+        let field_count: u64 = match in_payload {
             true -> payload_field_count,
             false -> decl.field_count as u64
         };
         let shape_ok: bool8 = in_payload || decl.shape == SHAPE_RECORD || decl.shape == SHAPE_MIXED || decl.shape == SHAPE_TARGET_SUM;
-        let outcome: u64 = match target_id != 0u64 && shape_ok && f_start <= fields.length && f_count <= fields.length - f_start {
+        let outcome: u64 = match target_id != 0u64 && shape_ok && field_start <= fields.length && field_count <= fields.length - field_start {
             false -> decls.length,
             true -> {
-                let f_idx: u64 = find_unique_field_index(fields, f_start, f_count, target_id, 0u64, fields.length, 0u64);
-                match f_idx < fields.length {
+                let field_index: u64 = find_unique_field_index(fields, field_start, field_count, target_id, 0u64, fields.length, 0u64);
+                match field_index < fields.length {
                     false -> decls.length,
                     true -> {
-                        let field: StructuralFieldDecl = fields[f_idx];
+                        let field: StructuralFieldDecl = fields[field_index];
                         match field.is_erased || !field.is_structural {
                             true -> decls.length,
                             false -> find_decl_index(decls, field.child_type_id)
@@ -2227,12 +1890,12 @@ public machine inhabitation_declared_path_status(
         payload_field_start: u64,
         payload_field_count: u64,
         path: @[PathSegment],
-        seg_index: u64
+        segment_index: u64
     ) -> u8
-        requires decl_index < decls.length && seg_index <= path.length
-        terminates by path.length - seg_index
+        requires decl_index < decls.length && segment_index <= path.length
+        terminates by path.length - segment_index
     {
-        let outcome: u8 = match seg_index == path.length {
+        let outcome: u8 = match segment_index == path.length {
             true ->
                 match in_payload {
                     true -> inhabitation_case_status(state, sparse_ids, type_entries, case_owners, decls[decl_index].id, payload_case_pos),
@@ -2240,21 +1903,20 @@ public machine inhabitation_declared_path_status(
                 },
             false -> {
                 let decl: StructuralTypeDecl = decls[decl_index];
-                let path_segment: PathSegment = path[seg_index];
-                match {
-                    path_segment.kind == SEG_CASE && !in_payload -> {
-                        let c_start: u64 = decl.case_start as u64;
-                        let c_count: u64 = decl.case_count as u64;
-                        match (decl.shape == SHAPE_SUM || decl.shape == SHAPE_MIXED || decl.shape == SHAPE_TARGET_SUM) && c_start <= cases.length
-                                && c_count <= cases.length - c_start {
+                let path_segment: PathSegment = path[segment_index];
+                match path_segment.kind == SEG_CASE && !in_payload {
+                    true -> {
+                        let case_start: u64 = decl.case_start as u64;
+                        let case_count: u64 = decl.case_count as u64;
+                        match (decl.shape == SHAPE_SUM || decl.shape == SHAPE_MIXED || decl.shape == SHAPE_TARGET_SUM) && case_start <= cases.length
+                                && case_count <= cases.length - case_start {
                             false -> STATUS_UNKNOWN,
                             true -> {
-                                let pos: u64 = find_unique_case_pos(cases, c_start, c_count, path_segment.id, 0u64, 0u64, 0u64);
-                                match pos < c_count && pos < cases.length - c_start {
+                                let case_position: u64 = find_unique_case_pos(cases, case_start, case_count, path_segment.id, 0u64, 0u64, 0u64);
+                                match case_position < case_count && case_position < cases.length - case_start {
                                     false -> STATUS_UNKNOWN,
                                     true -> {
-                                        let chosen_index: u64 = c_start + pos;
-                                        let chosen: StructuralCaseDecl = cases[chosen_index];
+                                        let chosen: StructuralCaseDecl = cases[case_start + case_position];
                                         walk_path(
                                             state,
                                             sparse_ids,
@@ -2265,28 +1927,28 @@ public machine inhabitation_declared_path_status(
                                             cases,
                                             decl_index,
                                             true,
-                                            pos,
+                                            case_position,
                                             chosen.field_start as u64,
                                             chosen.field_count as u64,
                                             path,
-                                            seg_index + 1u64
+                                            segment_index + 1u64
                                         )
                                     }
                                 }
                             }
                         }
                     },
-                    path_segment.kind == SEG_FIELD -> {
-                        let child_idx: u64 = resolve_field_child_index(
-                            fields,
-                            decls,
-                            decl,
-                            in_payload,
-                            payload_field_start,
-                            payload_field_count,
-                            path_segment.id
-                        );
-                        match child_idx < decls.length {
+                    false -> {
+                        let child_index: u64 = match {
+                            path_segment.kind == SEG_FIELD ->
+                                resolve_field_child_index(fields, decls, decl, in_payload, payload_field_start, payload_field_count, path_segment.id),
+                            path_segment.kind == SEG_FIXED_INDEX && !in_payload && decl.shape == SHAPE_FIXED_ARRAY && decl.has_literal_length && path_segment.index < decl.array_length ->
+                                find_decl_index(decls, decl.element_type_id),
+                            path_segment.kind == SEG_REFERENT && !in_payload && decl.shape == SHAPE_REFERENCE && decl.referent_access != ACCESS_WRITE_ONLY_BORROW ->
+                                find_decl_index(decls, decl.referent_type_id),
+                            _ -> decls.length
+                        };
+                        match child_index < decls.length {
                             false -> STATUS_UNKNOWN,
                             true ->
                                 walk_path(
@@ -2297,73 +1959,16 @@ public machine inhabitation_declared_path_status(
                                     decls,
                                     fields,
                                     cases,
-                                    child_idx,
+                                    child_index,
                                     false,
                                     0u64,
                                     0u64,
                                     0u64,
                                     path,
-                                    seg_index + 1u64
+                                    segment_index + 1u64
                                 )
                         }
-                    },
-                    path_segment.kind == SEG_FIXED_INDEX && !in_payload -> {
-                        match decl.shape == SHAPE_FIXED_ARRAY && decl.has_literal_length && path_segment.index < decl.array_length {
-                            false -> STATUS_UNKNOWN,
-                            true -> {
-                                let child_idx: u64 = find_decl_index(decls, decl.element_type_id);
-                                match child_idx < decls.length {
-                                    false -> STATUS_UNKNOWN,
-                                    true ->
-                                        walk_path(
-                                            state,
-                                            sparse_ids,
-                                            type_entries,
-                                            case_owners,
-                                            decls,
-                                            fields,
-                                            cases,
-                                            child_idx,
-                                            false,
-                                            0u64,
-                                            0u64,
-                                            0u64,
-                                            path,
-                                            seg_index + 1u64
-                                        )
-                                }
-                            }
-                        }
-                    },
-                    path_segment.kind == SEG_REFERENT && !in_payload -> {
-                        match decl.shape == SHAPE_REFERENCE && decl.referent_access != ACCESS_WRITE_ONLY_BORROW {
-                            false -> STATUS_UNKNOWN,
-                            true -> {
-                                let child_idx: u64 = find_decl_index(decls, decl.referent_type_id);
-                                match child_idx < decls.length {
-                                    false -> STATUS_UNKNOWN,
-                                    true ->
-                                        walk_path(
-                                            state,
-                                            sparse_ids,
-                                            type_entries,
-                                            case_owners,
-                                            decls,
-                                            fields,
-                                            cases,
-                                            child_idx,
-                                            false,
-                                            0u64,
-                                            0u64,
-                                            0u64,
-                                            path,
-                                            seg_index + 1u64
-                                        )
-                                }
-                            }
-                        }
-                    },
-                    _ -> STATUS_UNKNOWN
+                    }
                 }
             }
         };
@@ -2399,7 +2004,7 @@ public machine external_result_is_erased_with_scratch(
                 false -> {
                     mutable state: InhabitationState;
                     inhabitation_init(@mutable state);
-                    let inhabitation_error: InhabitationError = inhabitation_extend_with_scratch(
+                    let extension_error: InhabitationError = inhabitation_extend_with_scratch(
                         @mutable state,
                         declarations,
                         fields,
@@ -2417,12 +2022,8 @@ public machine external_result_is_erased_with_scratch(
                         queue,
                         pred_stack
                     );
-                    match inhabitation_error.code != INHAB_OK {
-                        true -> ExternalResultCheck {
-                                ok: false,
-                                erased: false,
-                                error_code: inhabitation_error.code
-                            },
+                    match extension_error.code != INHAB_OK {
+                        true -> ExternalResultCheck { ok: false, erased: false, error_code: extension_error.code },
                         false ->
                             match inhabitation_status(@state, @sparse_ids[..], @type_entries[..], result_type_id) == STATUS_PROVED_EMPTY {
                                 true -> ExternalResultCheck { ok: true, erased: true, error_code: INHAB_OK },

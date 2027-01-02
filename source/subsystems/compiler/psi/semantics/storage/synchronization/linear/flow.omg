@@ -1,6 +1,9 @@
-// Port of `source-rust/subsystems/compiler/psi/semantics/src/storage/synchronization/linear/flow.rs`.
-// Drives caller-owned CFG linear-token flow analysis, block-entry state joins,
-// scope derivation, and summary verification against `token_wait.omg`.
+// Caller-owned CFG linear-token flow analysis, block-entry state joins,
+// invocation-scope derivation, and summary verification against `token_wait.omg`.
+//
+// Each machine's CFG is traversed over reusable caller-owned flat slices with
+// dynamic per-block strides (`slice.length / machine_row.block_len`) and fails
+// closed (`FLOW_STATUS_*` / `FAIL_*`) on capacity exhaustion or invalid CFG data.
 
 use {sync_model}/token_wait.omg;
 use verdict.omg;
@@ -8,9 +11,8 @@ use flow_classification.omg;
 use flow_state.omg;
 use flow_body.omg;
 
-// Computes per-machine symbolic place-ID offsets and returns `task_offset`
-// (`flow.rs:1355-1376`). Fails closed (returns 0 and sets `ok = false`) if
-// `offsets_out` is too small.
+// Computes per-machine symbolic place-ID offsets and returns `task_offset`.
+// Fails closed (returns 0 and sets `ok_out = false`) if `offsets_out` is too small.
 public machine compute_machine_offsets(
     machines: @[|flow_state|::FlowMachineRow],
     places: @[|flow_state|::FlowPlaceRow],
@@ -87,9 +89,9 @@ public machine compute_machine_offsets(
             true -> running_offset,
             false -> {
                 offsets_out[cursor] = running_offset;
-                let mach: |flow_state|::FlowMachineRow = machines[cursor];
-                let place_max: u64 = match mach.place_start <= places.length && mach.place_len <= places.length - mach.place_start {
-                    true -> max_place_id(places, mach.place_start, mach.place_start + mach.place_len, 0u64),
+                let machine_row: |flow_state|::FlowMachineRow = machines[cursor];
+                let place_max: u64 = match machine_row.place_start <= places.length && machine_row.place_len <= places.length - machine_row.place_start {
+                    true -> max_place_id(places, machine_row.place_start, machine_row.place_start + machine_row.place_len, 0u64),
                     false -> 0u64
                 };
                 match place_max < 18446744073709551615u64 && running_offset <= 18446744073709551615u64 - (place_max + 1u64) {
@@ -102,7 +104,8 @@ public machine compute_machine_offsets(
     }
 }
 
-// Mirrors `TokenSummary::invocation_scope` (`linear.rs` / `flow.rs`).
+// Classifies whether a summary's emitted sites stay within executable scope or
+// require open-interface verification (any `ACTION_WAIT` or `ACTION_CALLBACK`).
 public machine flow_invocation_scope(
     sites: @[|flow_state|::FlowSite],
     site_start: u64,
@@ -125,8 +128,8 @@ public machine flow_invocation_scope(
                 match start <= sites.length && offset < sites.length - start {
                     false -> |verdict|::SCOPE_OPEN_INTERFACE,
                     true -> {
-                        let act: u8 = sites[start + offset].action;
-                        match act == |flow_state|::ACTION_WAIT || act == |flow_state|::ACTION_CALLBACK {
+                        let action: u8 = sites[start + offset].action;
+                        match action == |flow_state|::ACTION_WAIT || action == |flow_state|::ACTION_CALLBACK {
                             true -> |verdict|::SCOPE_OPEN_INTERFACE,
                             false -> scan(sites, start, len, offset + 1u64)
                         }
@@ -137,7 +140,7 @@ public machine flow_invocation_scope(
     }
 }
 
-// Mirrors `token_wait_failure` + `TokenSummary::verify` over emitted flow sites.
+// Verifies emitted flow sites against `token_wait.omg` invariants.
 // Fails closed on unknown action tags, overflow, unresolved callbacks, missing
 // imports, foreign token leaks, and token-wait invariant violations.
 public machine verify_flow_summary(
@@ -173,23 +176,23 @@ public machine verify_flow_summary(
 
     machine check_single_live_action(
         site: |flow_state|::FlowSite,
-        tok: |flow_state|::FlowLiveToken,
+        token: |flow_state|::FlowLiveToken,
         scope: u8,
         input_count: u64,
         installed_handlers: @[|token_wait|::PlacePath],
         projections: @[|token_wait|::Projection]
     ) -> |token_wait|::LiveToken {
         let paired: bool8 = (site.action == |flow_state|::ACTION_WAIT || site.action == |flow_state|::ACTION_CALLBACK) && |flow_state|::record_paired_channel_slots_flag(
-            tok.kind,
-            tok.resource,
+            token.kind,
+            token.resource,
             site.wait_role,
             site.wait_target
         );
-        let held_path: |token_wait|::PlacePath = mask_root(tok.resource, scope, input_count);
+        let held_path: |token_wait|::PlacePath = mask_root(token.resource, scope, input_count);
         let wait_path: |token_wait|::PlacePath = mask_root(site.wait_target, scope, input_count);
         |token_wait|::LiveToken {
             point: site.operation_id,
-            kind: tok.kind,
+            kind: token.kind,
             held: held_path,
             recoverable_crash: site.action == |flow_state|::ACTION_CRASH,
             unranked_back_edge: site.action == |flow_state|::ACTION_BACK_EDGE,
@@ -696,10 +699,230 @@ machine join_block_entry(
     }
 }
 
-// Single-machine CFG linear-token flow collector mirroring `Analysis::body`
-// (`flow_body.rs:16-899`). All working tables live in caller-owned slices with
-// dynamic per-block stride (`slice.length / mach.block_len`) and fail closed
-// with `FLOW_STATUS_CAPACITY_EXHAUSTED` on overflow.
+// Per-machine flow-analysis cursors, summary accumulators, and active-block
+// working lengths threaded through the CFG worklist helpers.
+data FlowWalkState [copy] {
+    task_offset: u64;
+    proj_used: u64;
+    out_live_used: u64;
+    site_start: u64;
+    site_length: u64;
+    has_handlers: bool8;
+    has_returned_origin: bool8;
+    returned_origin: |token_wait|::PlacePath;
+    has_returned_pool: bool8;
+    returned_pool: |token_wait|::PlacePath;
+    status: u8;
+    live_length: u64;
+    origin_length: u64;
+    field_length: u64;
+    pool_length: u64;
+    occupancy_length: u64;
+    last_operation_id: u64;
+}
+
+machine emit_walk_site(
+    walk: @mutable FlowWalkState,
+    machine_id: u64,
+    operation_id: u64,
+    action: u8,
+    wait_role: u64,
+    wait_target: |token_wait|::PlacePath,
+    live: @[|flow_state|::FlowLiveToken],
+    projections: @[|token_wait|::Projection],
+    out_live: @mutable [|flow_state|::FlowLiveToken],
+    out_sites: @mutable [|flow_state|::FlowSite]
+) {
+    let live_length: u64 = walk.live_length;
+    let site_start: u64 = walk.site_start;
+    mutable out_live_used: u64 = walk.out_live_used;
+    mutable site_length: u64 = walk.site_length;
+    mutable status: u8 = walk.status;
+    |flow_body|::emit_snapshot_site(
+        machine_id,
+        operation_id,
+        action,
+        wait_role,
+        wait_target,
+        live,
+        live_length,
+        false,
+        out_live,
+        @mutable out_live_used,
+        out_sites,
+        site_start,
+        @mutable site_length,
+        projections,
+        @mutable status
+    );
+    walk.out_live_used = out_live_used;
+    walk.site_length = site_length;
+    walk.status = status;
+}
+
+machine emit_walk_simple_site(
+    walk: @mutable FlowWalkState,
+    machine_id: u64,
+    operation_id: u64,
+    action: u8,
+    live: @[|flow_state|::FlowLiveToken],
+    projections: @[|token_wait|::Projection],
+    out_live: @mutable [|flow_state|::FlowLiveToken],
+    out_sites: @mutable [|flow_state|::FlowSite]
+) {
+    emit_walk_site(walk, machine_id, operation_id, action, |token_wait|::TARGET_ROLE_ANY, |flow_state|::unknown_path(), live, projections, out_live, out_sites);
+}
+
+machine project_arg_walk(
+    walk: @mutable FlowWalkState,
+    origins: @[|flow_state|::FlowOriginEntry],
+    fields: @[|flow_state|::FlowFieldEntry],
+    proj_pool: @mutable [|token_wait|::Projection],
+    machine_offset: u64,
+    argument: |flow_state|::FlowStructuralArg
+) -> |token_wait|::PlacePath {
+    mutable proj_used: u64 = walk.proj_used;
+    mutable status: u8 = walk.status;
+    let projected: |token_wait|::PlacePath = |flow_body|::project_arg_origin(
+        origins,
+        walk.origin_length,
+        fields,
+        walk.field_length,
+        proj_pool,
+        @mutable proj_used,
+        machine_offset,
+        argument,
+        @mutable status
+    );
+    walk.proj_used = proj_used;
+    walk.status = status;
+    projected
+}
+
+machine call_machine_walk(
+    walk: @mutable FlowWalkState,
+    callee_machine_id: u64,
+    machines: @[|flow_state|::FlowMachineRow],
+    summaries: @[|flow_state|::FlowSummaryMeta],
+    has_summary: @[bool8],
+    caller_machine_id: u64,
+    caller_operation_id: u64,
+    caller_inputs: u64,
+    actuals: @[|token_wait|::PlacePath],
+    work_live: @[|flow_state|::FlowLiveToken],
+    work_pools: @[|flow_state|::FlowTaskPoolEntry],
+    proj_pool: @mutable [|token_wait|::Projection],
+    out_live: @mutable [|flow_state|::FlowLiveToken],
+    temp_live: @mutable [|flow_state|::FlowLiveToken],
+    out_sites: @mutable [|flow_state|::FlowSite]
+) {
+    mutable proj_used: u64 = walk.proj_used;
+    mutable out_live_used: u64 = walk.out_live_used;
+    mutable site_length: u64 = walk.site_length;
+    mutable has_handlers: bool8 = walk.has_handlers;
+    mutable status: u8 = walk.status;
+    |flow_body|::emit_machine_call(
+        callee_machine_id,
+        machines,
+        summaries,
+        has_summary,
+        false,
+        caller_machine_id,
+        caller_operation_id,
+        caller_inputs,
+        walk.task_offset,
+        actuals,
+        work_live,
+        walk.live_length,
+        work_pools,
+        walk.pool_length,
+        proj_pool,
+        @mutable proj_used,
+        out_live,
+        @mutable out_live_used,
+        temp_live,
+        out_sites,
+        walk.site_start,
+        @mutable site_length,
+        @mutable has_handlers,
+        @mutable status
+    );
+    walk.proj_used = proj_used;
+    walk.out_live_used = out_live_used;
+    walk.site_length = site_length;
+    walk.has_handlers = has_handlers;
+    walk.status = status;
+}
+
+machine bind_origin_walk(
+    walk: @mutable FlowWalkState,
+    work_origins: @mutable [|flow_state|::FlowOriginEntry],
+    place_id: u64,
+    origin: |token_wait|::PlacePath
+) {
+    mutable origin_length: u64 = walk.origin_length;
+    mutable status: u8 = walk.status;
+    |flow_state|::bind_origin(work_origins, @mutable origin_length, place_id, origin, @mutable status);
+    walk.origin_length = origin_length;
+    walk.status = status;
+}
+
+machine push_tokens_walk(
+    walk: @mutable FlowWalkState,
+    work_live: @mutable [|flow_state|::FlowLiveToken],
+    type_rows: @[|flow_classification|::FlowTypeRow],
+    type_id: u64,
+    place_id: u64,
+    origin: |token_wait|::PlacePath,
+    projections: @[|token_wait|::Projection]
+) {
+    mutable live_length: u64 = walk.live_length;
+    mutable status: u8 = walk.status;
+    |flow_state|::push_tokens_for_owner(work_live, @mutable live_length, type_rows, type_id, place_id, origin, projections, @mutable status);
+    walk.live_length = live_length;
+    walk.status = status;
+}
+
+machine bind_pool_walk(
+    walk: @mutable FlowWalkState,
+    work_pools: @mutable [|flow_state|::FlowTaskPoolEntry],
+    task_path: |token_wait|::PlacePath,
+    pool_path: |token_wait|::PlacePath,
+    projections: @[|token_wait|::Projection]
+) {
+    mutable pool_length: u64 = walk.pool_length;
+    mutable status: u8 = walk.status;
+    |flow_state|::bind_task_pool_entry(work_pools, @mutable pool_length, task_path, pool_path, projections, @mutable status);
+    walk.pool_length = pool_length;
+    walk.status = status;
+}
+
+machine consume_arg_walk(
+    walk: @mutable FlowWalkState,
+    work_live: @mutable [|flow_state|::FlowLiveToken],
+    argument: |flow_state|::FlowStructuralArg,
+    type_rows: @[|flow_classification|::FlowTypeRow]
+) {
+    mutable live_length: u64 = walk.live_length;
+    |flow_body|::consume_arg_tokens(work_live, @mutable live_length, argument, type_rows);
+    walk.live_length = live_length;
+}
+
+machine retain_drop_walk(
+    walk: @mutable FlowWalkState,
+    work_live: @mutable [|flow_state|::FlowLiveToken],
+    place_id: u64,
+    drop_all: bool8,
+    kinds: |flow_classification|::TokenKindList
+) {
+    mutable live_length: u64 = walk.live_length;
+    |flow_state|::retain_live_drop_place(work_live, @mutable live_length, place_id, drop_all, kinds);
+    walk.live_length = live_length;
+}
+
+// Single-machine CFG linear-token flow collector. All working tables live in
+// caller-owned slices with dynamic per-block stride (`slice.length / block_len`)
+// and fail closed with `FLOW_STATUS_CAPACITY_EXHAUSTED` on overflow.
 public machine analyze_machine_flow(
     mach_idx: u64,
     machines: @[|flow_state|::FlowMachineRow],
@@ -741,17 +964,17 @@ public machine analyze_machine_flow(
 ) -> |flow_state|::FlowSummaryMeta
     requires mach_idx < machines.length && mach_idx < machine_offsets.length
 {
-    let mach: |flow_state|::FlowMachineRow = machines[mach_idx];
-    mutable status: u8 = |flow_state|::FLOW_STATUS_OK;
-    let outcome: |flow_state|::FlowSummaryMeta = match mach.core_op != |flow_classification|::CORE_OP_NONE {
-        true -> |flow_body|::build_core_op_summary(mach, places, type_rows, carries_table, blocks, ops, out_sites, out_site_used, @mutable status),
+    let machine_row: |flow_state|::FlowMachineRow = machines[mach_idx];
+    mutable core_status: u8 = |flow_state|::FLOW_STATUS_OK;
+    let outcome: |flow_state|::FlowSummaryMeta = match machine_row.core_op != |flow_classification|::CORE_OP_NONE {
+        true -> |flow_body|::build_core_op_summary(machine_row, places, type_rows, carries_table, blocks, ops, out_sites, out_site_used, @mutable core_status),
         false ->
-            match mach.block_len == 0u64 || mach.block_len > entry_metas.length || mach.block_len > pending_queue.length || mach.block_start > blocks.length
-                    || mach.block_len > blocks.length - mach.block_start || mach.entry_block_idx >= mach.block_len {
+            match machine_row.block_len == 0u64 || machine_row.block_len > entry_metas.length || machine_row.block_len > pending_queue.length
+                    || machine_row.block_start > blocks.length || machine_row.block_len > blocks.length - machine_row.block_start || machine_row.entry_block_idx >= machine_row.block_len {
                 true ->
                     |flow_state|::FlowSummaryMeta {
                         status: |flow_state|::FLOW_STATUS_INVALID_CFG,
-                        input_count: mach.param_len,
+                        input_count: machine_row.param_len,
                         site_start: 0u64,
                         site_len: 0u64,
                         has_handlers: false,
@@ -767,59 +990,53 @@ public machine analyze_machine_flow(
                         live_end: 0u64,
                         origin_end: 0u64,
                         occupancy_end: 0u64,
-                        live_stride: entry_live.length / mach.block_len,
-                        origin_stride: entry_origins.length / mach.block_len,
-                        occupancy_stride: entry_occupancy.length / mach.block_len
+                        live_stride: entry_live.length / machine_row.block_len,
+                        origin_stride: entry_origins.length / machine_row.block_len,
+                        occupancy_stride: entry_occupancy.length / machine_row.block_len
                     };
                     let site_start: u64 = $out_site_used;
-                    mutable site_len: u64 = 0u64;
-                    mutable has_handlers: bool8 = false;
-                    mutable has_ret_origin: bool8 = false;
-                    mutable ret_origin: |token_wait|::PlacePath = |flow_state|::unknown_path();
-                    mutable has_ret_pool: bool8 = false;
-                    mutable ret_pool: |token_wait|::PlacePath = |flow_state|::unknown_path();
-                    mutable next_field_seq: u64 = 0u64;
-                    mutable initial_live_length: u64 = 0u64;
-                    mutable initial_origin_length: u64 = 0u64;
-                    seed_params(
-                        mach,
-                        places,
-                        type_rows,
-                        work_live,
-                        @mutable initial_live_length,
-                        work_origins,
-                        @mutable initial_origin_length,
-                        @proj_pool[..],
-                        @mutable status
-                    );
-                    match initial_live_length > 0u64 && site_start <= out_sites.length {
+                    mutable walk: FlowWalkState = FlowWalkState {
+                        task_offset: task_offset,
+                        proj_used: $proj_used,
+                        out_live_used: $out_live_used,
+                        site_start: site_start,
+                        site_length: 0u64,
+                        has_handlers: false,
+                        has_returned_origin: false,
+                        returned_origin: |flow_state|::unknown_path(),
+                        has_returned_pool: false,
+                        returned_pool: |flow_state|::unknown_path(),
+                        status: |flow_state|::FLOW_STATUS_OK,
+                        live_length: 0u64,
+                        origin_length: 0u64,
+                        field_length: 0u64,
+                        pool_length: 0u64,
+                        occupancy_length: 0u64,
+                        last_operation_id: 0u64
+                    };
+                    seed_params(machine_row, places, type_rows, work_live, work_origins, @proj_pool[..], @mutable walk);
+                    match walk.live_length > 0u64 && site_start <= out_sites.length {
                         true ->
-                            |flow_body|::emit_snapshot_site(
-                                mach.machine_id,
-                                |flow_state|::first_operation_id(mach, blocks, ops),
+                            emit_walk_simple_site(
+                                @mutable walk,
+                                machine_row.machine_id,
+                                |flow_state|::first_operation_id(machine_row, blocks, ops),
                                 |flow_state|::ACTION_LOCAL,
-                                |token_wait|::TARGET_ROLE_ANY,
-                                |flow_state|::unknown_path(),
                                 @work_live[..],
-                                initial_live_length,
-                                false,
-                                out_live,
-                                out_live_used,
-                                out_sites,
-                                site_start,
-                                @mutable site_len,
                                 @proj_pool[..],
-                                @mutable status
+                                out_live,
+                                out_sites
                             ),
                         false -> {}
                     };
-                    let entry_slot: u64 = mach.entry_block_idx;
-                    let empty_occ: [|flow_state|::FlowOccupancyEntry; 0] = [];
-                    match mach.block_len <= 1000000u64 && initial_live_length <= work_live.length && initial_origin_length <= work_origins.length {
+                    let entry_slot: u64 = machine_row.entry_block_idx;
+                    let empty_occupancy: [|flow_state|::FlowOccupancyEntry; 0] = [];
+                    match machine_row.block_len <= 1000000u64 && walk.live_length <= work_live.length && walk.origin_length <= work_origins.length {
                         false -> {
-                            status = |flow_state|::FLOW_STATUS_CAPACITY_EXHAUSTED;
+                            walk.status = |flow_state|::FLOW_STATUS_CAPACITY_EXHAUSTED;
                         },
                         true -> {
+                            mutable join_status: u8 = walk.status;
                             join_block_entry(
                                 @mutable arena,
                                 pending_queue,
@@ -829,15 +1046,16 @@ public machine analyze_machine_flow(
                                 entry_origins,
                                 entry_occupancy,
                                 @work_live[..],
-                                initial_live_length,
+                                walk.live_length,
                                 @work_origins[..],
-                                initial_origin_length,
-                                @empty_occ[..],
+                                walk.origin_length,
+                                @empty_occupancy[..],
                                 0u64,
                                 @proj_pool[..],
-                                @mutable status
+                                @mutable join_status
                             );
-                            let max_steps: u64 = (mach.block_len + 1u64) * 64u64;
+                            walk.status = join_status;
+                            let max_steps: u64 = (machine_row.block_len + 1u64) * 64u64;
                             run_worklist(
                                 mach_idx,
                                 machines,
@@ -857,9 +1075,7 @@ public machine analyze_machine_flow(
                                 summaries,
                                 has_summary,
                                 machine_offsets,
-                                task_offset,
                                 proj_pool,
-                                proj_used,
                                 entry_metas,
                                 entry_live,
                                 entry_origins,
@@ -874,39 +1090,32 @@ public machine analyze_machine_flow(
                                 actuals_scratch,
                                 pending_queue,
                                 out_live,
-                                out_live_used,
                                 out_sites,
-                                site_start,
-                                @mutable site_len,
-                                @mutable has_handlers,
-                                @mutable has_ret_origin,
-                                @mutable ret_origin,
-                                @mutable has_ret_pool,
-                                @mutable ret_pool,
-                                @mutable next_field_seq,
-                                @mutable status,
+                                @mutable walk,
                                 max_steps
                             );
                         }
                     };
-                    match site_start <= out_sites.length && site_len <= out_sites.length - site_start {
+                    $proj_used = walk.proj_used;
+                    $out_live_used = walk.out_live_used;
+                    match site_start <= out_sites.length && walk.site_length <= out_sites.length - site_start {
                         true -> {
-                            $out_site_used = site_start + site_len;
+                            $out_site_used = site_start + walk.site_length;
                         },
                         false -> {
-                            status = |flow_state|::FLOW_STATUS_CAPACITY_EXHAUSTED;
+                            walk.status = |flow_state|::FLOW_STATUS_CAPACITY_EXHAUSTED;
                         }
                     };
                     |flow_state|::FlowSummaryMeta {
-                        status: status,
-                        input_count: mach.param_len,
+                        status: walk.status,
+                        input_count: machine_row.param_len,
                         site_start: site_start,
-                        site_len: site_len,
-                        has_handlers: has_handlers,
-                        has_returned_origin: has_ret_origin,
-                        returned_origin: ret_origin,
-                        has_returned_task_pool: has_ret_pool,
-                        returned_task_pool: ret_pool
+                        site_len: walk.site_length,
+                        has_handlers: walk.has_handlers,
+                        has_returned_origin: walk.has_returned_origin,
+                        returned_origin: walk.returned_origin,
+                        has_returned_task_pool: walk.has_returned_pool,
+                        returned_task_pool: walk.returned_pool
                     }
                 }
             }
@@ -914,26 +1123,24 @@ public machine analyze_machine_flow(
     outcome
 
     machine seed_params(
-        mach: |flow_state|::FlowMachineRow,
+        machine_row: |flow_state|::FlowMachineRow,
         places: @[|flow_state|::FlowPlaceRow],
         type_rows: @[|flow_classification|::FlowTypeRow],
         work_live: @mutable [|flow_state|::FlowLiveToken],
-        live_len: @mutable u64,
         work_origins: @mutable [|flow_state|::FlowOriginEntry],
-        origin_len: @mutable u64,
         projections: @[|token_wait|::Projection],
-        status: @mutable u8
+        walk: @mutable FlowWalkState
     ) {
-        match mach.param_start <= places.length && mach.param_len <= places.length - mach.param_start {
+        match machine_row.param_start <= places.length && machine_row.param_len <= places.length - machine_row.param_start {
             false -> {
-                match mach.param_len > 0u64 {
+                match machine_row.param_len > 0u64 {
                     true -> {
-                        $status = |flow_state|::FLOW_STATUS_INVALID_CFG;
+                        walk.status = |flow_state|::FLOW_STATUS_INVALID_CFG;
                     },
                     false -> {}
                 };
             },
-            true -> seed_loop(places, type_rows, mach.param_start, mach.param_len, work_live, live_len, work_origins, origin_len, projections, status, 0u64)
+            true -> seed_loop(places, type_rows, machine_row.param_start, machine_row.param_len, work_live, work_origins, projections, walk, 0u64)
         };
     }
 
@@ -943,24 +1150,22 @@ public machine analyze_machine_flow(
         start: u64,
         len: u64,
         work_live: @mutable [|flow_state|::FlowLiveToken],
-        live_len: @mutable u64,
         work_origins: @mutable [|flow_state|::FlowOriginEntry],
-        origin_len: @mutable u64,
         projections: @[|token_wait|::Projection],
-        status: @mutable u8,
+        walk: @mutable FlowWalkState,
         offset: u64
     )
         requires start <= places.length && len <= places.length - start && offset <= len
         terminates by len - offset
     {
-        match offset >= len || $status != |flow_state|::FLOW_STATUS_OK {
+        match offset >= len || walk.status != |flow_state|::FLOW_STATUS_OK {
             true -> {},
             false -> {
                 let parameter: |flow_state|::FlowPlaceRow = places[start + offset];
                 let parameter_root: |token_wait|::PlacePath = |flow_state|::root_path(offset);
-                |flow_state|::bind_origin(work_origins, origin_len, parameter.place_id, parameter_root, status);
-                |flow_state|::push_tokens_for_owner(work_live, live_len, type_rows, parameter.type_id, parameter.place_id, parameter_root, projections, status);
-                seed_loop(places, type_rows, start, len, work_live, live_len, work_origins, origin_len, projections, status, offset + 1u64)
+                bind_origin_walk(walk, work_origins, parameter.place_id, parameter_root);
+                push_tokens_walk(walk, work_live, type_rows, parameter.type_id, parameter.place_id, parameter_root, projections);
+                seed_loop(places, type_rows, start, len, work_live, work_origins, projections, walk, offset + 1u64)
             }
         };
     }
@@ -971,27 +1176,24 @@ public machine analyze_machine_flow(
         entry_origins: @[|flow_state|::FlowOriginEntry],
         entry_occupancy: @[|flow_state|::FlowOccupancyEntry],
         work_live: @mutable [|flow_state|::FlowLiveToken],
-        live_len: @mutable u64,
         work_origins: @mutable [|flow_state|::FlowOriginEntry],
-        origin_len: @mutable u64,
         work_occupancy: @mutable [|flow_state|::FlowOccupancyEntry],
-        occ_len: @mutable u64,
-        status: @mutable u8
+        walk: @mutable FlowWalkState
     ) {
         let ok_bounds: bool8 = meta.live.start <= entry_live.length && meta.live.len <= entry_live.length - meta.live.start && meta.live.len <= work_live.length
             && meta.origins.start <= entry_origins.length && meta.origins.len <= entry_origins.length - meta.origins.start && meta.origins.len <= work_origins.length
             && meta.occupancy.start <= entry_occupancy.length && meta.occupancy.len <= entry_occupancy.length - meta.occupancy.start && meta.occupancy.len <= work_occupancy.length;
         match ok_bounds {
             false -> {
-                $status = |flow_state|::FLOW_STATUS_CAPACITY_EXHAUSTED;
+                walk.status = |flow_state|::FLOW_STATUS_CAPACITY_EXHAUSTED;
             },
             true -> {
                 load_live(entry_live, meta.live.start, work_live, meta.live.len, 0u64);
                 load_origins(entry_origins, meta.origins.start, work_origins, meta.origins.len, 0u64);
                 load_occ(entry_occupancy, meta.occupancy.start, work_occupancy, meta.occupancy.len, 0u64);
-                $live_len = meta.live.len;
-                $origin_len = meta.origins.len;
-                $occ_len = meta.occupancy.len;
+                walk.live_length = meta.live.len;
+                walk.origin_length = meta.origins.len;
+                walk.occupancy_length = meta.occupancy.len;
             }
         };
     }
@@ -1054,16 +1256,16 @@ public machine analyze_machine_flow(
     }
 
     machine place_type_id(
-        mach: |flow_state|::FlowMachineRow,
+        machine_row: |flow_state|::FlowMachineRow,
         places: @[|flow_state|::FlowPlaceRow],
         place_id: u64
     ) -> u64 {
-        let outcome: u64 = match mach.place_start <= places.length && mach.place_len <= places.length - mach.place_start {
+        let outcome: u64 = match machine_row.place_start <= places.length && machine_row.place_len <= places.length - machine_row.place_start {
             false -> 0u64,
             true -> {
-                let end_idx: u64 = mach.place_start + mach.place_len;
-                let slot: u64 = |flow_state|::find_place_row(places, mach.place_start, end_idx, place_id);
-                match slot < end_idx && slot < places.length {
+                let end_index: u64 = machine_row.place_start + machine_row.place_len;
+                let slot: u64 = |flow_state|::find_place_row(places, machine_row.place_start, end_index, place_id);
+                match slot < end_index && slot < places.length {
                     true -> places[slot].type_id,
                     false -> 0u64
                 }
@@ -1073,16 +1275,16 @@ public machine analyze_machine_flow(
     }
 
     machine place_is_parameter(
-        mach: |flow_state|::FlowMachineRow,
+        machine_row: |flow_state|::FlowMachineRow,
         places: @[|flow_state|::FlowPlaceRow],
         place_id: u64
     ) -> bool8 {
-        let outcome: bool8 = match mach.place_start <= places.length && mach.place_len <= places.length - mach.place_start {
+        let outcome: bool8 = match machine_row.place_start <= places.length && machine_row.place_len <= places.length - machine_row.place_start {
             false -> false,
             true -> {
-                let end_idx: u64 = mach.place_start + mach.place_len;
-                let slot: u64 = |flow_state|::find_place_row(places, mach.place_start, end_idx, place_id);
-                slot < end_idx && slot < places.length && places[slot].is_parameter
+                let end_index: u64 = machine_row.place_start + machine_row.place_len;
+                let slot: u64 = |flow_state|::find_place_row(places, machine_row.place_start, end_index, place_id);
+                slot < end_index && slot < places.length && places[slot].is_parameter
             }
         };
         outcome
@@ -1093,53 +1295,26 @@ public machine analyze_machine_flow(
         arg_len: u64,
         args: @[|flow_state|::FlowStructuralArg],
         origins: @[|flow_state|::FlowOriginEntry],
-        origin_len: u64,
         fields: @[|flow_state|::FlowFieldEntry],
-        field_len: u64,
         proj_pool: @mutable [|token_wait|::Projection],
-        proj_used: @mutable u64,
         machine_offset: u64,
         actuals_scratch: @mutable [|token_wait|::PlacePath],
-        status: @mutable u8,
+        walk: @mutable FlowWalkState,
         offset: u64
     )
         requires offset <= arg_len
         terminates by arg_len - offset
     {
-        match offset >= arg_len || $status != |flow_state|::FLOW_STATUS_OK {
+        match offset >= arg_len || walk.status != |flow_state|::FLOW_STATUS_OK {
             true -> {},
             false ->
                 match arg_start <= args.length && offset < args.length - arg_start && offset < actuals_scratch.length {
                     false -> {
-                        $status = |flow_state|::FLOW_STATUS_CAPACITY_EXHAUSTED;
+                        walk.status = |flow_state|::FLOW_STATUS_CAPACITY_EXHAUSTED;
                     },
                     true -> {
-                        actuals_scratch[offset] = |flow_body|::project_arg_origin(
-                            origins,
-                            origin_len,
-                            fields,
-                            field_len,
-                            proj_pool,
-                            proj_used,
-                            machine_offset,
-                            args[arg_start + offset],
-                            status
-                        );
-                        build_actuals(
-                            arg_start,
-                            arg_len,
-                            args,
-                            origins,
-                            origin_len,
-                            fields,
-                            field_len,
-                            proj_pool,
-                            proj_used,
-                            machine_offset,
-                            actuals_scratch,
-                            status,
-                            offset + 1u64
-                        )
+                        actuals_scratch[offset] = project_arg_walk(walk, origins, fields, proj_pool, machine_offset, args[arg_start + offset]);
+                        build_actuals(arg_start, arg_len, args, origins, fields, proj_pool, machine_offset, actuals_scratch, walk, offset + 1u64)
                     }
                 }
         };
@@ -1149,7 +1324,7 @@ public machine analyze_machine_flow(
         actuals: @[|token_wait|::PlacePath],
         len: u64,
         occupancy: @mutable [|flow_state|::FlowOccupancyEntry],
-        occ_len: u64,
+        occupancy_length: u64,
         offset: u64
     )
         requires len <= actuals.length && offset <= len
@@ -1158,15 +1333,15 @@ public machine analyze_machine_flow(
         match offset >= len {
             true -> {},
             false -> {
-                |flow_state|::degrade_occupancy_for(occupancy, occ_len, actuals[offset]);
-                degrade_actuals_occupancy(actuals, len, occupancy, occ_len, offset + 1u64)
+                |flow_state|::degrade_occupancy_for(occupancy, occupancy_length, actuals[offset]);
+                degrade_actuals_occupancy(actuals, len, occupancy, occupancy_length, offset + 1u64)
             }
         };
     }
 
     machine consume_args_range(
+        walk: @mutable FlowWalkState,
         live: @mutable [|flow_state|::FlowLiveToken],
-        live_len: @mutable u64,
         args: @[|flow_state|::FlowStructuralArg],
         arg_start: u64,
         arg_len: u64,
@@ -1182,15 +1357,15 @@ public machine analyze_machine_flow(
                 match arg_start <= args.length && offset < args.length - arg_start {
                     false -> {},
                     true -> {
-                        |flow_body|::consume_arg_tokens(live, live_len, args[arg_start + offset], type_rows);
-                        consume_args_range(live, live_len, args, arg_start, arg_len, type_rows, offset + 1u64)
+                        consume_arg_walk(walk, live, args[arg_start + offset], type_rows);
+                        consume_args_range(walk, live, args, arg_start, arg_len, type_rows, offset + 1u64)
                     }
                 }
         };
     }
 
     machine tail_args_carry_token(
-        mach: |flow_state|::FlowMachineRow,
+        machine_row: |flow_state|::FlowMachineRow,
         places: @[|flow_state|::FlowPlaceRow],
         args: @[|flow_state|::FlowStructuralArg],
         arg_start: u64,
@@ -1208,10 +1383,10 @@ public machine analyze_machine_flow(
                 match arg_start <= args.length && offset < args.length - arg_start {
                     false -> true,
                     true -> {
-                        let type_id: u64 = place_type_id(mach, places, args[arg_start + offset].place_id);
+                        let type_id: u64 = place_type_id(machine_row, places, args[arg_start + offset].place_id);
                         match |flow_classification|::carries_token_lookup(type_rows, carries_table, type_id) {
                             true -> true,
-                            false -> tail_args_carry_token(mach, places, args, arg_start, arg_len, type_rows, carries_table, offset + 1u64)
+                            false -> tail_args_carry_token(machine_row, places, args, arg_start, arg_len, type_rows, carries_table, offset + 1u64)
                         }
                     }
                 }
@@ -1221,103 +1396,78 @@ public machine analyze_machine_flow(
 
     machine step_callbacks(
         callbacks: @[u64],
-        cb_start: u64,
-        cb_len: u64,
+        callback_start: u64,
+        callback_length: u64,
         machines: @[|flow_state|::FlowMachineRow],
         summaries: @[|flow_state|::FlowSummaryMeta],
         has_summary: @[bool8],
         caller_machine_id: u64,
-        caller_op_id: u64,
+        caller_operation_id: u64,
         caller_inputs: u64,
-        task_offset: u64,
         actuals: @[|token_wait|::PlacePath],
-        caller_live: @[|flow_state|::FlowLiveToken],
-        caller_live_len: u64,
-        task_pools: @[|flow_state|::FlowTaskPoolEntry],
-        pool_len: u64,
+        work_live: @[|flow_state|::FlowLiveToken],
+        work_pools: @[|flow_state|::FlowTaskPoolEntry],
         proj_pool: @mutable [|token_wait|::Projection],
-        proj_used: @mutable u64,
         out_live: @mutable [|flow_state|::FlowLiveToken],
-        out_live_used: @mutable u64,
         temp_live: @mutable [|flow_state|::FlowLiveToken],
         out_sites: @mutable [|flow_state|::FlowSite],
-        site_start: u64,
-        site_len: @mutable u64,
-        has_handlers: @mutable bool8,
-        status: @mutable u8,
+        walk: @mutable FlowWalkState,
         offset: u64
     )
-        requires offset <= cb_len
-        terminates by cb_len - offset
+        requires offset <= callback_length
+        terminates by callback_length - offset
     {
-        match offset >= cb_len || $status != |flow_state|::FLOW_STATUS_OK {
+        match offset >= callback_length || walk.status != |flow_state|::FLOW_STATUS_OK {
             true -> {},
             false ->
-                match cb_start <= callbacks.length && offset < callbacks.length - cb_start {
+                match callback_start <= callbacks.length && offset < callbacks.length - callback_start {
                     false -> {
-                        $status = |flow_state|::FLOW_STATUS_INVALID_CFG;
+                        walk.status = |flow_state|::FLOW_STATUS_INVALID_CFG;
                     },
                     true -> {
-                        let first_offset: u64 = $site_len;
-                        |flow_body|::emit_machine_call(
-                            callbacks[cb_start + offset],
+                        let first_offset: u64 = walk.site_length;
+                        call_machine_walk(
+                            walk,
+                            callbacks[callback_start + offset],
                             machines,
                             summaries,
                             has_summary,
-                            false,
                             caller_machine_id,
-                            caller_op_id,
+                            caller_operation_id,
                             caller_inputs,
-                            task_offset,
                             actuals,
-                            caller_live,
-                            caller_live_len,
-                            task_pools,
-                            pool_len,
+                            work_live,
+                            work_pools,
                             proj_pool,
-                            proj_used,
                             out_live,
-                            out_live_used,
                             temp_live,
-                            out_sites,
-                            site_start,
-                            site_len,
-                            has_handlers,
-                            status
+                            out_sites
                         );
-                        let end_offset: u64 = $site_len;
-                        match site_start <= out_sites.length && first_offset <= out_sites.length - site_start && end_offset <= out_sites.length - site_start {
-                            true -> |flow_body|::promote_waits_to_callbacks(out_sites, site_start + first_offset, site_start + end_offset),
+                        let end_offset: u64 = walk.site_length;
+                        match walk.site_start <= out_sites.length && first_offset <= out_sites.length - walk.site_start && end_offset <= out_sites.length - walk.site_start {
+                            true -> |flow_body|::promote_waits_to_callbacks(out_sites, walk.site_start + first_offset, walk.site_start + end_offset),
                             false -> {
-                                $status = |flow_state|::FLOW_STATUS_CAPACITY_EXHAUSTED;
+                                walk.status = |flow_state|::FLOW_STATUS_CAPACITY_EXHAUSTED;
                             }
                         };
                         step_callbacks(
                             callbacks,
-                            cb_start,
-                            cb_len,
+                            callback_start,
+                            callback_length,
                             machines,
                             summaries,
                             has_summary,
                             caller_machine_id,
-                            caller_op_id,
+                            caller_operation_id,
                             caller_inputs,
-                            task_offset,
                             actuals,
-                            caller_live,
-                            caller_live_len,
-                            task_pools,
-                            pool_len,
+                            work_live,
+                            work_pools,
                             proj_pool,
-                            proj_used,
                             out_live,
-                            out_live_used,
                             temp_live,
                             out_sites,
-                            site_start,
-                            site_len,
-                            has_handlers,
-                            status,
+                            walk,
                             offset + 1u64
                         )
                     }
@@ -1327,103 +1477,75 @@ public machine analyze_machine_flow(
 
     machine run_cleanups(
         cleanups: @[|flow_state|::FlowCleanupRow],
-        cl_start: u64,
-        cl_len: u64,
+        cleanup_start: u64,
+        cleanup_length: u64,
         machines: @[|flow_state|::FlowMachineRow],
         summaries: @[|flow_state|::FlowSummaryMeta],
         has_summary: @[bool8],
         caller_machine_id: u64,
-        caller_op_id: u64,
         caller_inputs: u64,
         machine_offset: u64,
-        task_offset: u64,
         work_origins: @[|flow_state|::FlowOriginEntry],
-        origin_len: u64,
         work_live: @[|flow_state|::FlowLiveToken],
-        live_len: u64,
         work_pools: @[|flow_state|::FlowTaskPoolEntry],
-        pool_len: u64,
         proj_pool: @mutable [|token_wait|::Projection],
-        proj_used: @mutable u64,
         actuals_scratch: @mutable [|token_wait|::PlacePath],
         out_live: @mutable [|flow_state|::FlowLiveToken],
-        out_live_used: @mutable u64,
         temp_live: @mutable [|flow_state|::FlowLiveToken],
         out_sites: @mutable [|flow_state|::FlowSite],
-        site_start: u64,
-        site_len: @mutable u64,
-        has_handlers: @mutable bool8,
-        status: @mutable u8,
+        walk: @mutable FlowWalkState,
         offset: u64
     )
-        requires offset <= cl_len
-        terminates by cl_len - offset
+        requires offset <= cleanup_length
+        terminates by cleanup_length - offset
     {
-        match offset >= cl_len || $status != |flow_state|::FLOW_STATUS_OK {
+        match offset >= cleanup_length || walk.status != |flow_state|::FLOW_STATUS_OK {
             true -> {},
             false ->
-                match cl_start <= cleanups.length && offset < cleanups.length - cl_start && actuals_scratch.length >= 1u64 {
+                match cleanup_start <= cleanups.length && offset < cleanups.length - cleanup_start && actuals_scratch.length >= 1u64 {
                     false -> {
-                        $status = |flow_state|::FLOW_STATUS_CAPACITY_EXHAUSTED;
+                        walk.status = |flow_state|::FLOW_STATUS_CAPACITY_EXHAUSTED;
                     },
                     true -> {
-                        let cl: |flow_state|::FlowCleanupRow = cleanups[cl_start + offset];
-                        actuals_scratch[0u64] = |flow_body|::resolve_place_origin(work_origins, origin_len, machine_offset, cl.subject_place_id);
-                        |flow_body|::emit_machine_call(
-                            cl.cleanup_machine_id,
+                        let cleanup: |flow_state|::FlowCleanupRow = cleanups[cleanup_start + offset];
+                        let caller_operation_id: u64 = walk.last_operation_id;
+                        actuals_scratch[0u64] = |flow_body|::resolve_place_origin(work_origins, walk.origin_length, machine_offset, cleanup.subject_place_id);
+                        call_machine_walk(
+                            walk,
+                            cleanup.cleanup_machine_id,
                             machines,
                             summaries,
                             has_summary,
-                            false,
                             caller_machine_id,
-                            caller_op_id,
+                            caller_operation_id,
                             caller_inputs,
-                            task_offset,
                             @actuals_scratch[..1u64],
                             work_live,
-                            live_len,
                             work_pools,
-                            pool_len,
                             proj_pool,
-                            proj_used,
                             out_live,
-                            out_live_used,
                             temp_live,
-                            out_sites,
-                            site_start,
-                            site_len,
-                            has_handlers,
-                            status
+                            out_sites
                         );
                         run_cleanups(
                             cleanups,
-                            cl_start,
-                            cl_len,
+                            cleanup_start,
+                            cleanup_length,
                             machines,
                             summaries,
                             has_summary,
                             caller_machine_id,
-                            caller_op_id,
                             caller_inputs,
                             machine_offset,
-                            task_offset,
                             work_origins,
-                            origin_len,
                             work_live,
-                            live_len,
                             work_pools,
-                            pool_len,
                             proj_pool,
-                            proj_used,
                             actuals_scratch,
                             out_live,
-                            out_live_used,
                             temp_live,
                             out_sites,
-                            site_start,
-                            site_len,
-                            has_handlers,
-                            status,
+                            walk,
                             offset + 1u64
                         )
                     }
@@ -1432,43 +1554,49 @@ public machine analyze_machine_flow(
     }
 
     machine apply_returned_origin_and_pool(
-        cal_sum: |flow_state|::FlowSummaryMeta,
+        callee_summary: |flow_state|::FlowSummaryMeta,
         actuals: @[|token_wait|::PlacePath],
         work_pools: @mutable [|flow_state|::FlowTaskPoolEntry],
-        pool_len: @mutable u64,
         proj_pool: @mutable [|token_wait|::Projection],
-        proj_used: @mutable u64,
-        status: @mutable u8
+        walk: @mutable FlowWalkState
     ) -> |token_wait|::PlacePath {
-        let mapped_ret: |token_wait|::PlacePath = |flow_state|::substitute_flow_path(
+        mutable proj_used: u64 = walk.proj_used;
+        mutable status: u8 = walk.status;
+        let mapped_return: |token_wait|::PlacePath = |flow_state|::substitute_flow_path(
             proj_pool,
-            proj_used,
-            cal_sum.input_count,
+            @mutable proj_used,
+            callee_summary.input_count,
             actuals,
             false,
-            cal_sum.returned_origin,
-            status
+            callee_summary.returned_origin,
+            @mutable status
         );
-        match cal_sum.has_returned_task_pool {
+        walk.proj_used = proj_used;
+        walk.status = status;
+        match callee_summary.has_returned_task_pool {
             true -> {
+                mutable pool_proj_used: u64 = walk.proj_used;
+                mutable pool_status: u8 = walk.status;
                 let mapped_pool: |token_wait|::PlacePath = |flow_state|::substitute_flow_path(
                     proj_pool,
-                    proj_used,
-                    cal_sum.input_count,
+                    @mutable pool_proj_used,
+                    callee_summary.input_count,
                     actuals,
                     false,
-                    cal_sum.returned_task_pool,
-                    status
+                    callee_summary.returned_task_pool,
+                    @mutable pool_status
                 );
-                |flow_state|::bind_task_pool_entry(work_pools, pool_len, mapped_ret, mapped_pool, @proj_pool[..], status);
+                walk.proj_used = pool_proj_used;
+                walk.status = pool_status;
+                bind_pool_walk(walk, work_pools, mapped_return, mapped_pool, @proj_pool[..]);
             },
             false -> {}
         };
-        mapped_ret
+        mapped_return
     }
 
     machine step_operations(
-        mach_idx: u64,
+        machine_index: u64,
         machines: @[|flow_state|::FlowMachineRow],
         places: @[|flow_state|::FlowPlaceRow],
         type_rows: @[|flow_classification|::FlowTypeRow],
@@ -1485,78 +1613,62 @@ public machine analyze_machine_flow(
         summaries: @[|flow_state|::FlowSummaryMeta],
         has_summary: @[bool8],
         machine_offsets: @[u64],
-        task_offset: u64,
         proj_pool: @mutable [|token_wait|::Projection],
-        proj_used: @mutable u64,
         work_live: @mutable [|flow_state|::FlowLiveToken],
-        live_len: @mutable u64,
         work_origins: @mutable [|flow_state|::FlowOriginEntry],
-        origin_len: @mutable u64,
         work_fields: @mutable [|flow_state|::FlowFieldEntry],
-        field_len: @mutable u64,
         work_pools: @mutable [|flow_state|::FlowTaskPoolEntry],
-        pool_len: @mutable u64,
         work_occupancy: @mutable [|flow_state|::FlowOccupancyEntry],
-        occ_len: @mutable u64,
         temp_live: @mutable [|flow_state|::FlowLiveToken],
         actuals_scratch: @mutable [|token_wait|::PlacePath],
         out_live: @mutable [|flow_state|::FlowLiveToken],
-        out_live_used: @mutable u64,
         out_sites: @mutable [|flow_state|::FlowSite],
-        site_start: u64,
-        site_len: @mutable u64,
-        has_handlers: @mutable bool8,
-        next_field_seq: @mutable u64,
-        status: @mutable u8,
-        last_op_id: @mutable u64
+        walk: @mutable FlowWalkState
     )
-        requires mach_idx < machines.length && mach_idx < machine_offsets.length
+        requires machine_index < machines.length && machine_index < machine_offsets.length
         requires op_cursor <= op_limit && op_limit <= ops.length
         terminates by op_limit - op_cursor
     {
-        match op_cursor >= op_limit || $status != |flow_state|::FLOW_STATUS_OK {
+        match op_cursor >= op_limit || walk.status != |flow_state|::FLOW_STATUS_OK {
             true -> {},
             false -> {
-                let mach: |flow_state|::FlowMachineRow = machines[mach_idx];
-                let mach_off: u64 = machine_offsets[mach_idx];
-                let flow_operation_row: |flow_state|::FlowOpRow = ops[op_cursor];
-                $last_op_id = flow_operation_row.operation_id;
+                let machine_row: |flow_state|::FlowMachineRow = machines[machine_index];
+                let machine_offset: u64 = machine_offsets[machine_index];
+                let operation: |flow_state|::FlowOpRow = ops[op_cursor];
+                walk.last_operation_id = operation.operation_id;
                 mutable has_origin: bool8 = false;
                 mutable origin_value: |token_wait|::PlacePath = |flow_state|::unknown_path();
                 match {
-                    flow_operation_row.op_kind == |flow_state|::FLOW_OP_CALL_MACHINE -> {
+                    operation.op_kind == |flow_state|::FLOW_OP_CALL_MACHINE -> {
                         build_actuals(
-                            flow_operation_row.arg_start,
-                            flow_operation_row.arg_len,
+                            operation.arg_start,
+                            operation.arg_len,
                             args,
                             @work_origins[..],
-                            $origin_len,
                             @work_fields[..],
-                            $field_len,
                             proj_pool,
-                            proj_used,
-                            mach_off,
+                            machine_offset,
                             actuals_scratch,
-                            status,
+                            walk,
                             0u64
                         );
-                        let first_act: |token_wait|::PlacePath = match flow_operation_row.arg_len > 0u64 && actuals_scratch.length > 0u64 {
+                        let first_actual: |token_wait|::PlacePath = match operation.arg_len > 0u64 && actuals_scratch.length > 0u64 {
                             true -> actuals_scratch[0u64],
                             false -> |flow_state|::unknown_path()
                         };
-                        let callee_slot: u64 = |flow_state|::find_machine_slot(machines, flow_operation_row.target_id, 0u64);
+                        let callee_slot: u64 = |flow_state|::find_machine_slot(machines, operation.target_id, 0u64);
                         let callee_core: u8 = match callee_slot < machines.length {
                             true -> machines[callee_slot].core_op,
                             false -> |flow_classification|::CORE_OP_NONE
                         };
-                        let payload_carries: bool8 = match flow_operation_row.arg_len > 1u64 && flow_operation_row.arg_start < args.length && flow_operation_row.arg_len <= args.length - flow_operation_row.arg_start {
+                        let payload_carries: bool8 = match operation.arg_len > 1u64 && operation.arg_start < args.length && operation.arg_len <= args.length - operation.arg_start {
                             true ->
                                 tail_args_carry_token(
-                                    mach,
+                                    machine_row,
                                     places,
                                     args,
-                                    flow_operation_row.arg_start + 1u64,
-                                    flow_operation_row.arg_len - 1u64,
+                                    operation.arg_start + 1u64,
+                                    operation.arg_len - 1u64,
                                     type_rows,
                                     carries_table,
                                     0u64
@@ -1564,95 +1676,94 @@ public machine analyze_machine_flow(
                             false -> false
                         };
                         match callee_core != |flow_classification|::CORE_OP_NONE {
-                            true ->
+                            true -> {
+                                mutable occupancy_length: u64 = walk.occupancy_length;
+                                mutable out_live_used: u64 = walk.out_live_used;
+                                mutable site_length: u64 = walk.site_length;
+                                mutable status: u8 = walk.status;
                                 |flow_body|::apply_core_op_call(
                                     callee_core,
                                     payload_carries,
-                                    first_act,
-                                    mach.machine_id,
-                                    flow_operation_row.operation_id,
+                                    first_actual,
+                                    machine_row.machine_id,
+                                    operation.operation_id,
                                     @work_live[..],
-                                    $live_len,
+                                    walk.live_length,
                                     work_occupancy,
-                                    occ_len,
+                                    @mutable occupancy_length,
                                     @proj_pool[..],
                                     out_live,
-                                    out_live_used,
+                                    @mutable out_live_used,
                                     out_sites,
-                                    site_start,
-                                    site_len,
-                                    status
-                                ),
+                                    walk.site_start,
+                                    @mutable site_length,
+                                    @mutable status
+                                );
+                                walk.occupancy_length = occupancy_length;
+                                walk.out_live_used = out_live_used;
+                                walk.site_length = site_length;
+                                walk.status = status;
+                            },
                             false -> {
-                                let act_len: u64 = match flow_operation_row.arg_len <= actuals_scratch.length {
-                                    true -> flow_operation_row.arg_len,
+                                let actual_length: u64 = match operation.arg_len <= actuals_scratch.length {
+                                    true -> operation.arg_len,
                                     false -> actuals_scratch.length
                                 };
-                                |flow_body|::emit_machine_call(
-                                    flow_operation_row.target_id,
+                                call_machine_walk(
+                                    walk,
+                                    operation.target_id,
                                     machines,
                                     summaries,
                                     has_summary,
-                                    false,
-                                    mach.machine_id,
-                                    flow_operation_row.operation_id,
-                                    mach.param_len,
-                                    task_offset,
-                                    @actuals_scratch[..act_len],
+                                    machine_row.machine_id,
+                                    operation.operation_id,
+                                    machine_row.param_len,
+                                    @actuals_scratch[..actual_length],
                                     @work_live[..],
-                                    $live_len,
                                     @work_pools[..],
-                                    $pool_len,
                                     proj_pool,
-                                    proj_used,
                                     out_live,
-                                    out_live_used,
                                     temp_live,
-                                    out_sites,
-                                    site_start,
-                                    site_len,
-                                    has_handlers,
-                                    status
+                                    out_sites
                                 );
                                 match callee_slot < summaries.length && callee_slot < has_summary.length && has_summary[callee_slot] && summaries[callee_slot].has_returned_origin {
                                     true -> {
-                                        let cal_sum: |flow_state|::FlowSummaryMeta = summaries[callee_slot];
                                         has_origin = true;
                                         origin_value = apply_returned_origin_and_pool(
-                                            cal_sum,
-                                            @actuals_scratch[..act_len],
+                                            summaries[callee_slot],
+                                            @actuals_scratch[..actual_length],
                                             work_pools,
-                                            pool_len,
                                             proj_pool,
-                                            proj_used,
-                                            status
+                                            walk
                                         );
                                     },
                                     false -> {}
                                 };
-                                degrade_actuals_occupancy(@actuals_scratch[..], act_len, work_occupancy, $occ_len, 0u64);
+                                degrade_actuals_occupancy(@actuals_scratch[..], actual_length, work_occupancy, walk.occupancy_length, 0u64);
                             }
                         };
-                        consume_args_range(work_live, live_len, args, flow_operation_row.arg_start, flow_operation_row.arg_len, type_rows, 0u64);
-                        match !has_origin && flow_operation_row.result_place_id != 0u64 {
+                        consume_args_range(walk, work_live, args, operation.arg_start, operation.arg_len, type_rows, 0u64);
+                        match !has_origin && operation.result_place_id != 0u64 {
                             true -> {
-                                let res_kinds: |flow_classification|::TokenKindList = |flow_classification|::token_kinds_for_type(
+                                let result_kinds: |flow_classification|::TokenKindList = |flow_classification|::token_kinds_for_type(
                                     type_rows,
-                                    flow_operation_row.result_type_id
+                                    operation.result_type_id
                                 );
-                                match res_kinds.count > 0u8 || |flow_classification|::is_task_type(type_rows, flow_operation_row.result_type_id)
-                                        || |flow_classification|::is_reference_type(type_rows, flow_operation_row.result_type_id) {
+                                match result_kinds.count > 0u8 || |flow_classification|::is_task_type(type_rows, operation.result_type_id) || |flow_classification|::is_reference_type(
+                                        type_rows,
+                                        operation.result_type_id
+                                    ) {
                                     true -> {
-                                        let first_owner: u8 = match flow_operation_row.arg_len > 0u64 && flow_operation_row.arg_start < args.length {
-                                            true -> args[flow_operation_row.arg_start].tip_owner_tag,
+                                        let first_owner: u8 = match operation.arg_len > 0u64 && operation.arg_start < args.length {
+                                            true -> args[operation.arg_start].tip_owner_tag,
                                             false -> |flow_classification|::OWNER_NONE
                                         };
-                                        let is_acq: bool8 = (first_owner == |flow_classification|::OWNER_LOCK && res_kinds.first == |token_wait|::GUARD)
-                                            || (first_owner == |flow_classification|::OWNER_PERMIT_POOL && res_kinds.first == |token_wait|::PERMIT)
+                                        let is_acquire: bool8 = (first_owner == |flow_classification|::OWNER_LOCK && result_kinds.first == |token_wait|::GUARD)
+                                            || (first_owner == |flow_classification|::OWNER_PERMIT_POOL && result_kinds.first == |token_wait|::PERMIT)
                                             || first_owner == |flow_classification|::OWNER_SLOT;
                                         has_origin = true;
-                                        origin_value = match is_acq {
-                                            true -> first_act,
+                                        origin_value = match is_acquire {
+                                            true -> first_actual,
                                             false -> |flow_state|::unknown_path()
                                         };
                                     },
@@ -1662,154 +1773,154 @@ public machine analyze_machine_flow(
                             false -> {}
                         };
                     },
-                    flow_operation_row.op_kind == |flow_state|::FLOW_OP_CALL_BOUNDARY -> {
+                    operation.op_kind == |flow_state|::FLOW_OP_CALL_BOUNDARY -> {
                         build_actuals(
-                            flow_operation_row.arg_start,
-                            flow_operation_row.arg_len,
+                            operation.arg_start,
+                            operation.arg_len,
                             args,
                             @work_origins[..],
-                            $origin_len,
                             @work_fields[..],
-                            $field_len,
                             proj_pool,
-                            proj_used,
-                            mach_off,
+                            machine_offset,
                             actuals_scratch,
-                            status,
+                            walk,
                             0u64
                         );
-                        let act_len: u64 = match flow_operation_row.arg_len <= actuals_scratch.length {
-                            true -> flow_operation_row.arg_len,
+                        let actual_length: u64 = match operation.arg_len <= actuals_scratch.length {
+                            true -> operation.arg_len,
                             false -> actuals_scratch.length
                         };
-                        let first_act: |token_wait|::PlacePath = match act_len > 0u64 {
+                        let first_actual: |token_wait|::PlacePath = match actual_length > 0u64 {
                             true -> actuals_scratch[0u64],
                             false -> |flow_state|::unknown_path()
                         };
-                        let b_slot: u64 = |flow_state|::find_boundary_slot(boundaries, flow_operation_row.target_id, 0u64);
-                        let task_kind: u8 = match b_slot < boundaries.length {
-                            true -> boundaries[b_slot].task_boundary_kind,
+                        let boundary_slot: u64 = |flow_state|::find_boundary_slot(boundaries, operation.target_id, 0u64);
+                        let task_kind: u8 = match boundary_slot < boundaries.length {
+                            true -> boundaries[boundary_slot].task_boundary_kind,
                             false -> |flow_classification|::TASK_BOUNDARY_NONE
                         };
                         match {
                             task_kind == |flow_classification|::TASK_BOUNDARY_START || task_kind == |flow_classification|::TASK_BOUNDARY_TRY_START -> {
-                                let worker_id: u64 = boundaries[b_slot].worker_machine_id;
-                                let w_slot: u64 = |flow_state|::find_machine_slot(machines, worker_id, 0u64);
-                                match w_slot < machines.length && w_slot <= 18446744073709551615u64 - task_offset {
+                                let worker_id: u64 = boundaries[boundary_slot].worker_machine_id;
+                                let worker_slot: u64 = |flow_state|::find_machine_slot(machines, worker_id, 0u64);
+                                match worker_slot < machines.length && worker_slot <= 18446744073709551615u64 - walk.task_offset {
                                     true -> {
-                                        let comp_root: |token_wait|::PlacePath = |flow_state|::root_path(task_offset + w_slot);
-                                        let w_act_start: u64 = match act_len > 1u64 {
+                                        let completion_root: |token_wait|::PlacePath = |flow_state|::root_path(walk.task_offset + worker_slot);
+                                        let worker_actual_start: u64 = match actual_length > 1u64 {
                                             true -> 1u64,
-                                            false -> act_len
+                                            false -> actual_length
                                         };
+                                        mutable spawn_proj_used: u64 = walk.proj_used;
+                                        mutable spawn_live_used: u64 = walk.out_live_used;
+                                        mutable spawn_site_length: u64 = walk.site_length;
+                                        mutable spawn_handlers: bool8 = walk.has_handlers;
+                                        mutable spawn_status: u8 = walk.status;
                                         |flow_body|::emit_spawn_task(
                                             worker_id,
                                             machines,
                                             summaries,
                                             has_summary,
-                                            mach.machine_id,
-                                            flow_operation_row.operation_id,
-                                            mach.param_len,
-                                            task_offset,
-                                            @actuals_scratch[w_act_start..act_len],
-                                            comp_root,
-                                            first_act,
+                                            machine_row.machine_id,
+                                            operation.operation_id,
+                                            machine_row.param_len,
+                                            walk.task_offset,
+                                            @actuals_scratch[worker_actual_start..actual_length],
+                                            completion_root,
+                                            first_actual,
                                             @work_live[..],
-                                            $live_len,
+                                            walk.live_length,
                                             @work_pools[..],
-                                            $pool_len,
+                                            walk.pool_length,
                                             proj_pool,
-                                            proj_used,
+                                            @mutable spawn_proj_used,
                                             out_live,
-                                            out_live_used,
+                                            @mutable spawn_live_used,
                                             temp_live,
                                             out_sites,
-                                            site_start,
-                                            site_len,
-                                            has_handlers,
-                                            status
+                                            walk.site_start,
+                                            @mutable spawn_site_length,
+                                            @mutable spawn_handlers,
+                                            @mutable spawn_status
                                         );
-                                        |flow_state|::bind_task_pool_entry(work_pools, pool_len, comp_root, first_act, @proj_pool[..], status);
+                                        walk.proj_used = spawn_proj_used;
+                                        walk.out_live_used = spawn_live_used;
+                                        walk.site_length = spawn_site_length;
+                                        walk.has_handlers = spawn_handlers;
+                                        walk.status = spawn_status;
+                                        bind_pool_walk(walk, work_pools, completion_root, first_actual, @proj_pool[..]);
                                         match task_kind == |flow_classification|::TASK_BOUNDARY_START {
                                             true -> {
                                                 has_origin = true;
-                                                origin_value = comp_root;
+                                                origin_value = completion_root;
                                             },
                                             false -> {}
                                         };
                                     },
                                     false ->
-                                        |flow_body|::emit_snapshot_site(
-                                            mach.machine_id,
-                                            flow_operation_row.operation_id,
+                                        emit_walk_simple_site(
+                                            walk,
+                                            machine_row.machine_id,
+                                            operation.operation_id,
                                             |flow_state|::ACTION_UNKNOWN,
-                                            |token_wait|::TARGET_ROLE_ANY,
-                                            |flow_state|::unknown_path(),
                                             @work_live[..],
-                                            $live_len,
-                                            false,
-                                            out_live,
-                                            out_live_used,
-                                            out_sites,
-                                            site_start,
-                                            site_len,
                                             @proj_pool[..],
-                                            status
+                                            out_live,
+                                            out_sites
                                         )
                                 };
                             },
                             task_kind == |flow_classification|::TASK_BOUNDARY_FINISH -> {
-                                let pool_orig: |token_wait|::PlacePath = |flow_body|::lookup_task_pool(@work_pools[..], $pool_len, first_act, @proj_pool[..]);
-                                let resolved_pool: |token_wait|::PlacePath = match pool_orig.root != |token_wait|::UNKNOWN_ROOT {
-                                    true -> pool_orig,
+                                let pool_origin: |token_wait|::PlacePath = |flow_body|::lookup_task_pool(
+                                    @work_pools[..],
+                                    walk.pool_length,
+                                    first_actual,
+                                    @proj_pool[..]
+                                );
+                                let resolved_pool: |token_wait|::PlacePath = match pool_origin.root != |token_wait|::UNKNOWN_ROOT {
+                                    true -> pool_origin,
                                     false ->
-                                        match first_act.root < mach.param_len {
-                                            true -> first_act,
+                                        match first_actual.root < machine_row.param_len {
+                                            true -> first_actual,
                                             false -> |flow_state|::unknown_path()
                                         }
                                 };
-                                |flow_body|::emit_snapshot_site(
-                                    mach.machine_id,
-                                    flow_operation_row.operation_id,
+                                emit_walk_site(
+                                    walk,
+                                    machine_row.machine_id,
+                                    operation.operation_id,
                                     |flow_state|::ACTION_WAIT,
                                     |token_wait|::TARGET_ROLE_TASK_COMPLETION,
-                                    first_act,
+                                    first_actual,
                                     @work_live[..],
-                                    $live_len,
-                                    false,
-                                    out_live,
-                                    out_live_used,
-                                    out_sites,
-                                    site_start,
-                                    site_len,
                                     @proj_pool[..],
-                                    status
+                                    out_live,
+                                    out_sites
                                 );
-                                |flow_body|::emit_snapshot_site(
-                                    mach.machine_id,
-                                    flow_operation_row.operation_id,
+                                emit_walk_site(
+                                    walk,
+                                    machine_row.machine_id,
+                                    operation.operation_id,
                                     |flow_state|::ACTION_WAIT,
                                     |token_wait|::TARGET_ROLE_WORKER_CAPACITY,
                                     resolved_pool,
                                     @work_live[..],
-                                    $live_len,
-                                    false,
-                                    out_live,
-                                    out_live_used,
-                                    out_sites,
-                                    site_start,
-                                    site_len,
                                     @proj_pool[..],
-                                    status
+                                    out_live,
+                                    out_sites
                                 );
                             },
                             task_kind == |flow_classification|::TASK_BOUNDARY_NONE || task_kind == |flow_classification|::TASK_BOUNDARY_REQUEST_CANCEL -> {},
                             _ -> {
-                                $status = |flow_state|::FLOW_STATUS_INVALID_CFG;
+                                walk.status = |flow_state|::FLOW_STATUS_INVALID_CFG;
                             }
                         };
+                        mutable boundary_proj_used: u64 = walk.proj_used;
+                        mutable boundary_live_used: u64 = walk.out_live_used;
+                        mutable boundary_site_length: u64 = walk.site_length;
+                        mutable boundary_handlers: bool8 = walk.has_handlers;
+                        mutable boundary_status: u8 = walk.status;
                         |flow_body|::emit_boundary_call(
-                            flow_operation_row.target_id,
+                            operation.target_id,
                             boundaries,
                             boundary_params,
                             pending_bodies,
@@ -1819,324 +1930,222 @@ public machine analyze_machine_flow(
                             machines,
                             summaries,
                             has_summary,
-                            mach.machine_id,
-                            flow_operation_row.operation_id,
-                            mach.param_len,
-                            task_offset,
-                            @actuals_scratch[..act_len],
+                            machine_row.machine_id,
+                            operation.operation_id,
+                            machine_row.param_len,
+                            walk.task_offset,
+                            @actuals_scratch[..actual_length],
                             @work_live[..],
-                            $live_len,
+                            walk.live_length,
                             @work_pools[..],
-                            $pool_len,
+                            walk.pool_length,
                             proj_pool,
-                            proj_used,
+                            @mutable boundary_proj_used,
                             out_live,
-                            out_live_used,
+                            @mutable boundary_live_used,
                             temp_live,
                             out_sites,
-                            site_start,
-                            site_len,
-                            has_handlers,
-                            status
+                            walk.site_start,
+                            @mutable boundary_site_length,
+                            @mutable boundary_handlers,
+                            @mutable boundary_status
                         );
-                        degrade_actuals_occupancy(@actuals_scratch[..], act_len, work_occupancy, $occ_len, 0u64);
-                        consume_args_range(work_live, live_len, args, flow_operation_row.arg_start, flow_operation_row.arg_len, type_rows, 0u64);
+                        walk.proj_used = boundary_proj_used;
+                        walk.out_live_used = boundary_live_used;
+                        walk.site_length = boundary_site_length;
+                        walk.has_handlers = boundary_handlers;
+                        walk.status = boundary_status;
+                        degrade_actuals_occupancy(@actuals_scratch[..], actual_length, work_occupancy, walk.occupancy_length, 0u64);
+                        consume_args_range(walk, work_live, args, operation.arg_start, operation.arg_len, type_rows, 0u64);
                     },
-                    flow_operation_row.op_kind == |flow_state|::FLOW_OP_CALLBACK_CALL -> {
+                    operation.op_kind == |flow_state|::FLOW_OP_CALLBACK_CALL -> {
                         build_actuals(
-                            flow_operation_row.arg_start,
-                            flow_operation_row.arg_len,
+                            operation.arg_start,
+                            operation.arg_len,
                             args,
                             @work_origins[..],
-                            $origin_len,
                             @work_fields[..],
-                            $field_len,
                             proj_pool,
-                            proj_used,
-                            mach_off,
+                            machine_offset,
                             actuals_scratch,
-                            status,
+                            walk,
                             0u64
                         );
-                        let act_len: u64 = match flow_operation_row.arg_len <= actuals_scratch.length {
-                            true -> flow_operation_row.arg_len,
+                        let actual_length: u64 = match operation.arg_len <= actuals_scratch.length {
+                            true -> operation.arg_len,
                             false -> actuals_scratch.length
                         };
-                        match flow_operation_row.callback_len > 0u64 {
+                        match operation.callback_len > 0u64 {
                             true ->
                                 step_callbacks(
                                     callbacks,
-                                    flow_operation_row.callback_start,
-                                    flow_operation_row.callback_len,
+                                    operation.callback_start,
+                                    operation.callback_len,
                                     machines,
                                     summaries,
                                     has_summary,
-                                    mach.machine_id,
-                                    flow_operation_row.operation_id,
-                                    mach.param_len,
-                                    task_offset,
-                                    @actuals_scratch[..act_len],
+                                    machine_row.machine_id,
+                                    operation.operation_id,
+                                    machine_row.param_len,
+                                    @actuals_scratch[..actual_length],
                                     @work_live[..],
-                                    $live_len,
                                     @work_pools[..],
-                                    $pool_len,
                                     proj_pool,
-                                    proj_used,
                                     out_live,
-                                    out_live_used,
                                     temp_live,
                                     out_sites,
-                                    site_start,
-                                    site_len,
-                                    has_handlers,
-                                    status,
+                                    walk,
                                     0u64
                                 ),
                             false -> {
-                                let pure_ok: bool8 = flow_operation_row.pure_callback_ok && ($live_len == 0u64 || flow_operation_row.pure_callback_holds_tokens_ok)
-                                    && !tail_args_carry_token(
-                                    mach,
-                                    places,
-                                    args,
-                                    flow_operation_row.arg_start,
-                                    flow_operation_row.arg_len,
-                                    type_rows,
-                                    carries_table,
-                                    0u64
-                                );
+                                let pure_ok: bool8 = operation.pure_callback_ok && (walk.live_length == 0u64 || operation.pure_callback_holds_tokens_ok)
+                                    && !tail_args_carry_token(machine_row, places, args, operation.arg_start, operation.arg_len, type_rows, carries_table, 0u64);
                                 match pure_ok {
                                     true -> {},
                                     false ->
-                                        |flow_body|::emit_snapshot_site(
-                                            mach.machine_id,
-                                            flow_operation_row.operation_id,
+                                        emit_walk_simple_site(
+                                            walk,
+                                            machine_row.machine_id,
+                                            operation.operation_id,
                                             |flow_state|::ACTION_UNKNOWN,
-                                            |token_wait|::TARGET_ROLE_ANY,
-                                            |flow_state|::unknown_path(),
                                             @work_live[..],
-                                            $live_len,
-                                            false,
-                                            out_live,
-                                            out_live_used,
-                                            out_sites,
-                                            site_start,
-                                            site_len,
                                             @proj_pool[..],
-                                            status
+                                            out_live,
+                                            out_sites
                                         )
                                 };
                             }
                         };
-                        degrade_actuals_occupancy(@actuals_scratch[..], act_len, work_occupancy, $occ_len, 0u64);
-                        consume_args_range(work_live, live_len, args, flow_operation_row.arg_start, flow_operation_row.arg_len, type_rows, 0u64);
+                        degrade_actuals_occupancy(@actuals_scratch[..], actual_length, work_occupancy, walk.occupancy_length, 0u64);
+                        consume_args_range(walk, work_live, args, operation.arg_start, operation.arg_len, type_rows, 0u64);
                     },
-                    flow_operation_row.op_kind == |flow_state|::FLOW_OP_MOVE_OR_BORROW && flow_operation_row.arg_len > 0u64 && flow_operation_row.arg_start < args.length -> {
-                        let src_arg: |flow_state|::FlowStructuralArg = args[flow_operation_row.arg_start];
+                    operation.op_kind == |flow_state|::FLOW_OP_MOVE_OR_BORROW && operation.arg_len > 0u64 && operation.arg_start < args.length -> {
+                        let source_argument: |flow_state|::FlowStructuralArg = args[operation.arg_start];
                         has_origin = true;
-                        origin_value = |flow_body|::project_arg_origin(
-                            @work_origins[..],
-                            $origin_len,
-                            @work_fields[..],
-                            $field_len,
-                            proj_pool,
-                            proj_used,
-                            mach_off,
-                            src_arg,
-                            status
-                        );
-                        |flow_body|::consume_arg_tokens(work_live, live_len, src_arg, type_rows);
+                        origin_value = project_arg_walk(walk, @work_origins[..], @work_fields[..], proj_pool, machine_offset, source_argument);
+                        consume_arg_walk(walk, work_live, source_argument, type_rows);
                     },
-                    flow_operation_row.op_kind == |flow_state|::FLOW_OP_LEAF_COPY && flow_operation_row.arg_len > 0u64 && flow_operation_row.arg_start < args.length -> {
+                    operation.op_kind == |flow_state|::FLOW_OP_LEAF_COPY && operation.arg_len > 0u64 && operation.arg_start < args.length -> {
                         has_origin = true;
-                        origin_value = |flow_body|::project_arg_origin(
-                            @work_origins[..],
-                            $origin_len,
-                            @work_fields[..],
-                            $field_len,
-                            proj_pool,
-                            proj_used,
-                            mach_off,
-                            args[flow_operation_row.arg_start],
-                            status
-                        );
+                        origin_value = project_arg_walk(walk, @work_origins[..], @work_fields[..], proj_pool, machine_offset, args[operation.arg_start]);
                     },
-                    flow_operation_row.op_kind == |flow_state|::FLOW_OP_MOVE_FIELD && flow_operation_row.arg_len > 0u64 && flow_operation_row.arg_start < args.length -> {
-                        let src_arg: |flow_state|::FlowStructuralArg = args[flow_operation_row.arg_start];
+                    operation.op_kind == |flow_state|::FLOW_OP_MOVE_FIELD && operation.arg_len > 0u64 && operation.arg_start < args.length -> {
+                        let source_argument: |flow_state|::FlowStructuralArg = args[operation.arg_start];
                         has_origin = true;
-                        origin_value = |flow_body|::project_arg_origin(
-                            @work_origins[..],
-                            $origin_len,
-                            @work_fields[..],
-                            $field_len,
-                            proj_pool,
-                            proj_used,
-                            mach_off,
-                            src_arg,
-                            status
-                        );
-                        let moved: |flow_classification|::TokenKindList = |flow_classification|::token_kinds_for_type(
-                            type_rows,
-                            flow_operation_row.result_type_id
-                        );
+                        origin_value = project_arg_walk(walk, @work_origins[..], @work_fields[..], proj_pool, machine_offset, source_argument);
+                        let moved: |flow_classification|::TokenKindList = |flow_classification|::token_kinds_for_type(type_rows, operation.result_type_id);
                         match moved.count > 0u8 {
-                            true -> |flow_state|::retain_live_drop_place(work_live, live_len, src_arg.place_id, false, moved),
+                            true -> retain_drop_walk(walk, work_live, source_argument.place_id, false, moved),
                             false -> {}
                         };
                     },
-                    flow_operation_row.op_kind == |flow_state|::FLOW_OP_DECOMPOSE && flow_operation_row.arg_len > 0u64 && flow_operation_row.arg_start < args.length ->
-                        |flow_body|::consume_arg_tokens(work_live, live_len, args[flow_operation_row.arg_start], type_rows),
-                    flow_operation_row.op_kind == |flow_state|::FLOW_OP_STORE_FIELD && flow_operation_row.arg_len > 0u64 && flow_operation_row.arg_start < args.length -> {
-                        let value_argument: |flow_state|::FlowStructuralArg = args[flow_operation_row.arg_start];
-                        let value_type: u64 = place_type_id(mach, places, value_argument.place_id);
-                        let value_carries: bool8 = place_has_live_token(@work_live[..], $live_len, value_argument.place_id, 0u64) || |flow_classification|::carries_token_lookup(
+                    operation.op_kind == |flow_state|::FLOW_OP_DECOMPOSE && operation.arg_len > 0u64 && operation.arg_start < args.length ->
+                        consume_arg_walk(walk, work_live, args[operation.arg_start], type_rows),
+                    operation.op_kind == |flow_state|::FLOW_OP_STORE_FIELD && operation.arg_len > 0u64 && operation.arg_start < args.length -> {
+                        let value_argument: |flow_state|::FlowStructuralArg = args[operation.arg_start];
+                        let value_type: u64 = place_type_id(machine_row, places, value_argument.place_id);
+                        let value_carries: bool8 = place_has_live_token(@work_live[..], walk.live_length, value_argument.place_id, 0u64) || |flow_classification|::carries_token_lookup(
                             type_rows,
                             carries_table,
                             value_type
                         );
-                        let value_origin: |token_wait|::PlacePath = |flow_body|::project_arg_origin(
+                        let value_origin: |token_wait|::PlacePath = project_arg_walk(
+                            walk,
                             @work_origins[..],
-                            $origin_len,
                             @work_fields[..],
-                            $field_len,
                             proj_pool,
-                            proj_used,
-                            mach_off,
-                            value_argument,
-                            status
+                            machine_offset,
+                            value_argument
                         );
-                        match value_carries && (place_is_parameter(mach, places, flow_operation_row.dest_place_id) || flow_operation_row.dest_has_referent) {
+                        match value_carries && (place_is_parameter(machine_row, places, operation.dest_place_id) || operation.dest_has_referent) {
                             true -> {
-                                |flow_state|::degrade_occupancy_for(work_occupancy, $occ_len, value_origin);
-                                |flow_body|::emit_snapshot_site(
-                                    mach.machine_id,
-                                    flow_operation_row.operation_id,
+                                |flow_state|::degrade_occupancy_for(work_occupancy, walk.occupancy_length, value_origin);
+                                emit_walk_simple_site(
+                                    walk,
+                                    machine_row.machine_id,
+                                    operation.operation_id,
                                     |flow_state|::ACTION_STORE,
-                                    |token_wait|::TARGET_ROLE_ANY,
-                                    |flow_state|::unknown_path(),
                                     @work_live[..],
-                                    $live_len,
-                                    false,
-                                    out_live,
-                                    out_live_used,
-                                    out_sites,
-                                    site_start,
-                                    site_len,
                                     @proj_pool[..],
-                                    status
+                                    out_live,
+                                    out_sites
                                 );
                             },
                             false ->
-                                match flow_operation_row.dest_path_empty && !flow_operation_row.has_field && value_argument.access_kind == |flow_state|::ACCESS_OWNED {
+                                match operation.dest_path_empty && !operation.has_field && value_argument.access_kind == |flow_state|::ACCESS_OWNED {
                                     true -> {
-                                        |flow_body|::consume_arg_tokens(work_live, live_len, value_argument, type_rows);
-                                        |flow_state|::bind_origin(work_origins, origin_len, flow_operation_row.dest_place_id, value_origin, status);
-                                        let destination_type: u64 = place_type_id(mach, places, flow_operation_row.dest_place_id);
-                                        |flow_state|::retain_live_drop_place(
-                                            work_live,
-                                            live_len,
-                                            flow_operation_row.dest_place_id,
-                                            true,
-                                            |flow_classification|::empty_token_kinds()
-                                        );
-                                        |flow_state|::push_tokens_for_owner(
-                                            work_live,
-                                            live_len,
-                                            type_rows,
-                                            destination_type,
-                                            flow_operation_row.dest_place_id,
-                                            value_origin,
-                                            @proj_pool[..],
-                                            status
-                                        );
+                                        consume_arg_walk(walk, work_live, value_argument, type_rows);
+                                        bind_origin_walk(walk, work_origins, operation.dest_place_id, value_origin);
+                                        let destination_type: u64 = place_type_id(machine_row, places, operation.dest_place_id);
+                                        retain_drop_walk(walk, work_live, operation.dest_place_id, true, |flow_classification|::empty_token_kinds());
+                                        push_tokens_walk(walk, work_live, type_rows, destination_type, operation.dest_place_id, value_origin, @proj_pool[..]);
                                     },
-                                    false -> |flow_state|::degrade_occupancy_for(work_occupancy, $occ_len, value_origin)
+                                    false -> |flow_state|::degrade_occupancy_for(work_occupancy, walk.occupancy_length, value_origin)
                                 }
                         };
                     },
-                    flow_operation_row.op_kind == |flow_state|::FLOW_OP_TRAPPING_INT ->
-                        |flow_body|::emit_snapshot_site(
-                            mach.machine_id,
-                            flow_operation_row.operation_id,
+                    operation.op_kind == |flow_state|::FLOW_OP_TRAPPING_INT ->
+                        emit_walk_simple_site(
+                            walk,
+                            machine_row.machine_id,
+                            operation.operation_id,
                             |flow_state|::ACTION_CRASH,
-                            |token_wait|::TARGET_ROLE_ANY,
-                            |flow_state|::unknown_path(),
                             @work_live[..],
-                            $live_len,
-                            false,
-                            out_live,
-                            out_live_used,
-                            out_sites,
-                            site_start,
-                            site_len,
                             @proj_pool[..],
-                            status
+                            out_live,
+                            out_sites
                         ),
-                    flow_operation_row.op_kind == |flow_state|::FLOW_OP_OTHER || flow_operation_row.op_kind == |flow_state|::FLOW_OP_ESTABLISH_RECORD || flow_operation_row.op_kind == |flow_state|::FLOW_OP_ESTABLISH_LOCAL || flow_operation_row.op_kind == |flow_state|::FLOW_OP_MOVE_OR_BORROW || flow_operation_row.op_kind == |flow_state|::FLOW_OP_LEAF_COPY || flow_operation_row.op_kind == |flow_state|::FLOW_OP_MOVE_FIELD || flow_operation_row.op_kind == |flow_state|::FLOW_OP_DECOMPOSE || flow_operation_row.op_kind == |flow_state|::FLOW_OP_STORE_FIELD -> {},
+                    operation.op_kind == |flow_state|::FLOW_OP_OTHER || operation.op_kind == |flow_state|::FLOW_OP_ESTABLISH_RECORD || operation.op_kind == |flow_state|::FLOW_OP_ESTABLISH_LOCAL || operation.op_kind == |flow_state|::FLOW_OP_MOVE_OR_BORROW || operation.op_kind == |flow_state|::FLOW_OP_LEAF_COPY || operation.op_kind == |flow_state|::FLOW_OP_MOVE_FIELD || operation.op_kind == |flow_state|::FLOW_OP_DECOMPOSE || operation.op_kind == |flow_state|::FLOW_OP_STORE_FIELD -> {},
                     _ -> {
-                        $status = |flow_state|::FLOW_STATUS_INVALID_CFG;
+                        walk.status = |flow_state|::FLOW_STATUS_INVALID_CFG;
                     }
                 };
-                match flow_operation_row.suspension_crossing {
+                match operation.suspension_crossing {
                     true ->
-                        |flow_body|::emit_snapshot_site(
-                            mach.machine_id,
-                            flow_operation_row.operation_id,
+                        emit_walk_simple_site(
+                            walk,
+                            machine_row.machine_id,
+                            operation.operation_id,
                             |flow_state|::ACTION_SUSPEND,
-                            |token_wait|::TARGET_ROLE_ANY,
-                            |flow_state|::unknown_path(),
                             @work_live[..],
-                            $live_len,
-                            false,
-                            out_live,
-                            out_live_used,
-                            out_sites,
-                            site_start,
-                            site_len,
                             @proj_pool[..],
-                            status
+                            out_live,
+                            out_sites
                         ),
                     false -> {}
                 };
-                match flow_operation_row.result_place_id != 0u64 {
+                match operation.result_place_id != 0u64 {
                     true -> {
-                        match flow_operation_row.op_kind != |flow_state|::FLOW_OP_ESTABLISH_LOCAL {
+                        match operation.op_kind != |flow_state|::FLOW_OP_ESTABLISH_LOCAL {
                             true -> {
-                                let res_kinds: |flow_classification|::TokenKindList = |flow_classification|::token_kinds_for_type(
+                                let result_kinds: |flow_classification|::TokenKindList = |flow_classification|::token_kinds_for_type(
                                     type_rows,
-                                    flow_operation_row.result_type_id
+                                    operation.result_type_id
                                 );
-                                match res_kinds.count > 0u8 {
+                                match result_kinds.count > 0u8 {
                                     true -> {
                                         let token_result: |token_wait|::PlacePath = match has_origin {
                                             true -> origin_value,
                                             false -> |flow_state|::unknown_path()
                                         };
-                                        |flow_state|::push_tokens_for_owner(
+                                        push_tokens_walk(
+                                            walk,
                                             work_live,
-                                            live_len,
                                             type_rows,
-                                            flow_operation_row.result_type_id,
-                                            flow_operation_row.result_place_id,
+                                            operation.result_type_id,
+                                            operation.result_place_id,
                                             token_result,
-                                            @proj_pool[..],
-                                            status
+                                            @proj_pool[..]
                                         );
-                                        |flow_body|::emit_snapshot_site(
-                                            mach.machine_id,
-                                            flow_operation_row.operation_id,
+                                        emit_walk_simple_site(
+                                            walk,
+                                            machine_row.machine_id,
+                                            operation.operation_id,
                                             |flow_state|::ACTION_LOCAL,
-                                            |token_wait|::TARGET_ROLE_ANY,
-                                            |flow_state|::unknown_path(),
                                             @work_live[..],
-                                            $live_len,
-                                            false,
-                                            out_live,
-                                            out_live_used,
-                                            out_sites,
-                                            site_start,
-                                            site_len,
                                             @proj_pool[..],
-                                            status
+                                            out_live,
+                                            out_sites
                                         );
                                     },
                                     false -> {}
@@ -2145,14 +2154,14 @@ public machine analyze_machine_flow(
                             false -> {}
                         };
                         match has_origin {
-                            true -> |flow_state|::bind_origin(work_origins, origin_len, flow_operation_row.result_place_id, origin_value, status),
+                            true -> bind_origin_walk(walk, work_origins, operation.result_place_id, origin_value),
                             false -> {}
                         };
                     },
                     false -> {}
                 };
                 step_operations(
-                    mach_idx,
+                    machine_index,
                     machines,
                     places,
                     type_rows,
@@ -2169,30 +2178,17 @@ public machine analyze_machine_flow(
                     summaries,
                     has_summary,
                     machine_offsets,
-                    task_offset,
                     proj_pool,
-                    proj_used,
                     work_live,
-                    live_len,
                     work_origins,
-                    origin_len,
                     work_fields,
-                    field_len,
                     work_pools,
-                    pool_len,
                     work_occupancy,
-                    occ_len,
                     temp_live,
                     actuals_scratch,
                     out_live,
-                    out_live_used,
                     out_sites,
-                    site_start,
-                    site_len,
-                    has_handlers,
-                    next_field_seq,
-                    status,
-                    last_op_id
+                    walk
                 )
             }
         };
@@ -2219,7 +2215,7 @@ public machine analyze_machine_flow(
     }
 
     machine step_edges(
-        mach_idx: u64,
+        machine_index: u64,
         machines: @[|flow_state|::FlowMachineRow],
         places: @[|flow_state|::FlowPlaceRow],
         type_rows: @[|flow_classification|::FlowTypeRow],
@@ -2230,42 +2226,31 @@ public machine analyze_machine_flow(
         summaries: @[|flow_state|::FlowSummaryMeta],
         has_summary: @[bool8],
         machine_offsets: @[u64],
-        task_offset: u64,
         proj_pool: @mutable [|token_wait|::Projection],
-        proj_used: @mutable u64,
         entry_metas: @mutable [|flow_state|::FlowBlockEntryMeta],
         entry_live: @mutable [|flow_state|::FlowLiveToken],
         entry_origins: @mutable [|flow_state|::FlowOriginEntry],
         entry_occupancy: @mutable [|flow_state|::FlowOccupancyEntry],
         arena: @mutable SyncLinearArena,
         work_live: @[|flow_state|::FlowLiveToken],
-        live_len: u64,
         work_origins: @[|flow_state|::FlowOriginEntry],
-        origin_len: u64,
         work_pools: @[|flow_state|::FlowTaskPoolEntry],
-        pool_len: u64,
         work_occupancy: @[|flow_state|::FlowOccupancyEntry],
-        occ_len: u64,
         temp_live: @mutable [|flow_state|::FlowLiveToken],
         actuals_scratch: @mutable [|token_wait|::PlacePath],
         pending_queue: @mutable [u64],
         out_live: @mutable [|flow_state|::FlowLiveToken],
-        out_live_used: @mutable u64,
         out_sites: @mutable [|flow_state|::FlowSite],
-        site_start: u64,
-        site_len: @mutable u64,
-        has_handlers: @mutable bool8,
-        last_op_id: u64,
-        status: @mutable u8
+        walk: @mutable FlowWalkState
     )
-        requires mach_idx < machines.length && mach_idx < machine_offsets.length
+        requires machine_index < machines.length && machine_index < machine_offsets.length
         requires edge_cursor <= edge_limit && edge_limit <= edges.length
         terminates by edge_limit - edge_cursor
     {
-        match edge_cursor >= edge_limit || $status != |flow_state|::FLOW_STATUS_OK {
+        match edge_cursor >= edge_limit || walk.status != |flow_state|::FLOW_STATUS_OK {
             true -> {},
             false -> {
-                let mach: |flow_state|::FlowMachineRow = machines[mach_idx];
+                let machine_row: |flow_state|::FlowMachineRow = machines[machine_index];
                 let edge: |flow_state|::FlowEdgeRow = edges[edge_cursor];
                 run_cleanups(
                     cleanups,
@@ -2274,61 +2259,47 @@ public machine analyze_machine_flow(
                     machines,
                     summaries,
                     has_summary,
-                    mach.machine_id,
-                    last_op_id,
-                    mach.param_len,
-                    machine_offsets[mach_idx],
-                    task_offset,
+                    machine_row.machine_id,
+                    machine_row.param_len,
+                    machine_offsets[machine_index],
                     work_origins,
-                    origin_len,
                     work_live,
-                    live_len,
                     work_pools,
-                    pool_len,
                     proj_pool,
-                    proj_used,
                     actuals_scratch,
                     out_live,
-                    out_live_used,
                     temp_live,
                     out_sites,
-                    site_start,
-                    site_len,
-                    has_handlers,
-                    status,
+                    walk,
                     0u64
                 );
-                match edge.is_back_edge && !mach.termination_guaranteed && !mach.has_ranked_scc {
-                    true ->
-                        |flow_body|::emit_snapshot_site(
-                            mach.machine_id,
-                            last_op_id,
+                match edge.is_back_edge && !machine_row.termination_guaranteed && !machine_row.has_ranked_scc {
+                    true -> {
+                        let back_edge_operation: u64 = walk.last_operation_id;
+                        emit_walk_simple_site(
+                            walk,
+                            machine_row.machine_id,
+                            back_edge_operation,
                             |flow_state|::ACTION_BACK_EDGE,
-                            |token_wait|::TARGET_ROLE_ANY,
-                            |flow_state|::unknown_path(),
                             work_live,
-                            live_len,
-                            false,
-                            out_live,
-                            out_live_used,
-                            out_sites,
-                            site_start,
-                            site_len,
                             @proj_pool[..],
-                            status
-                        ),
+                            out_live,
+                            out_sites
+                        );
+                    },
                     false -> {}
                 };
-                match edge.target_block_idx < mach.block_len && edge.target_block_idx < entry_metas.length {
+                match edge.target_block_idx < machine_row.block_len && edge.target_block_idx < entry_metas.length {
                     false -> {
-                        $status = |flow_state|::FLOW_STATUS_INVALID_CFG;
+                        walk.status = |flow_state|::FLOW_STATUS_INVALID_CFG;
                     },
                     true -> {
-                        match live_len <= work_live.length && origin_len <= work_origins.length && occ_len <= work_occupancy.length {
+                        match walk.live_length <= work_live.length && walk.origin_length <= work_origins.length && walk.occupancy_length <= work_occupancy.length {
                             false -> {
-                                $status = |flow_state|::FLOW_STATUS_CAPACITY_EXHAUSTED;
+                                walk.status = |flow_state|::FLOW_STATUS_CAPACITY_EXHAUSTED;
                             },
-                            true ->
+                            true -> {
+                                mutable join_status: u8 = walk.status;
                                 join_block_entry(
                                     arena,
                                     pending_queue,
@@ -2338,19 +2309,21 @@ public machine analyze_machine_flow(
                                     entry_origins,
                                     entry_occupancy,
                                     work_live,
-                                    live_len,
+                                    walk.live_length,
                                     work_origins,
-                                    origin_len,
+                                    walk.origin_length,
                                     work_occupancy,
-                                    occ_len,
+                                    walk.occupancy_length,
                                     @proj_pool[..],
-                                    status
-                                )
+                                    @mutable join_status
+                                );
+                                walk.status = join_status;
+                            }
                         };
                     }
                 };
                 step_edges(
-                    mach_idx,
+                    machine_index,
                     machines,
                     places,
                     type_rows,
@@ -2361,40 +2334,29 @@ public machine analyze_machine_flow(
                     summaries,
                     has_summary,
                     machine_offsets,
-                    task_offset,
                     proj_pool,
-                    proj_used,
                     entry_metas,
                     entry_live,
                     entry_origins,
                     entry_occupancy,
                     arena,
                     work_live,
-                    live_len,
                     work_origins,
-                    origin_len,
                     work_pools,
-                    pool_len,
                     work_occupancy,
-                    occ_len,
                     temp_live,
                     actuals_scratch,
                     pending_queue,
                     out_live,
-                    out_live_used,
                     out_sites,
-                    site_start,
-                    site_len,
-                    has_handlers,
-                    last_op_id,
-                    status
+                    walk
                 )
             }
         };
     }
 
     machine run_worklist(
-        mach_idx: u64,
+        machine_index: u64,
         machines: @[|flow_state|::FlowMachineRow],
         places: @[|flow_state|::FlowPlaceRow],
         type_rows: @[|flow_classification|::FlowTypeRow],
@@ -2412,9 +2374,7 @@ public machine analyze_machine_flow(
         summaries: @[|flow_state|::FlowSummaryMeta],
         has_summary: @[bool8],
         machine_offsets: @[u64],
-        task_offset: u64,
         proj_pool: @mutable [|token_wait|::Projection],
-        proj_used: @mutable u64,
         entry_metas: @mutable [|flow_state|::FlowBlockEntryMeta],
         entry_live: @mutable [|flow_state|::FlowLiveToken],
         entry_origins: @mutable [|flow_state|::FlowOriginEntry],
@@ -2429,43 +2389,35 @@ public machine analyze_machine_flow(
         actuals_scratch: @mutable [|token_wait|::PlacePath],
         pending_queue: @mutable [u64],
         out_live: @mutable [|flow_state|::FlowLiveToken],
-        out_live_used: @mutable u64,
         out_sites: @mutable [|flow_state|::FlowSite],
-        site_start: u64,
-        site_len: @mutable u64,
-        has_handlers: @mutable bool8,
-        has_ret_origin: @mutable bool8,
-        ret_origin: @mutable |token_wait|::PlacePath,
-        has_ret_pool: @mutable bool8,
-        ret_pool: @mutable |token_wait|::PlacePath,
-        next_field_seq: @mutable u64,
-        status: @mutable u8,
+        walk: @mutable FlowWalkState,
         remaining_steps: u64
     )
-        requires mach_idx < machines.length && mach_idx < machine_offsets.length
+        requires machine_index < machines.length && machine_index < machine_offsets.length
         terminates by remaining_steps
     {
         let pending_count: u64 = arena.pending_count;
-        match pending_count == 0u64 || $status != |flow_state|::FLOW_STATUS_OK {
+        match pending_count == 0u64 || walk.status != |flow_state|::FLOW_STATUS_OK {
             true -> {},
             false ->
                 match remaining_steps == 0u64 || pending_count > pending_queue.length {
                     true -> {
-                        $status = |flow_state|::FLOW_STATUS_CAPACITY_EXHAUSTED;
+                        walk.status = |flow_state|::FLOW_STATUS_CAPACITY_EXHAUSTED;
                     },
                     false -> {
                         let next_pending: u64 = pending_count - 1u64;
                         arena.pending_count = next_pending;
-                        let blk_idx: u64 = pending_queue[next_pending];
-                        let mach: |flow_state|::FlowMachineRow = machines[mach_idx];
-                        match blk_idx < mach.block_len && blk_idx < entry_metas.length && mach.block_start <= blocks.length && blk_idx < blocks.length - mach.block_start {
+                        let block_index: u64 = pending_queue[next_pending];
+                        let machine_row: |flow_state|::FlowMachineRow = machines[machine_index];
+                        match block_index < machine_row.block_len && block_index < entry_metas.length && machine_row.block_start <= blocks.length
+                                && block_index < blocks.length - machine_row.block_start {
                             false -> {
-                                $status = |flow_state|::FLOW_STATUS_INVALID_CFG;
+                                walk.status = |flow_state|::FLOW_STATUS_INVALID_CFG;
                             },
                             true -> {
                                 process_worklist_block(
-                                    mach_idx,
-                                    blk_idx,
+                                    machine_index,
+                                    block_index,
                                     machines,
                                     places,
                                     type_rows,
@@ -2483,9 +2435,7 @@ public machine analyze_machine_flow(
                                     summaries,
                                     has_summary,
                                     machine_offsets,
-                                    task_offset,
                                     proj_pool,
-                                    proj_used,
                                     entry_metas,
                                     entry_live,
                                     entry_origins,
@@ -2500,20 +2450,11 @@ public machine analyze_machine_flow(
                                     actuals_scratch,
                                     pending_queue,
                                     out_live,
-                                    out_live_used,
                                     out_sites,
-                                    site_start,
-                                    site_len,
-                                    has_handlers,
-                                    has_ret_origin,
-                                    ret_origin,
-                                    has_ret_pool,
-                                    ret_pool,
-                                    next_field_seq,
-                                    status
+                                    walk
                                 );
                                 run_worklist(
-                                    mach_idx,
+                                    machine_index,
                                     machines,
                                     places,
                                     type_rows,
@@ -2531,9 +2472,7 @@ public machine analyze_machine_flow(
                                     summaries,
                                     has_summary,
                                     machine_offsets,
-                                    task_offset,
                                     proj_pool,
-                                    proj_used,
                                     entry_metas,
                                     entry_live,
                                     entry_origins,
@@ -2548,17 +2487,8 @@ public machine analyze_machine_flow(
                                     actuals_scratch,
                                     pending_queue,
                                     out_live,
-                                    out_live_used,
                                     out_sites,
-                                    site_start,
-                                    site_len,
-                                    has_handlers,
-                                    has_ret_origin,
-                                    ret_origin,
-                                    has_ret_pool,
-                                    ret_pool,
-                                    next_field_seq,
-                                    status,
+                                    walk,
                                     remaining_steps - 1u64
                                 )
                             }
@@ -2570,48 +2500,44 @@ public machine analyze_machine_flow(
 
     machine merge_return_origin_pool(
         returned: |token_wait|::PlacePath,
-        r_pool: |token_wait|::PlacePath,
-        task_offset: u64,
+        returned_pool: |token_wait|::PlacePath,
         projections: @[|token_wait|::Projection],
-        has_ret_origin: @mutable bool8,
-        ret_origin: @mutable |token_wait|::PlacePath,
-        has_ret_pool: @mutable bool8,
-        ret_pool: @mutable |token_wait|::PlacePath
+        walk: @mutable FlowWalkState
     ) {
-        match returned.root >= task_offset || r_pool.root != |token_wait|::UNKNOWN_ROOT {
+        match returned.root >= walk.task_offset || returned_pool.root != |token_wait|::UNKNOWN_ROOT {
             false -> {},
             true -> {
-                match $has_ret_origin {
+                match walk.has_returned_origin {
                     false -> {
-                        $has_ret_origin = true;
-                        $ret_origin = returned;
+                        walk.has_returned_origin = true;
+                        walk.returned_origin = returned;
                     },
                     true ->
-                        match !|flow_state|::path_exact_equal($ret_origin, returned, projections) {
+                        match !|flow_state|::path_exact_equal(walk.returned_origin, returned, projections) {
                             true -> {
-                                $ret_origin = |flow_state|::unknown_path();
+                                walk.returned_origin = |flow_state|::unknown_path();
                             },
                             false -> {}
                         }
                 };
-                match r_pool.root != |token_wait|::UNKNOWN_ROOT {
+                match returned_pool.root != |token_wait|::UNKNOWN_ROOT {
                     false ->
-                        match $has_ret_pool {
+                        match walk.has_returned_pool {
                             true -> {
-                                $ret_pool = |flow_state|::unknown_path();
+                                walk.returned_pool = |flow_state|::unknown_path();
                             },
                             false -> {}
                         },
                     true ->
-                        match $has_ret_pool {
+                        match walk.has_returned_pool {
                             false -> {
-                                $has_ret_pool = true;
-                                $ret_pool = r_pool;
+                                walk.has_returned_pool = true;
+                                walk.returned_pool = returned_pool;
                             },
                             true ->
-                                match !|flow_state|::path_exact_equal($ret_pool, r_pool, projections) {
+                                match !|flow_state|::path_exact_equal(walk.returned_pool, returned_pool, projections) {
                                     true -> {
-                                        $ret_pool = |flow_state|::unknown_path();
+                                        walk.returned_pool = |flow_state|::unknown_path();
                                     },
                                     false -> {}
                                 }
@@ -2622,8 +2548,8 @@ public machine analyze_machine_flow(
     }
 
     machine process_worklist_block(
-        mach_idx: u64,
-        blk_idx: u64,
+        machine_index: u64,
+        block_index: u64,
         machines: @[|flow_state|::FlowMachineRow],
         places: @[|flow_state|::FlowPlaceRow],
         type_rows: @[|flow_classification|::FlowTypeRow],
@@ -2641,9 +2567,7 @@ public machine analyze_machine_flow(
         summaries: @[|flow_state|::FlowSummaryMeta],
         has_summary: @[bool8],
         machine_offsets: @[u64],
-        task_offset: u64,
         proj_pool: @mutable [|token_wait|::Projection],
-        proj_used: @mutable u64,
         entry_metas: @mutable [|flow_state|::FlowBlockEntryMeta],
         entry_live: @mutable [|flow_state|::FlowLiveToken],
         entry_origins: @mutable [|flow_state|::FlowOriginEntry],
@@ -2658,69 +2582,47 @@ public machine analyze_machine_flow(
         actuals_scratch: @mutable [|token_wait|::PlacePath],
         pending_queue: @mutable [u64],
         out_live: @mutable [|flow_state|::FlowLiveToken],
-        out_live_used: @mutable u64,
         out_sites: @mutable [|flow_state|::FlowSite],
-        site_start: u64,
-        site_len: @mutable u64,
-        has_handlers: @mutable bool8,
-        has_ret_origin: @mutable bool8,
-        ret_origin: @mutable |token_wait|::PlacePath,
-        has_ret_pool: @mutable bool8,
-        ret_pool: @mutable |token_wait|::PlacePath,
-        next_field_seq: @mutable u64,
-        status: @mutable u8
+        walk: @mutable FlowWalkState
     )
-        requires mach_idx < machines.length && mach_idx < machine_offsets.length
-        requires blk_idx < entry_metas.length && machines[mach_idx].block_start <=
+        requires machine_index < machines.length && machine_index < machine_offsets.length
+        requires block_index < entry_metas.length && machines[machine_index].block_start <=
         blocks.length
-        requires blk_idx <
-        blocks.length - machines[mach_idx].block_start
+        requires block_index <
+        blocks.length - machines[machine_index].block_start
     {
-        let mach: |flow_state|::FlowMachineRow = machines[mach_idx];
-        let blk: |flow_state|::FlowBlockRow = blocks[mach.block_start + blk_idx];
-        mutable live_len: u64 = 0u64;
-        mutable origin_len: u64 = 0u64;
-        mutable field_len: u64 = 0u64;
-        mutable pool_len: u64 = 0u64;
-        mutable occ_len: u64 = 0u64;
-        load_block_state(
-            entry_metas[blk_idx],
-            @entry_live[..],
-            @entry_origins[..],
-            @entry_occupancy[..],
-            work_live,
-            @mutable live_len,
-            work_origins,
-            @mutable origin_len,
-            work_occupancy,
-            @mutable occ_len,
-            status
-        );
-        mutable last_op_id: u64 = |flow_state|::first_operation_id(mach, blocks, ops);
-        let op_start: u64 = blk.op_start;
-        let op_len: u64 = blk.op_len;
-        let edge_start: u64 = blk.edge_start;
-        let edge_length: u64 = blk.edge_len;
-        match $status == |flow_state|::FLOW_STATUS_OK && op_start <= ops.length && op_len <= ops.length - op_start {
+        let machine_row: |flow_state|::FlowMachineRow = machines[machine_index];
+        let block_row: |flow_state|::FlowBlockRow = blocks[machine_row.block_start + block_index];
+        walk.live_length = 0u64;
+        walk.origin_length = 0u64;
+        walk.field_length = 0u64;
+        walk.pool_length = 0u64;
+        walk.occupancy_length = 0u64;
+        load_block_state(entry_metas[block_index], @entry_live[..], @entry_origins[..], @entry_occupancy[..], work_live, work_origins, work_occupancy, walk);
+        walk.last_operation_id = |flow_state|::first_operation_id(machine_row, blocks, ops);
+        let op_start: u64 = block_row.op_start;
+        let op_len: u64 = block_row.op_len;
+        let edge_start: u64 = block_row.edge_start;
+        let edge_length: u64 = block_row.edge_len;
+        match walk.status == |flow_state|::FLOW_STATUS_OK && op_start <= ops.length && op_len <= ops.length - op_start {
             false -> {
-                match $status == |flow_state|::FLOW_STATUS_OK {
+                match walk.status == |flow_state|::FLOW_STATUS_OK {
                     true -> {
-                        $status = |flow_state|::FLOW_STATUS_INVALID_CFG;
+                        walk.status = |flow_state|::FLOW_STATUS_INVALID_CFG;
                     },
                     false -> {}
                 };
             },
             true -> {
-                let op_limit: u64 = op_start + op_len;
                 step_operations(
-                    mach_idx,
+                    machine_index,
                     machines,
                     places,
                     type_rows,
                     carries_table,
                     ops,
                     op_start,
-                    op_limit,
+                    op_start + op_len,
                     args,
                     callbacks,
                     boundaries,
@@ -2730,125 +2632,89 @@ public machine analyze_machine_flow(
                     summaries,
                     has_summary,
                     machine_offsets,
-                    task_offset,
                     proj_pool,
-                    proj_used,
                     work_live,
-                    @mutable live_len,
                     work_origins,
-                    @mutable origin_len,
                     work_fields,
-                    @mutable field_len,
                     work_pools,
-                    @mutable pool_len,
                     work_occupancy,
-                    @mutable occ_len,
                     temp_live,
                     actuals_scratch,
                     out_live,
-                    out_live_used,
                     out_sites,
-                    site_start,
-                    site_len,
-                    has_handlers,
-                    next_field_seq,
-                    status,
-                    @mutable last_op_id
+                    walk
                 );
+                let terminal_operation_id: u64 = walk.last_operation_id;
                 match {
-                    blk.term_kind == |flow_state|::FLOW_TERM_CRASH_TRAP ->
-                        |flow_body|::emit_snapshot_site(
-                            mach.machine_id,
-                            last_op_id,
+                    block_row.term_kind == |flow_state|::FLOW_TERM_CRASH_TRAP ->
+                        emit_walk_simple_site(
+                            walk,
+                            machine_row.machine_id,
+                            terminal_operation_id,
                             |flow_state|::ACTION_CRASH,
-                            |token_wait|::TARGET_ROLE_ANY,
-                            |flow_state|::unknown_path(),
                             @work_live[..],
-                            live_len,
-                            false,
-                            out_live,
-                            out_live_used,
-                            out_sites,
-                            site_start,
-                            site_len,
                             @proj_pool[..],
-                            status
+                            out_live,
+                            out_sites
                         ),
-                    blk.term_kind == |flow_state|::FLOW_TERM_CRASH_ABORT ->
-                        |flow_body|::emit_snapshot_site(
-                            mach.machine_id,
-                            last_op_id,
+                    block_row.term_kind == |flow_state|::FLOW_TERM_CRASH_ABORT ->
+                        emit_walk_simple_site(
+                            walk,
+                            machine_row.machine_id,
+                            terminal_operation_id,
                             |flow_state|::ACTION_ABORT,
-                            |token_wait|::TARGET_ROLE_ANY,
-                            |flow_state|::unknown_path(),
                             @work_live[..],
-                            live_len,
-                            false,
-                            out_live,
-                            out_live_used,
-                            out_sites,
-                            site_start,
-                            site_len,
                             @proj_pool[..],
-                            status
+                            out_live,
+                            out_sites
                         ),
-                    blk.term_kind == |flow_state|::FLOW_TERM_RETURN_STRUCTURAL -> {
+                    block_row.term_kind == |flow_state|::FLOW_TERM_RETURN_STRUCTURAL -> {
                         let returned: |token_wait|::PlacePath = |flow_body|::resolve_place_origin(
                             @work_origins[..],
-                            origin_len,
-                            machine_offsets[mach_idx],
-                            blk.term_return_place
+                            walk.origin_length,
+                            machine_offsets[machine_index],
+                            block_row.term_return_place
                         );
-                        let r_pool: |token_wait|::PlacePath = |flow_body|::lookup_task_pool(@work_pools[..], pool_len, returned, @proj_pool[..]);
-                        merge_return_origin_pool(returned, r_pool, task_offset, @proj_pool[..], has_ret_origin, ret_origin, has_ret_pool, ret_pool);
+                        let returned_pool: |token_wait|::PlacePath = |flow_body|::lookup_task_pool(@work_pools[..], walk.pool_length, returned, @proj_pool[..]);
+                        merge_return_origin_pool(returned, returned_pool, @proj_pool[..], walk);
                     },
-                    blk.term_kind == |flow_state|::FLOW_TERM_NONE || blk.term_kind == |flow_state|::FLOW_TERM_JUMP || blk.term_kind == |flow_state|::FLOW_TERM_RETURN || blk.term_kind == |flow_state|::FLOW_TERM_INVOKE_MACHINE || blk.term_kind == |flow_state|::FLOW_TERM_INVOKE_BOUNDARY -> {},
+                    block_row.term_kind == |flow_state|::FLOW_TERM_NONE || block_row.term_kind == |flow_state|::FLOW_TERM_JUMP || block_row.term_kind == |flow_state|::FLOW_TERM_RETURN || block_row.term_kind == |flow_state|::FLOW_TERM_INVOKE_MACHINE || block_row.term_kind == |flow_state|::FLOW_TERM_INVOKE_BOUNDARY -> {},
                     _ -> {
-                        $status = |flow_state|::FLOW_STATUS_INVALID_CFG;
+                        walk.status = |flow_state|::FLOW_STATUS_INVALID_CFG;
                     }
                 };
-                match blk.term_kind == |flow_state|::FLOW_TERM_RETURN || blk.term_kind == |flow_state|::FLOW_TERM_RETURN_STRUCTURAL {
+                match block_row.term_kind == |flow_state|::FLOW_TERM_RETURN || block_row.term_kind == |flow_state|::FLOW_TERM_RETURN_STRUCTURAL {
                     true ->
                         run_cleanups(
                             cleanups,
-                            blk.cleanup_start,
-                            blk.cleanup_len,
+                            block_row.cleanup_start,
+                            block_row.cleanup_len,
                             machines,
                             summaries,
                             has_summary,
-                            mach.machine_id,
-                            last_op_id,
-                            mach.param_len,
-                            machine_offsets[mach_idx],
-                            task_offset,
+                            machine_row.machine_id,
+                            machine_row.param_len,
+                            machine_offsets[machine_index],
                             @work_origins[..],
-                            origin_len,
                             @work_live[..],
-                            live_len,
                             @work_pools[..],
-                            pool_len,
                             proj_pool,
-                            proj_used,
                             actuals_scratch,
                             out_live,
-                            out_live_used,
                             temp_live,
                             out_sites,
-                            site_start,
-                            site_len,
-                            has_handlers,
-                            status,
+                            walk,
                             0u64
                         ),
                     false -> {}
                 };
                 match edge_start <= edges.length && edge_length <= edges.length - edge_start {
                     false -> {
-                        $status = |flow_state|::FLOW_STATUS_INVALID_CFG;
+                        walk.status = |flow_state|::FLOW_STATUS_INVALID_CFG;
                     },
                     true ->
                         step_edges(
-                            mach_idx,
+                            machine_index,
                             machines,
                             places,
                             type_rows,
@@ -2859,33 +2725,22 @@ public machine analyze_machine_flow(
                             summaries,
                             has_summary,
                             machine_offsets,
-                            task_offset,
                             proj_pool,
-                            proj_used,
                             entry_metas,
                             entry_live,
                             entry_origins,
                             entry_occupancy,
                             arena,
                             @work_live[..],
-                            live_len,
                             @work_origins[..],
-                            origin_len,
                             @work_pools[..],
-                            pool_len,
                             @work_occupancy[..],
-                            occ_len,
                             temp_live,
                             actuals_scratch,
                             pending_queue,
                             out_live,
-                            out_live_used,
                             out_sites,
-                            site_start,
-                            site_len,
-                            has_handlers,
-                            last_op_id,
-                            status
+                            walk
                         )
                 };
             }
