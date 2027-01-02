@@ -2195,7 +2195,9 @@ references and repeated inline definitions are noncanonical. Equality covers
 the complete encoded surface, including local identity order, not the two
 module keys. References share only the definition: selection and admission
 still use the referring row's own keys. Logical declaration commitments
-continue to include every full definition.
+continue to include every full definition. Charge a reference for the
+defining surface bytes and restored owner names before later validation
+processes the logical row, even when the reader shares its storage.
 
 The surface carries its own one-based identity table
 (zero is absent), original package owner, ordered receiver applications and

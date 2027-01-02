@@ -7,6 +7,7 @@ use inspection/observation_operations_test.omg as observation_tests;
 use inspection/callable_inputs_test.omg as forwarded;
 use inspection/call_components_test.omg as chains;
 use inspection/module_psi_report_extended_test.omg as mrext;
+use publication/sections/entries/program_interfaces_test.omg as interface_tests;
 use publication/synchronization_test.omg as synctest;
 use publication/transfer_tables_test.omg as ttt;
 use publication/sections/tables/semantic_extension_tables_test.omg as ext_tests;
@@ -54,6 +55,7 @@ machine build(
     _ = builder.tests.group::<|forwarded|::CallableInputTests::run>();
     _ = builder.tests.group::<|chains|::CallComponentTests::run, |chains|::with_call_chain_bufs>();
     _ = builder.tests.group::<|mrext|::ExtendedModuleReportTests::run>();
+    _ = builder.tests.group::<|interface_tests|::ProgramInterfaceTests::run>();
     _ = builder.tests.group::<|synctest|::SynchronizationTests::run>();
     _ = builder.tests.group::<|ttt|::TransferTablesTests::run>();
     _ = builder.tests.group::<|ext_tests|::SemanticExtensionTablesTests::run>();

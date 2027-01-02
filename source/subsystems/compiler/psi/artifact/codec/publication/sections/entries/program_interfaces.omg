@@ -458,6 +458,55 @@ public machine write(
     outcome
 }
 
+// The input is a checked, normalized surface without the module keys.
+// Reuse the first occurrence, never another reference. Its application
+// was checked on first publication and must match this row as well.
+machine definition_row(
+    text: @[u8],
+    prior: @[ServiceSchema],
+    surface: |wire|::ByteSpan,
+    index: u64
+) -> u64
+    requires index <= prior.length
+    terminates by prior.length - index
+{
+    let outcome: u64 = match {
+        index == prior.length -> index,
+        prior[index].surface.len == surface.len && |wire|::spans_equal_loop(text, prior[index].surface.start, surface.start, surface.len) -> index,
+        _ -> definition_row(text, prior, surface, index + 1)
+    };
+    outcome
+}
+
+machine write_reference(
+    output: @mutable [u8],
+    offset: u64,
+    key: SchemaKey,
+    owner: u64
+) -> |bytes|::WriteResult {
+    let bad: |bytes|::WriteResult = |bytes|::WriteResult { ok: false, next_pos: offset };
+    transition {
+        owner > 4294967295u64 || offset > output.length || output.length - offset < 16 -> bad,
+        _ -> write_fields(output, offset, key, owner as u32)
+    }
+
+    machine write_fields(
+        output: @mutable [u8],
+        offset: u64,
+        key: SchemaKey,
+        owner: u32
+    ) -> |bytes|::WriteResult {
+        let declaration: |bytes|::WriteResult = |bytes|::write_u32(output, offset, key.declaration);
+        let application: |bytes|::WriteResult = |bytes|::write_u32(output, declaration.next_pos, key.application);
+        let tag: |bytes|::WriteResult = |bytes|::write_u32(output, application.next_pos, 0);
+        let row: |bytes|::WriteResult = |bytes|::write_u32(output, tag.next_pos, owner);
+        |bytes|::WriteResult {
+            ok: declaration.ok && application.ok && tag.ok && row.ok,
+            next_pos: row.next_pos
+        }
+    }
+}
+
 machine write_schemas(
     output: @mutable [u8],
     cursor: |bytes|::WriteResult,
@@ -474,20 +523,28 @@ machine write_schemas(
     let outcome: |bytes|::WriteResult = match {
         !cursor.ok || index == rows.length -> cursor,
         _ -> {
-            let wrote: |method|::Written = |schema|::encode_surface(
-                output,
-                cursor.next_pos,
-                text,
-                rows[index].surface,
-                rows[index].application,
-                keys[index].declaration,
-                keys[index].application,
-                names,
-                indices
-            );
-            let next: |bytes|::WriteResult = |bytes|::WriteResult {
-                ok: wrote.status == |codec|::CODEC_OK,
-                next_pos: wrote.offset
+            let owner: u64 = definition_row(text, @rows[..index], rows[index].surface, 0);
+            let next: |bytes|::WriteResult = match {
+                owner == index -> {
+                    let wrote: |method|::Written = |schema|::encode_surface(
+                        output,
+                        cursor.next_pos,
+                        text,
+                        rows[index].surface,
+                        rows[index].application,
+                        keys[index].declaration,
+                        keys[index].application,
+                        names,
+                        indices
+                    );
+                    |bytes|::WriteResult {
+                        ok: wrote.status == |codec|::CODEC_OK,
+                        next_pos: wrote.offset
+                    }
+                },
+                owner >= index || owner >= rows.length || rows[owner].application.len != rows[index].application.len || !|wire|::spans_equal_loop(text, rows[owner].application.start, rows[index].application.start, rows[index].application.len) ->
+                    |bytes|::WriteResult { ok: false, next_pos: cursor.next_pos },
+                _ -> write_reference(output, cursor.next_pos, keys[index], owner)
             };
             write_schemas(output, next, text, rows, keys, names, indices, index + 1)
         }
