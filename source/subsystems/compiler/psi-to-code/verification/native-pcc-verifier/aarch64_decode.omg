@@ -59,6 +59,31 @@ public data Aarch64InsnKind [copy] {
     case SystemOrBarrier;
 }
 
+public data Aarch64TimingStateOp [copy] {
+    case None;
+    case ReadDit(rt: u8);
+    case EnableDitImm1;
+    case ClearDitImm0;
+    case RestoreDit(rt: u8);
+    case SpeculationBarrier;
+}
+
+public machine decode_aarch64_timing_state_op(
+    word: u32
+) -> Aarch64TimingStateOp
+    reaches none
+{
+    let outcome: Aarch64TimingStateOp = match {
+        word == 0xd503_415fu32 -> Aarch64TimingStateOp::EnableDitImm1,
+        word == 0xd503_405fu32 -> Aarch64TimingStateOp::ClearDitImm0,
+        word == 0xd503_30ffu32 -> Aarch64TimingStateOp::SpeculationBarrier,
+        (word & 0xffff_ffe0u32) == 0xd53b_42a0u32 && ((word & 31u32) as u8) <= 30u8 -> Aarch64TimingStateOp::ReadDit { rt: (word & 31u32) as u8 },
+        (word & 0xffff_ffe0u32) == 0xd51b_42a0u32 && ((word & 31u32) as u8) <= 30u8 -> Aarch64TimingStateOp::RestoreDit { rt: (word & 31u32) as u8 },
+        _ -> Aarch64TimingStateOp::None
+    };
+    outcome
+}
+
 public data DecodedAarch64Insn [copy] {
     kind: Aarch64InsnKind;
     gpr_reads: u32;
@@ -553,9 +578,30 @@ machine decode_word_op0_group(
                     rel_branch_target: 0i32
                 }
             },
-        op0 == 10u32 || op0 == 11u32 ->
-            // System / barrier / exception (`svc`, `mrs`, `msr`, `dmb`, `dsb`, `isb`)
-            simple_insn(Aarch64InsnKind::SystemOrBarrier),
+        op0 == 10u32 || op0 == 11u32 -> {
+            // System / barrier / exception (`svc`, `mrs`, `msr`, `dmb`, `dsb`, `isb`, `sb`)
+            let timing_op: Aarch64TimingStateOp = decode_aarch64_timing_state_op(word);
+            let reads: u32 = match timing_op {
+                Aarch64TimingStateOp::RestoreDit { rt } -> xreg_bit(rt),
+                _ -> 0u32
+            };
+            let writes: u32 = match timing_op {
+                Aarch64TimingStateOp::ReadDit { rt } -> xreg_bit(rt),
+                _ -> 0u32
+            };
+            Aarch64DecodeOutcome::Ok {
+                insn: DecodedAarch64Insn {
+                    kind: Aarch64InsnKind::SystemOrBarrier,
+                    gpr_reads: reads,
+                    gpr_writes: writes,
+                    vec_reads: 0u32,
+                    vec_writes: 0u32,
+                    stack_delta: 0i32,
+                    has_rel_branch_target: false,
+                    rel_branch_target: 0i32
+                }
+            }
+        },
         op0 == 4u32 || op0 == 6u32 || op0 == 12u32 || op0 == 14u32 -> {
             // Loads and stores (byte/half/word/double/simd/atomic)
             let is_simd: bool8 = (word & 0x0400_0000u32) != 0u32;

@@ -1,0 +1,792 @@
+// Checked processor timing-tracker model shared across automatic lowering,
+// checked AArch64 DIT assembly, and final emission verification.
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/target/src/timing_state.rs` 1:1.
+
+use data_oblivious.omg as timing;
+use target_profile.omg as profile;
+
+public const MAX_OWNED_INTERVALS: u64 = 16u64;
+public const MAX_LIVE_SAVES: u64 = 32u64;
+public const MAX_CONSUMED_SAVES: u64 = 32u64;
+
+public data TimingFeatureEvidence [copy] {
+    aarch64_dit_available: bool8;
+    aarch64_sb_available: bool8;
+    aarch64_dit_access_admitted: bool8;
+    x86_unconditional_isa_guarantee: bool8;
+    x86_doitm_environment_admitted: bool8;
+}
+
+public machine evidence_empty(
+) -> TimingFeatureEvidence
+    reaches none
+{
+    TimingFeatureEvidence {
+        aarch64_dit_available: false,
+        aarch64_sb_available: false,
+        aarch64_dit_access_admitted: false,
+        x86_unconditional_isa_guarantee: false,
+        x86_doitm_environment_admitted: false
+    }
+}
+
+public machine evidence_aarch64_full(
+) -> TimingFeatureEvidence
+    reaches none
+{
+    TimingFeatureEvidence {
+        aarch64_dit_available: true,
+        aarch64_sb_available: true,
+        aarch64_dit_access_admitted: true,
+        x86_unconditional_isa_guarantee: false,
+        x86_doitm_environment_admitted: false
+    }
+}
+
+public machine evidence_x86_doitm_admitted(
+) -> TimingFeatureEvidence
+    reaches none
+{
+    TimingFeatureEvidence {
+        aarch64_dit_available: false,
+        aarch64_sb_available: false,
+        aarch64_dit_access_admitted: false,
+        x86_unconditional_isa_guarantee: false,
+        x86_doitm_environment_admitted: true
+    }
+}
+
+public machine evidence_intersect(
+    left: TimingFeatureEvidence,
+    right: TimingFeatureEvidence
+) -> TimingFeatureEvidence
+    reaches none
+{
+    TimingFeatureEvidence {
+        aarch64_dit_available: left.aarch64_dit_available && right.aarch64_dit_available,
+        aarch64_sb_available: left.aarch64_sb_available && right.aarch64_sb_available,
+        aarch64_dit_access_admitted: left.aarch64_dit_access_admitted && right.aarch64_dit_access_admitted,
+        x86_unconditional_isa_guarantee: left.x86_unconditional_isa_guarantee && right.x86_unconditional_isa_guarantee,
+        x86_doitm_environment_admitted: left.x86_doitm_environment_admitted && right.x86_doitm_environment_admitted
+    }
+}
+
+public data SaveCarrier [copy] {
+    is_slot: bool8;
+    id: u32;
+}
+
+public machine reg_carrier(
+    reg: u32
+) -> SaveCarrier
+    reaches none
+{
+    SaveCarrier { is_slot: false, id: reg }
+}
+
+public machine slot_carrier(
+    slot: u32
+) -> SaveCarrier
+    reaches none
+{
+    SaveCarrier { is_slot: true, id: slot }
+}
+
+machine carrier_eq(
+    left: SaveCarrier,
+    right: SaveCarrier
+) -> bool8
+    reaches none
+{
+    left.is_slot == right.is_slot && left.id == right.id
+}
+
+public data TimingIntervalEntry [copy] {
+    save_id: u32;
+    synchronized: bool8;
+}
+
+public data LiveSaveBinding [copy] {
+    occupied: bool8;
+    carrier: SaveCarrier;
+    save_id: u32;
+}
+
+public data TimingStateEvent [copy] {
+    case ReadState(dest: SaveCarrier);
+    case EnableFromSave(save_source: SaveCarrier);
+    case Synchronize;
+    case RestoreFromSave(save_source: SaveCarrier);
+    case ClearImmediate;
+    case MoveSave(src: SaveCarrier, dst: SaveCarrier);
+    case OverwriteCarrier(dst: SaveCarrier);
+    case RequireProtectedUse;
+    case Call(preserves_timing_state: bool8);
+    case ParkContinuation;
+    case ResumeOnWorker;
+    case NonTerminalExit;
+    case TerminalExit;
+}
+
+public data TimingStateTracker [copy] {
+    architecture: u8;
+    evidence: TimingFeatureEvidence;
+    inherited_active: bool8;
+    owned_len: u64;
+    owned: [TimingIntervalEntry; 16];
+    live_saves: [LiveSaveBinding; 32];
+    consumed_len: u64;
+    consumed: [u32; 32];
+    next_save_id: u32;
+}
+
+public data TimingStateStepResult [copy] {
+    violation: |timing|::SecretTimingViolationKind;
+    tracker: TimingStateTracker;
+}
+
+machine empty_entry(
+) -> TimingIntervalEntry
+    reaches none
+{
+    TimingIntervalEntry { save_id: 0u32, synchronized: false }
+}
+
+machine empty_binding(
+) -> LiveSaveBinding
+    reaches none
+{
+    LiveSaveBinding {
+        occupied: false,
+        carrier: SaveCarrier { is_slot: false, id: 0u32 },
+        save_id: 0u32
+    }
+}
+
+public machine tracker_new(
+    architecture: u8,
+    evidence: TimingFeatureEvidence,
+    inherited_active: bool8
+) -> TimingStateTracker
+    ensures result.owned_len <= MAX_OWNED_INTERVALS && result.consumed_len <= MAX_CONSUMED_SAVES
+    reaches none
+{
+    let z: TimingIntervalEntry = empty_entry();
+    let b: LiveSaveBinding = empty_binding();
+    TimingStateTracker {
+        architecture: architecture,
+        evidence: evidence,
+        inherited_active: inherited_active,
+        owned_len: 0u64,
+        owned: [z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z],
+        live_saves: [
+            b,
+            b,
+            b,
+            b,
+            b,
+            b,
+            b,
+            b,
+            b,
+            b,
+            b,
+            b,
+            b,
+            b,
+            b,
+            b,
+            b,
+            b,
+            b,
+            b,
+            b,
+            b,
+            b,
+            b,
+            b,
+            b,
+            b,
+            b,
+            b,
+            b,
+            b,
+            b
+        ],
+        consumed_len: 0u64,
+        consumed: [
+            0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32,
+            0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32
+        ],
+        next_save_id: 1u32
+    }
+}
+
+machine find_live_save(
+    tracker: @TimingStateTracker,
+    carrier: SaveCarrier,
+    index: u64
+) -> u32
+    requires index <= MAX_LIVE_SAVES
+    terminates by MAX_LIVE_SAVES - index
+    reaches none
+{
+    let outcome: u32 = match index < MAX_LIVE_SAVES {
+        true -> {
+            let slot: LiveSaveBinding = tracker.live_saves[index];
+            match slot.occupied && carrier_eq(slot.carrier, carrier) {
+                true -> slot.save_id,
+                false -> find_live_save(tracker, carrier, index + 1u64)
+            }
+        },
+        false -> 0u32
+    };
+    outcome
+}
+
+machine has_live_copy_of(
+    tracker: @TimingStateTracker,
+    save_id: u32,
+    index: u64
+) -> bool8
+    requires index <= MAX_LIVE_SAVES
+    terminates by MAX_LIVE_SAVES - index
+    reaches none
+{
+    let outcome: bool8 = match index < MAX_LIVE_SAVES {
+        true -> {
+            let slot: LiveSaveBinding = tracker.live_saves[index];
+            match slot.occupied && slot.save_id == save_id {
+                true -> true,
+                false -> has_live_copy_of(tracker, save_id, index + 1u64)
+            }
+        },
+        false -> false
+    };
+    outcome
+}
+
+machine is_consumed(
+    tracker: @TimingStateTracker,
+    save_id: u32,
+    index: u64
+) -> bool8
+    requires tracker.consumed_len <= MAX_CONSUMED_SAVES && index <= tracker.consumed_len
+    terminates by tracker.consumed_len - index
+    reaches none
+{
+    let outcome: bool8 = match index < tracker.consumed_len {
+        true ->
+            match tracker.consumed[index] == save_id {
+                true -> true,
+                false -> is_consumed(tracker, save_id, index + 1u64)
+            },
+        false -> false
+    };
+    outcome
+}
+
+machine is_active_save(
+    tracker: @TimingStateTracker,
+    save_id: u32,
+    index: u64
+) -> bool8
+    requires tracker.owned_len <= MAX_OWNED_INTERVALS && index <= tracker.owned_len
+    terminates by tracker.owned_len - index
+    reaches none
+{
+    let outcome: bool8 = match index < tracker.owned_len {
+        true ->
+            match tracker.owned[index].save_id == save_id {
+                true -> true,
+                false -> is_active_save(tracker, save_id, index + 1u64)
+            },
+        false -> false
+    };
+    outcome
+}
+
+machine clear_carrier_binding(
+    live_saves: @mutable [LiveSaveBinding; 32],
+    carrier: SaveCarrier,
+    index: u64
+)
+    requires index <= MAX_LIVE_SAVES
+    terminates by MAX_LIVE_SAVES - index
+    reaches none
+{
+    transition index < MAX_LIVE_SAVES {
+        true -> step(live_saves, carrier, index),
+        false -> done()
+    }
+
+    machine step(
+        slots: @mutable [LiveSaveBinding; 32],
+        target: SaveCarrier,
+        i: u64
+    )
+        requires i < MAX_LIVE_SAVES
+        terminates by MAX_LIVE_SAVES - i
+        reaches none
+    {
+        let slot: LiveSaveBinding = slots[i];
+        match slot.occupied && carrier_eq(slot.carrier, target) {
+            true -> {
+                slots[i] = empty_binding();
+            },
+            false -> {}
+        };
+        clear_carrier_binding(slots, target, i + 1u64)
+    }
+
+    machine done()
+        reaches none
+    {
+    }
+}
+
+machine clear_all_live_saves(
+    live_saves: @mutable [LiveSaveBinding; 32],
+    index: u64
+)
+    requires index <= MAX_LIVE_SAVES
+    terminates by MAX_LIVE_SAVES - index
+    reaches none
+{
+    transition index < MAX_LIVE_SAVES {
+        true -> step(live_saves, index),
+        false -> done()
+    }
+
+    machine step(
+        slots: @mutable [LiveSaveBinding; 32],
+        i: u64
+    )
+        requires i < MAX_LIVE_SAVES
+        terminates by MAX_LIVE_SAVES - i
+        reaches none
+    {
+        slots[i] = empty_binding();
+        clear_all_live_saves(slots, i + 1u64)
+    }
+
+    machine done()
+        reaches none
+    {
+    }
+}
+
+machine set_carrier_binding(
+    live_saves: @mutable [LiveSaveBinding; 32],
+    carrier: SaveCarrier,
+    save_id: u32
+) -> bool8
+    reaches none
+{
+    clear_carrier_binding(live_saves, carrier, 0u64);
+    insert_into_free(live_saves, carrier, save_id, 0u64)
+
+    machine insert_into_free(
+        slots: @mutable [LiveSaveBinding; 32],
+        c: SaveCarrier,
+        sid: u32,
+        index: u64
+    ) -> bool8
+        requires index <= MAX_LIVE_SAVES
+        terminates by MAX_LIVE_SAVES - index
+        reaches none
+    {
+        let outcome: bool8 = match index < MAX_LIVE_SAVES {
+            true ->
+                match !slots[index].occupied {
+                    true -> {
+                        slots[index] = LiveSaveBinding { occupied: true, carrier: c, save_id: sid };
+                        true
+                    },
+                    false -> insert_into_free(slots, c, sid, index + 1u64)
+                },
+            false -> false
+        };
+        outcome
+    }
+}
+
+machine mark_all_synchronized(
+    owned: @mutable [TimingIntervalEntry; 16],
+    owned_len: u64,
+    index: u64
+)
+    requires owned_len <= MAX_OWNED_INTERVALS && index <= owned_len
+    terminates by owned_len - index
+    reaches none
+{
+    transition index < owned_len {
+        true -> step(owned, owned_len, index),
+        false -> done()
+    }
+
+    machine step(
+        entries: @mutable [TimingIntervalEntry; 16],
+        len: u64,
+        i: u64
+    )
+        requires len <= MAX_OWNED_INTERVALS && i < len
+        terminates by len - i
+        reaches none
+    {
+        entries[i].synchronized = true;
+        mark_all_synchronized(entries, len, i + 1u64)
+    }
+
+    machine done()
+        reaches none
+    {
+    }
+}
+
+machine require_aarch64_dit(
+    tracker: @TimingStateTracker
+) -> |timing|::SecretTimingViolationKind
+    reaches none
+{
+    let outcome: |timing|::SecretTimingViolationKind = match {
+        tracker.architecture != |profile|::ARCH_AARCH64 -> |timing|::SecretTimingViolationKind::UnsupportedTargetArchitecture,
+        !(tracker.evidence.aarch64_dit_available && tracker.evidence.aarch64_dit_access_admitted) -> |timing|::SecretTimingViolationKind::MissingTimingFeature,
+        _ -> |timing|::SecretTimingViolationKind::None
+    };
+    outcome
+}
+
+machine make_step(
+    violation: |timing|::SecretTimingViolationKind,
+    base: TimingStateTracker,
+    next_owned_len: u64,
+    next_consumed_len: u64
+) -> TimingStateStepResult
+    requires next_owned_len <= MAX_OWNED_INTERVALS && next_consumed_len <= MAX_CONSUMED_SAVES
+    ensures result.tracker.owned_len <= MAX_OWNED_INTERVALS && result.tracker.consumed_len <= MAX_CONSUMED_SAVES
+    reaches none
+{
+    mutable out: TimingStateTracker = base;
+    out.owned_len = next_owned_len;
+    out.consumed_len = next_consumed_len;
+    TimingStateStepResult { violation: violation, tracker: out }
+}
+
+public machine apply_event(
+    initial: TimingStateTracker,
+    event: TimingStateEvent
+) -> TimingStateStepResult
+    requires initial.owned_len <= MAX_OWNED_INTERVALS && initial.consumed_len <= MAX_CONSUMED_SAVES
+    ensures result.tracker.owned_len <= MAX_OWNED_INTERVALS && result.tracker.consumed_len <= MAX_CONSUMED_SAVES
+    reaches none
+{
+    mutable st: TimingStateTracker = initial;
+    let owned_len: u64 = initial.owned_len;
+    let consumed_len: u64 = initial.consumed_len;
+    let outcome: TimingStateStepResult = match event {
+        TimingStateEvent::ReadState { dest } -> {
+            let access: |timing|::SecretTimingViolationKind = require_aarch64_dit(@st);
+            let violation: |timing|::SecretTimingViolationKind = match access in |timing|::SecretTimingViolationKind::None {
+                false -> access,
+                true -> {
+                    let sid: u32 = st.next_save_id;
+                    st.next_save_id = sid +% 1u32;
+                    match set_carrier_binding(@mutable st.live_saves, dest, sid) {
+                        true -> |timing|::SecretTimingViolationKind::None,
+                        false -> |timing|::SecretTimingViolationKind::InvalidTimingRestore
+                    }
+                }
+            };
+            make_step(violation, st, owned_len, consumed_len)
+        },
+        TimingStateEvent::EnableFromSave { save_source } -> {
+            let access: |timing|::SecretTimingViolationKind = require_aarch64_dit(@st);
+            match access in |timing|::SecretTimingViolationKind::None {
+                false -> make_step(access, st, owned_len, consumed_len),
+                true -> {
+                    let sid: u32 = find_live_save(@st, save_source, 0u64);
+                    match {
+                        sid == 0u32 -> make_step(|timing|::SecretTimingViolationKind::InvalidTimingRestore, st, owned_len, consumed_len),
+                        is_consumed(@st, sid, 0u64) || is_active_save(@st, sid, 0u64) ->
+                            make_step(|timing|::SecretTimingViolationKind::InvalidTimingRestore, st, owned_len, consumed_len),
+                        owned_len >= MAX_OWNED_INTERVALS -> make_step(|timing|::SecretTimingViolationKind::InvalidTimingRestore, st, owned_len, consumed_len),
+                        _ -> {
+                            st.owned[owned_len] = TimingIntervalEntry { save_id: sid, synchronized: false };
+                            make_step(|timing|::SecretTimingViolationKind::None, st, owned_len + 1u64, consumed_len)
+                        }
+                    }
+                }
+            }
+        },
+        TimingStateEvent::Synchronize ->
+            match !st.evidence.aarch64_sb_available {
+                true -> make_step(|timing|::SecretTimingViolationKind::MissingTimingFeature, st, owned_len, consumed_len),
+                false -> {
+                    mark_all_synchronized(@mutable st.owned, owned_len, 0u64);
+                    make_step(|timing|::SecretTimingViolationKind::None, st, owned_len, consumed_len)
+                }
+            },
+        TimingStateEvent::RestoreFromSave { save_source } -> {
+            let access: |timing|::SecretTimingViolationKind = require_aarch64_dit(@st);
+            match access in |timing|::SecretTimingViolationKind::None {
+                false -> make_step(access, st, owned_len, consumed_len),
+                true -> {
+                    let sid: u32 = find_live_save(@st, save_source, 0u64);
+                    match {
+                        sid == 0u32 || is_consumed(@st, sid, 0u64) || owned_len == 0u64 ->
+                            make_step(|timing|::SecretTimingViolationKind::InvalidTimingRestore, st, owned_len, consumed_len),
+                        st.owned[owned_len - 1u64].save_id != sid ->
+                            make_step(|timing|::SecretTimingViolationKind::InvalidTimingRestore, st, owned_len, consumed_len),
+                        consumed_len >= MAX_CONSUMED_SAVES -> make_step(|timing|::SecretTimingViolationKind::InvalidTimingRestore, st, owned_len, consumed_len),
+                        _ -> {
+                            st.consumed[consumed_len] = sid;
+                            make_step(|timing|::SecretTimingViolationKind::None, st, owned_len - 1u64, consumed_len + 1u64)
+                        }
+                    }
+                }
+            }
+        },
+        TimingStateEvent::ClearImmediate -> make_step(|timing|::SecretTimingViolationKind::InvalidTimingRestore, st, owned_len, consumed_len),
+        TimingStateEvent::MoveSave { src, dst } -> {
+            let sid: u32 = find_live_save(@st, src, 0u64);
+            let violation: |timing|::SecretTimingViolationKind = match sid == 0u32 {
+                true -> {
+                    clear_carrier_binding(@mutable st.live_saves, dst, 0u64);
+                    |timing|::SecretTimingViolationKind::None
+                },
+                false ->
+                    match set_carrier_binding(@mutable st.live_saves, dst, sid) {
+                        true -> |timing|::SecretTimingViolationKind::None,
+                        false -> |timing|::SecretTimingViolationKind::InvalidTimingRestore
+                    }
+            };
+            make_step(violation, st, owned_len, consumed_len)
+        },
+        TimingStateEvent::OverwriteCarrier { dst } -> {
+            clear_carrier_binding(@mutable st.live_saves, dst, 0u64);
+            make_step(|timing|::SecretTimingViolationKind::None, st, owned_len, consumed_len)
+        },
+        TimingStateEvent::RequireProtectedUse -> {
+            let model: |timing|::DataObliviousTimingModel = |timing|::for_architecture(st.architecture);
+            let violation: |timing|::SecretTimingViolationKind = match model {
+                |timing|::DataObliviousTimingModel::Aarch64Dit ->
+                    match owned_len > 0u64 {
+                        true -> {
+                            let top: TimingIntervalEntry = st.owned[owned_len - 1u64];
+                            match {
+                                !top.synchronized -> |timing|::SecretTimingViolationKind::UnsynchronizedTimingState,
+                                !has_live_copy_of(@st, top.save_id, 0u64) -> |timing|::SecretTimingViolationKind::UnrestoredTimingState,
+                                _ -> |timing|::SecretTimingViolationKind::None
+                            }
+                        },
+                        false ->
+                            match st.inherited_active {
+                                true -> |timing|::SecretTimingViolationKind::None,
+                                false -> |timing|::SecretTimingViolationKind::UnprotectedTimingState
+                            }
+                    },
+                |timing|::DataObliviousTimingModel::X86_64Doit ->
+                    match st.evidence.x86_unconditional_isa_guarantee || st.evidence.x86_doitm_environment_admitted {
+                        true -> |timing|::SecretTimingViolationKind::None,
+                        false -> |timing|::SecretTimingViolationKind::MissingTimingFeature
+                    },
+                |timing|::DataObliviousTimingModel::Unsupported -> |timing|::SecretTimingViolationKind::UnsupportedTargetArchitecture
+            };
+            make_step(violation, st, owned_len, consumed_len)
+        },
+        TimingStateEvent::Call { preserves_timing_state } ->
+            match !preserves_timing_state && owned_len > 0u64 {
+                true -> make_step(|timing|::SecretTimingViolationKind::UnrestoredTimingState, st, owned_len, consumed_len),
+                false -> make_step(|timing|::SecretTimingViolationKind::None, st, owned_len, consumed_len)
+            },
+        TimingStateEvent::ParkContinuation ->
+            match owned_len > 0u64 {
+                true -> make_step(|timing|::SecretTimingViolationKind::UnrestoredTimingState, st, owned_len, consumed_len),
+                false -> make_step(|timing|::SecretTimingViolationKind::None, st, owned_len, consumed_len)
+            },
+        TimingStateEvent::ResumeOnWorker ->
+            match owned_len > 0u64 {
+                true -> make_step(|timing|::SecretTimingViolationKind::UnrestoredTimingState, st, owned_len, consumed_len),
+                false -> {
+                    st.inherited_active = false;
+                    clear_all_live_saves(@mutable st.live_saves, 0u64);
+                    make_step(|timing|::SecretTimingViolationKind::None, st, owned_len, consumed_len)
+                }
+            },
+        TimingStateEvent::NonTerminalExit ->
+            match owned_len > 0u64 {
+                true -> make_step(|timing|::SecretTimingViolationKind::UnrestoredTimingState, st, owned_len, consumed_len),
+                false -> make_step(|timing|::SecretTimingViolationKind::None, st, owned_len, consumed_len)
+            },
+        TimingStateEvent::TerminalExit -> make_step(|timing|::SecretTimingViolationKind::None, st, owned_len, consumed_len)
+    };
+    outcome
+}
+
+public machine join_states(
+    left: TimingStateTracker,
+    right: TimingStateTracker
+) -> TimingStateStepResult
+    requires left.owned_len <= MAX_OWNED_INTERVALS && right.owned_len <= MAX_OWNED_INTERVALS
+    requires left.consumed_len <= MAX_CONSUMED_SAVES && right.consumed_len <= MAX_CONSUMED_SAVES
+    ensures result.tracker.owned_len <= MAX_OWNED_INTERVALS && result.tracker.consumed_len <= MAX_CONSUMED_SAVES
+    reaches none
+{
+    let outcome: TimingStateStepResult = match left.architecture != right.architecture || left.owned_len != right.owned_len {
+        true -> TimingStateStepResult {
+                violation: |timing|::SecretTimingViolationKind::TimingStateJoinMismatch,
+                tracker: left
+            },
+        false -> {
+            mutable joined: TimingStateTracker = tracker_new(
+                left.architecture,
+                evidence_intersect(left.evidence, right.evidence),
+                left.inherited_active && right.inherited_active
+            );
+            joined.next_save_id = match left.next_save_id >= right.next_save_id {
+                true -> left.next_save_id,
+                false -> right.next_save_id
+            };
+            let stack_ok: bool8 = merge_owned(@left, @right, @mutable joined.owned, 0u64);
+            match !stack_ok {
+                true -> TimingStateStepResult {
+                        violation: |timing|::SecretTimingViolationKind::TimingStateJoinMismatch,
+                        tracker: left
+                    },
+                false -> {
+                    joined.owned_len = left.owned_len;
+                    merge_live(@left, @right, @mutable joined.live_saves, 0u64);
+                    let len_after_left: u64 = merge_consumed_from(@left, @mutable joined.consumed, 0u64, 0u64);
+                    let len_after_right: u64 = merge_consumed_from(@right, @mutable joined.consumed, len_after_left, 0u64);
+                    joined.consumed_len = len_after_right;
+                    TimingStateStepResult {
+                        violation: |timing|::SecretTimingViolationKind::None,
+                        tracker: joined
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine merge_owned(
+        l: @TimingStateTracker,
+        r: @TimingStateTracker,
+        out_owned: @mutable [TimingIntervalEntry; 16],
+        index: u64
+    ) -> bool8
+        requires l.owned_len <= MAX_OWNED_INTERVALS && r.owned_len == l.owned_len && index <= l.owned_len
+        terminates by l.owned_len - index
+        reaches none
+    {
+        let ok: bool8 = match index < l.owned_len {
+            true -> {
+                let le: TimingIntervalEntry = l.owned[index];
+                let re: TimingIntervalEntry = r.owned[index];
+                match le.save_id != re.save_id {
+                    true -> false,
+                    false -> {
+                        out_owned[index] = TimingIntervalEntry {
+                            save_id: le.save_id,
+                            synchronized: le.synchronized && re.synchronized
+                        };
+                        merge_owned(l, r, out_owned, index + 1u64)
+                    }
+                }
+            },
+            false -> true
+        };
+        ok
+    }
+
+    machine merge_live(
+        l: @TimingStateTracker,
+        r: @TimingStateTracker,
+        out_live: @mutable [LiveSaveBinding; 32],
+        index: u64
+    )
+        requires index <= MAX_LIVE_SAVES
+        terminates by MAX_LIVE_SAVES - index
+        reaches none
+    {
+        transition index < MAX_LIVE_SAVES {
+            true -> step(l, r, out_live, index),
+            false -> done()
+        }
+
+        machine step(
+            left_ref: @TimingStateTracker,
+            right_ref: @TimingStateTracker,
+            out_slots: @mutable [LiveSaveBinding; 32],
+            i: u64
+        )
+            requires i < MAX_LIVE_SAVES
+            terminates by MAX_LIVE_SAVES - i
+            reaches none
+        {
+            let lb: LiveSaveBinding = left_ref.live_saves[i];
+            match lb.occupied && find_live_save(right_ref, lb.carrier, 0u64) == lb.save_id {
+                true -> {
+                    _ = set_carrier_binding(out_slots, lb.carrier, lb.save_id);
+                },
+                false -> {}
+            };
+            merge_live(left_ref, right_ref, out_slots, i + 1u64)
+        }
+
+        machine done()
+            reaches none
+        {
+        }
+    }
+
+    machine contains_consumed(
+        buf: @[u32; 32],
+        buf_len: u64,
+        save_id: u32,
+        index: u64
+    ) -> bool8
+        requires buf_len <= MAX_CONSUMED_SAVES && index <= buf_len
+        terminates by buf_len - index
+        reaches none
+    {
+        let found: bool8 = match index < buf_len {
+            true ->
+                match buf[index] == save_id {
+                    true -> true,
+                    false -> contains_consumed(buf, buf_len, save_id, index + 1u64)
+                },
+            false -> false
+        };
+        found
+    }
+
+    machine merge_consumed_from(
+        src: @TimingStateTracker,
+        out_consumed: @mutable [u32; 32],
+        out_len: u64,
+        index: u64
+    ) -> u64
+        requires src.consumed_len <= MAX_CONSUMED_SAVES && out_len <= MAX_CONSUMED_SAVES && index <= src.consumed_len
+        ensures result <= MAX_CONSUMED_SAVES
+        terminates by src.consumed_len - index
+        reaches none
+    {
+        let next_len: u64 = match index < src.consumed_len {
+            true -> {
+                let sid: u32 = src.consumed[index];
+                let updated_len: u64 = match !contains_consumed(out_consumed, out_len, sid, 0u64) && out_len < MAX_CONSUMED_SAVES {
+                    true -> {
+                        out_consumed[out_len] = sid;
+                        out_len + 1u64
+                    },
+                    false -> out_len
+                };
+                merge_consumed_from(src, out_consumed, updated_len, index + 1u64)
+            },
+            false -> out_len
+        };
+        next_len
+    }
+}

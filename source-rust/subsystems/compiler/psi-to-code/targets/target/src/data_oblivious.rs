@@ -57,6 +57,12 @@ pub enum SecretTimingViolationKind {
     SecretVariableTimeDivideOrRemainder,
     SecretTrappingOperation,
     UnadmittedSecretInstruction,
+    MissingTimingFeature,
+    UnprotectedTimingState,
+    UnsynchronizedTimingState,
+    UnrestoredTimingState,
+    InvalidTimingRestore,
+    TimingStateJoinMismatch,
 }
 
 impl SecretTimingViolationKind {
@@ -78,6 +84,24 @@ impl SecretTimingViolationKind {
             Self::SecretTrappingOperation => "trapping operation on secret operands is forbidden",
             Self::UnadmittedSecretInstruction => {
                 "instruction is not admitted for secret operands under the target DIT/DOIT timing model"
+            }
+            Self::MissingTimingFeature => {
+                "required processor timing-state feature or environment evidence is disabled, unguarded, or unavailable"
+            }
+            Self::UnprotectedTimingState => {
+                "secret-dependent operation lacks active processor timing protection on every incoming path"
+            }
+            Self::UnsynchronizedTimingState => {
+                "processor timing state was enabled without completing target-required synchronization before secret use"
+            }
+            Self::UnrestoredTimingState => {
+                "owned processor timing-state obligation was not restored before exit, opaque call, or park"
+            }
+            Self::InvalidTimingRestore => {
+                "processor timing-state restoration violated save provenance, LIFO ownership, or attempted an unsafe clear"
+            }
+            Self::TimingStateJoinMismatch => {
+                "control-flow join merges incompatible owned processor timing-state obligation stacks"
             }
         }
     }

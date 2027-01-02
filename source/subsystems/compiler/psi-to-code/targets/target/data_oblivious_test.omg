@@ -1,5 +1,6 @@
 use data_oblivious.omg as timing;
 use target_profile.omg as profile;
+use timing_state.omg as tstate;
 
 public trait TimingTests {
     machine run()
@@ -49,4 +50,87 @@ public machine test_secret_target_twins()
     unsupported(|profile|::ARCH_RISCV64);
     unsupported(|profile|::ARCH_ALPHA);
     unsupported(|profile|::ARCH_INVALID);
+}
+
+public machine test_timing_state_lifo_provenance_and_joins()
+    satisfies TimingTests::run
+    crashes? Trap
+{
+    let x9: |tstate|::SaveCarrier = |tstate|::reg_carrier(9u32);
+    let x10: |tstate|::SaveCarrier = |tstate|::reg_carrier(10u32);
+    let x11: |tstate|::SaveCarrier = |tstate|::reg_carrier(11u32);
+    let slot0: |tstate|::SaveCarrier = |tstate|::slot_carrier(0u32);
+
+    // 1. Canonical save -> enable -> sync -> protected use -> restore -> exit
+    let s0: |tstate|::TimingStateTracker = |tstate|::tracker_new(|profile|::ARCH_AARCH64, |tstate|::evidence_aarch64_full(), false);
+    let r1: |tstate|::TimingStateStepResult = |tstate|::apply_event(s0, |tstate|::TimingStateEvent::ReadState { dest: x9 });
+    check(r1.violation in |timing|::SecretTimingViolationKind::None);
+    let r_unprot: |tstate|::TimingStateStepResult = |tstate|::apply_event(r1.tracker, |tstate|::TimingStateEvent::RequireProtectedUse);
+    check(r_unprot.violation in |timing|::SecretTimingViolationKind::UnprotectedTimingState);
+    let r2: |tstate|::TimingStateStepResult = |tstate|::apply_event(r1.tracker, |tstate|::TimingStateEvent::EnableFromSave { save_source: x9 });
+    check(r2.violation in |timing|::SecretTimingViolationKind::None);
+    let r_unsync: |tstate|::TimingStateStepResult = |tstate|::apply_event(r2.tracker, |tstate|::TimingStateEvent::RequireProtectedUse);
+    check(r_unsync.violation in |timing|::SecretTimingViolationKind::UnsynchronizedTimingState);
+    let r3: |tstate|::TimingStateStepResult = |tstate|::apply_event(r2.tracker, |tstate|::TimingStateEvent::Synchronize);
+    check(r3.violation in |timing|::SecretTimingViolationKind::None);
+    let r4: |tstate|::TimingStateStepResult = |tstate|::apply_event(r3.tracker, |tstate|::TimingStateEvent::RequireProtectedUse);
+    check(r4.violation in |timing|::SecretTimingViolationKind::None);
+    let r_exit_open: |tstate|::TimingStateStepResult = |tstate|::apply_event(r4.tracker, |tstate|::TimingStateEvent::NonTerminalExit);
+    check(r_exit_open.violation in |timing|::SecretTimingViolationKind::UnrestoredTimingState);
+    let r_clear: |tstate|::TimingStateStepResult = |tstate|::apply_event(r4.tracker, |tstate|::TimingStateEvent::ClearImmediate);
+    check(r_clear.violation in |timing|::SecretTimingViolationKind::InvalidTimingRestore);
+    let r5: |tstate|::TimingStateStepResult = |tstate|::apply_event(r4.tracker, |tstate|::TimingStateEvent::RestoreFromSave { save_source: x9 });
+    check(r5.violation in |timing|::SecretTimingViolationKind::None);
+    let r6: |tstate|::TimingStateStepResult = |tstate|::apply_event(r5.tracker, |tstate|::TimingStateEvent::NonTerminalExit);
+    check(r6.violation in |timing|::SecretTimingViolationKind::None);
+
+    // 2. Moves & spills preserve provenance without multiplying restoration rights
+    let m1: |tstate|::TimingStateStepResult = |tstate|::apply_event(s0, |tstate|::TimingStateEvent::ReadState { dest: x9 });
+    let m2: |tstate|::TimingStateStepResult = |tstate|::apply_event(m1.tracker, |tstate|::TimingStateEvent::MoveSave { src: x9, dst: slot0 });
+    let m3: |tstate|::TimingStateStepResult = |tstate|::apply_event(m2.tracker, |tstate|::TimingStateEvent::OverwriteCarrier { dst: x9 });
+    let m4: |tstate|::TimingStateStepResult = |tstate|::apply_event(m3.tracker, |tstate|::TimingStateEvent::EnableFromSave { save_source: slot0 });
+    check(m4.violation in |timing|::SecretTimingViolationKind::None);
+    let m5: |tstate|::TimingStateStepResult = |tstate|::apply_event(m4.tracker, |tstate|::TimingStateEvent::Synchronize);
+    let m6: |tstate|::TimingStateStepResult = |tstate|::apply_event(m5.tracker, |tstate|::TimingStateEvent::MoveSave { src: slot0, dst: x10 });
+    let m7: |tstate|::TimingStateStepResult = |tstate|::apply_event(m6.tracker, |tstate|::TimingStateEvent::MoveSave { src: slot0, dst: x11 });
+    let m8: |tstate|::TimingStateStepResult = |tstate|::apply_event(m7.tracker, |tstate|::TimingStateEvent::RestoreFromSave { save_source: x10 });
+    check(m8.violation in |timing|::SecretTimingViolationKind::None);
+    let m_reuse: |tstate|::TimingStateStepResult = |tstate|::apply_event(m8.tracker, |tstate|::TimingStateEvent::EnableFromSave { save_source: x11 });
+    check(m_reuse.violation in |timing|::SecretTimingViolationKind::InvalidTimingRestore);
+
+    // 3. Independent Dit / Sb feature evidence and x86 DOITM evidence
+    let dit_only: |tstate|::TimingFeatureEvidence = |tstate|::TimingFeatureEvidence {
+        aarch64_dit_available: true,
+        aarch64_sb_available: false,
+        aarch64_dit_access_admitted: true,
+        x86_unconditional_isa_guarantee: false,
+        x86_doitm_environment_admitted: false
+    };
+    let d0: |tstate|::TimingStateTracker = |tstate|::tracker_new(|profile|::ARCH_AARCH64, dit_only, false);
+    let d1: |tstate|::TimingStateStepResult = |tstate|::apply_event(d0, |tstate|::TimingStateEvent::ReadState { dest: x9 });
+    let d2: |tstate|::TimingStateStepResult = |tstate|::apply_event(d1.tracker, |tstate|::TimingStateEvent::EnableFromSave { save_source: x9 });
+    let d3: |tstate|::TimingStateStepResult = |tstate|::apply_event(d2.tracker, |tstate|::TimingStateEvent::Synchronize);
+    check(d3.violation in |timing|::SecretTimingViolationKind::MissingTimingFeature);
+
+    let x0: |tstate|::TimingStateTracker = |tstate|::tracker_new(|profile|::ARCH_X86_64, |tstate|::evidence_empty(), false);
+    let x_miss: |tstate|::TimingStateStepResult = |tstate|::apply_event(x0, |tstate|::TimingStateEvent::RequireProtectedUse);
+    check(x_miss.violation in |timing|::SecretTimingViolationKind::MissingTimingFeature);
+    let x1: |tstate|::TimingStateTracker = |tstate|::tracker_new(|profile|::ARCH_X86_64, |tstate|::evidence_x86_doitm_admitted(), false);
+    let x_ok: |tstate|::TimingStateStepResult = |tstate|::apply_event(x1, |tstate|::TimingStateEvent::RequireProtectedUse);
+    check(x_ok.violation in |timing|::SecretTimingViolationKind::None);
+
+    // 4. Park / resume clears previous worker saves; joins intersect sync & reject depth mismatch
+    let p_bad: |tstate|::TimingStateStepResult = |tstate|::apply_event(r4.tracker, |tstate|::TimingStateEvent::ParkContinuation);
+    check(p_bad.violation in |timing|::SecretTimingViolationKind::UnrestoredTimingState);
+    let p_ok: |tstate|::TimingStateStepResult = |tstate|::apply_event(r5.tracker, |tstate|::TimingStateEvent::ParkContinuation);
+    check(p_ok.violation in |timing|::SecretTimingViolationKind::None);
+    let res: |tstate|::TimingStateStepResult = |tstate|::apply_event(p_ok.tracker, |tstate|::TimingStateEvent::ResumeOnWorker);
+    check(res.violation in |timing|::SecretTimingViolationKind::None);
+
+    let j_sync: |tstate|::TimingStateStepResult = |tstate|::join_states(r3.tracker, r2.tracker);
+    check(j_sync.violation in |timing|::SecretTimingViolationKind::None);
+    let j_use: |tstate|::TimingStateStepResult = |tstate|::apply_event(j_sync.tracker, |tstate|::TimingStateEvent::RequireProtectedUse);
+    check(j_use.violation in |timing|::SecretTimingViolationKind::UnsynchronizedTimingState);
+    let j_bad: |tstate|::TimingStateStepResult = |tstate|::join_states(r3.tracker, r5.tracker);
+    check(j_bad.violation in |timing|::SecretTimingViolationKind::TimingStateJoinMismatch);
 }
