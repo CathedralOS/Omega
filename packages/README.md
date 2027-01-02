@@ -10,6 +10,7 @@ the toolchain's [bundled catalog](../source/library/packages.tsv).
 | [collections](collections/README.md) | `{collections}/dense.omg`, `{collections}/growing.omg`, `{collections}/interner.omg` | [Intern byte keys and replay IDs](../tests/fixtures/collections/run/interner/replay.omg) |
 | [cryptography](cryptography/README.md) | `{cryptography}/ed25519.omg`, `sha512.omg`, `sha3.omg`, `ml_dsa.omg`, `ml_kem.omg` | [Check published test vectors](../source-rust/application/tests/fixtures/library/run/pqc_vectors/main.omg) |
 | [base64](base64) | `{base64}/base64.omg` | [Encode test vectors](../source-rust/application/tests/fixtures/library/run/crypto_vectors/main.omg) |
+| [wav](wav/README.md) | `{wav}/playback.omg` | [Play a PCM WAV](../samples/programs/audio/sine_tone/main.omg) |
 | [scientific](scientific) | `{scientific}/complex.omg`, `{scientific}/linear_algebra.omg` | [Compute phasor power](../samples/programs/scientific/w100/nf03_complex_carrier_ops/phasor_power/main.omg) |
 | [task_scheduler](task-scheduler) | `{task_scheduler}/task_scheduler.omg` | [Select the fixed runtime and lifecycle providers](../samples/spec/build/task_runtime_start/valid/build.omg) |
 

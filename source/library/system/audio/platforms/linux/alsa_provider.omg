@@ -1,6 +1,5 @@
-use audio/playback.omg as audio;
+use {omega}/language/core/collections/slice.omg;
 use audio/pcm.omg;
-use {omega}/language/core/collections/byte_observation.omg as bytes;
 use audio/audio.omg as output;
 use audio/platforms/linux/alsa.omg as device_api;
 
@@ -62,6 +61,53 @@ PcmOutput satisfies |pcm|::NativeOutput {
     {
         let frames: u64 = source.length / (channels_count as u64);
         blocks? |device_api|::Alsa::write(handle, address_of(@source[0]) as u64, frames)
+    }
+
+    machine write_bytes(
+        handle: u64,
+        completion: u64,
+        frame_bytes: u32,
+        source: @[u8]
+    ) -> i64
+        blocks?
+        reaches |output|::AudioOutput
+        requires source.length > 0 && frame_bytes > 0 && frame_bytes <= 4
+    {
+        // A bounded array borrow works in both native and serial Psi calls.
+        let stride: u64 = frame_bytes as u64;
+        let count: u64 = match source.length > 4096 {
+            true -> 4096,
+            false -> source.length
+        };
+        mutable block: [u8; 4096];
+        let frames: u64 = count / stride;
+        let outcome: i64 = match count % stride == 0 && frames > 0 && frames <= 4096 && |slice|::copy_bytes_range(source, @mutable block[..], 0, 0, count) {
+            true -> blocks? submit(handle, @block, frames, 4),
+            false -> -22
+        };
+        outcome
+
+        machine submit(
+            device: u64,
+            block: @[u8; 4096],
+            frames: u64,
+            retries: u64
+        ) -> i64
+            requires frames <= 4096
+            blocks?
+            terminates by retries
+            reaches |output|::AudioOutput
+        {
+            let written: i64 = blocks? |device_api|::Alsa::write_chunk(device, block, frames);
+            let recovered: i32 = match written < 0 && written >= -2147483647 && retries > 0 {
+                true -> blocks? |device_api|::Alsa::recover(device, written as i32, 1),
+                false -> -1
+            };
+            transition {
+                recovered == 0 && retries > 0 -> blocks? submit(device, block, frames, retries - 1),
+                _ -> written
+            }
+        }
     }
 
     machine drain(
@@ -149,267 +195,3 @@ PcmInput satisfies |pcm|::NativeInput {
 // Complete WAV playback must also work in serial Psi through the isolated
 // native-provider worker, which marshals borrowed array arguments rather than
 // raw guest addresses.
-Playback satisfies |audio|::AudioPlayback {
-    machine play(
-        image: @[u8]
-    ) -> i32
-        blocks?
-        terminates?
-        reaches |output|::AudioOutput
-    {
-        let outcome: i32 = match image.length > 44 && image.length <= 2147483647 && |audio|::valid_wave(image) {
-            true -> {
-                let format: |pcm|::Format = |pcm|::Format {
-                    rate: |bytes|::load_u32_le(image, 24),
-                    channels: image[22] as u32,
-                    latency_us: 100000
-                };
-                let alignment: u64 = image[32] as u64;
-                match alignment > 0 && alignment <= 4 {
-                    true -> blocks? play_wave_alsa(image, format, alignment),
-                    false -> -1
-                }
-            },
-            false -> -1
-        };
-        outcome
-    }
-}
-
-machine play_wave_alsa(
-    image: @[u8],
-    format: |pcm|::Format,
-    alignment: u64
-) -> i32
-    requires image.length > 44 && image.length <= 2147483647 && alignment > 0 && alignment <= 4
-    blocks?
-    terminates?
-    reaches |output|::AudioOutput
-{
-    let name: [u8; 8] = device_name(|pcm|::Device::Default);
-    mutable handle: u64;
-    mutable chunk: [u8; 4096];
-    let outcome: i32 = match |pcm|::valid(format) && name[7] == 0 {
-        true -> {
-            let opened: i32 = blocks? |device_api|::Alsa::open(@mutable handle, @name, 0, 0);
-            match opened >= 0 {
-                true -> {
-                    let encoding: i32 = match image[34] == 8 {
-                        true -> 1,
-                        false -> 2
-                    };
-                    let configured: i32 = blocks? |device_api|::Alsa::configure(handle, encoding, 3, format.channels, format.rate, 1, format.latency_us);
-                    match configured >= 0 {
-                        true -> {
-                            let status: i32 = blocks? write_wave_chunks(handle, @mutable chunk, image, 44, alignment);
-                            let closed: i32 = blocks? |device_api|::Alsa::close(handle);
-                            match status == 0 {
-                                true -> closed,
-                                false -> status
-                            }
-                        },
-                        false -> {
-                            _ = blocks? |device_api|::Alsa::close(handle);
-                            configured
-                        }
-                    }
-                },
-                false -> opened
-            }
-        },
-        false -> -22
-    };
-    outcome
-}
-
-machine copy_wave_chunk(
-    destination: @mutable [u8; 4096],
-    image: @[u8],
-    source_offset: u64,
-    byte_count: u64,
-    position: u64
-)
-    requires byte_count <= 4096 && source_offset <= image.length && byte_count <= image.length - source_offset && position <= byte_count
-    terminates by byte_count - position
-    reaches none
-{
-    transition position < byte_count {
-        true -> copy_wave_byte(destination, image, source_offset, byte_count, position),
-        false -> copy_wave_done()
-    }
-
-    machine copy_wave_done()
-        reaches none
-    {
-    }
-
-    machine copy_wave_byte(
-        destination: @mutable [u8; 4096],
-        image: @[u8],
-        source_offset: u64,
-        byte_count: u64,
-        position: u64
-    )
-        requires byte_count <= 4096 && source_offset <= image.length && byte_count <= image.length - source_offset && position < byte_count
-        terminates by byte_count - position
-        reaches none
-    {
-        destination[position] = image[source_offset + position];
-        transition {
-            _ -> copy_wave_chunk(destination, image, source_offset, byte_count, position + 1)
-        }
-    }
-}
-
-machine write_wave_chunks(
-    handle: u64,
-    chunk: @mutable [u8; 4096],
-    image: @[u8],
-    offset: u64,
-    alignment: u64
-) -> i32
-    requires offset <= image.length && image.length <= 2147483647 && alignment > 0 && alignment <= 4
-    blocks?
-    terminates?
-    reaches |output|::AudioOutput
-{
-    transition offset < image.length {
-        true -> blocks? write_next_chunk(handle, chunk, image, offset, alignment),
-        false -> blocks? |device_api|::Alsa::drain(handle)
-    }
-
-    machine write_next_chunk(
-        handle: u64,
-        chunk: @mutable [u8; 4096],
-        image: @[u8],
-        offset: u64,
-        alignment: u64
-    ) -> i32
-        requires offset < image.length && image.length <= 2147483647 && alignment > 0 && alignment <= 4
-        blocks?
-        terminates?
-        reaches |output|::AudioOutput
-    {
-        let remaining_bytes: u64 = image.length - offset;
-        let remaining_frames: u64 = remaining_bytes / alignment;
-        let max_chunk_frames: u64 = 4096 / alignment;
-        let chunk_frames: u64 = match remaining_frames <= max_chunk_frames {
-            true -> remaining_frames,
-            false -> max_chunk_frames
-        };
-        let chunk_bytes: u64 = chunk_frames * alignment;
-        transition chunk_frames > 0 && chunk_frames <= 4096 && chunk_bytes <= 4096 && chunk_bytes <= remaining_bytes {
-            true -> blocks? submit_chunk(handle, chunk, image, offset, alignment, chunk_frames, chunk_bytes),
-            false -> blocks? |device_api|::Alsa::drain(handle)
-        }
-    }
-
-    machine submit_chunk(
-        handle: u64,
-        chunk: @mutable [u8; 4096],
-        image: @[u8],
-        offset: u64,
-        alignment: u64,
-        chunk_frames: u64,
-        chunk_bytes: u64
-    ) -> i32
-        requires offset < image.length && image.length <= 2147483647 && alignment > 0 && alignment <= 4
-        requires chunk_frames > 0 && chunk_frames <= 4096 && chunk_bytes <= 4096 && chunk_bytes <= image.length - offset
-        blocks?
-        terminates?
-        reaches |output|::AudioOutput
-    {
-        copy_wave_chunk(chunk, image, offset, chunk_bytes, 0);
-        transition {
-            _ -> blocks? write_chunk_with_recovery(handle, chunk, image, offset, alignment, chunk_frames, 4)
-        }
-    }
-
-    machine write_chunk_with_recovery(
-        handle: u64,
-        chunk: @mutable [u8; 4096],
-        image: @[u8],
-        offset: u64,
-        alignment: u64,
-        chunk_frames: u64,
-        retries_remaining: u64
-    ) -> i32
-        requires offset < image.length && image.length <= 2147483647 && alignment > 0 && alignment <= 4
-        requires chunk_frames > 0 && chunk_frames <= 4096
-        blocks?
-        terminates?
-        reaches |output|::AudioOutput
-    {
-        let written: i64 = blocks? |device_api|::Alsa::write_chunk(handle, chunk, chunk_frames);
-        transition written > 0 && written <= (chunk_frames as i64) {
-            true -> blocks? advance_chunk(handle, chunk, image, offset, alignment, written),
-            false -> blocks? recover_chunk(handle, chunk, image, offset, alignment, chunk_frames, retries_remaining, written)
-        }
-    }
-
-    machine recover_chunk(
-        handle: u64,
-        chunk: @mutable [u8; 4096],
-        image: @[u8],
-        offset: u64,
-        alignment: u64,
-        chunk_frames: u64,
-        retries_remaining: u64,
-        written: i64
-    ) -> i32
-        requires offset < image.length && image.length <= 2147483647 && alignment > 0 && alignment <= 4
-        requires chunk_frames > 0 && chunk_frames <= 4096
-        blocks?
-        terminates?
-        reaches |output|::AudioOutput
-    {
-        transition written < 0 && written >= -2147483647 && retries_remaining > 0 {
-            true -> blocks? attempt_recover(handle, chunk, image, offset, alignment, chunk_frames, retries_remaining - 1, written as i32),
-            false -> -1
-        }
-    }
-
-    machine attempt_recover(
-        handle: u64,
-        chunk: @mutable [u8; 4096],
-        image: @[u8],
-        offset: u64,
-        alignment: u64,
-        chunk_frames: u64,
-        retries_remaining: u64,
-        error_code: i32
-    ) -> i32
-        requires offset < image.length && image.length <= 2147483647 && alignment > 0 && alignment <= 4
-        requires chunk_frames > 0 && chunk_frames <= 4096
-        blocks?
-        terminates?
-        reaches |output|::AudioOutput
-    {
-        let recovered: i32 = blocks? |device_api|::Alsa::recover(handle, error_code, 1);
-        transition recovered == 0 {
-            true -> blocks? write_chunk_with_recovery(handle, chunk, image, offset, alignment, chunk_frames, retries_remaining),
-            false -> recovered
-        }
-    }
-
-    machine advance_chunk(
-        handle: u64,
-        chunk: @mutable [u8; 4096],
-        image: @[u8],
-        offset: u64,
-        alignment: u64,
-        written: i64
-    ) -> i32
-        requires offset < image.length && image.length <= 2147483647 && alignment > 0 && alignment <= 4
-        requires written > 0 && written <= 4096
-        blocks?
-        terminates?
-        reaches |output|::AudioOutput
-    {
-        let advanced_bytes: u64 = (written as u64) * alignment;
-        transition advanced_bytes > 0 && advanced_bytes <= image.length - offset {
-            true -> blocks? write_wave_chunks(handle, chunk, image, offset + advanced_bytes, alignment),
-            false -> -1
-        }
-    }
-}

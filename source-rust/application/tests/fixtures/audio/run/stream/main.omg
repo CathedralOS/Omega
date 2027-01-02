@@ -44,6 +44,26 @@ machine play(format: |pcm|::Format, device: |pcm|::Device) -> bool8
     outcome
 }
 
+machine play_bytes(format: |pcm|::Format) -> bool8
+    blocks?
+    reaches |sound|::AudioOutput {
+    mutable bytes: [u8; 128];
+    mutable signed: [i16; 2];
+    let outcome: bool8 = match blocks? |pcm|::open_encoded_output(|pcm|::Device::Null, format, |pcm|::Encoding::Unsigned8) {
+        |pcm|::OutputResult::Ok { stream } -> {
+            mutable sink: |pcm|::Output = move stream;
+            let odd: i64 = blocks? |pcm|::write_bytes(@mutable sink, @bytes[0..3]);
+            let wrong: i64 = blocks? |pcm|::write(@mutable sink, @signed[..]);
+            let written: i64 = blocks? |pcm|::write_bytes(@mutable sink, @bytes[..]);
+            let drained: i32 = blocks? |pcm|::drain(@mutable sink);
+            let closed: i32 = blocks? |pcm|::close_output(sink);
+            odd < 0 && wrong < 0 && written == 64 && drained == 0 && closed == 0
+        },
+        _ -> false
+    };
+    outcome
+}
+
 machine record(format: |pcm|::Format) -> bool8
     blocks?
     reaches |sound|::AudioInput {
@@ -66,8 +86,9 @@ public machine main()
     reaches |sound|::AudioInput + |sound|::AudioOutput + |exit|::ProcessExit {
     let format: |pcm|::Format = |pcm|::Format { channels: 2, rate: 48000, latency_us: 30000 };
     let played: bool8 = blocks? play(format, |pcm|::Device::Null);
+    let encoded: bool8 = blocks? play_bytes(format);
     let captured: bool8 = blocks? record(format);
-    transition played && captured {
+    transition played && encoded && captured {
         true -> |exit|::ProcessExit::exit_process(0),
         false -> |exit|::ProcessExit::exit_process(1)
     }

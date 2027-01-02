@@ -3,7 +3,12 @@ use {omega}/language/core/memory/access.omg;
 use {omega}/language/core/memory/layout.omg;
 use {omega}/language/core/types/reflect.omg;
 
-// Signed 16-bit little-endian PCM. Each frame has one sample per channel.
+// Each interleaved PCM frame has one sample per channel.
+public data Encoding [copy] {
+    case Unsigned8;
+    case Signed16LE;
+}
+
 public data Format [copy] {
     channels: u32;
     rate: u32;
@@ -22,6 +27,7 @@ public data Device [copy] {
 }
 
 public data OutputState {
+    frame_bytes: u32;
     handle: u64;
     channels: u32;
     completion: u64;
@@ -34,9 +40,18 @@ OutputAccess satisfies |layout|::AccessPolicy {
     ) -> |layout|::AccessPlan
         reaches none
     {
-        mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Only { routes: [|reflect|::callable(open_output)] });
+        mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Only { routes: [|reflect|::callable(open_encoded_output)] });
         |access|::allow_writers(@mutable plan, schema, []);
-        |access|::allow_readers(@mutable plan, schema, [|reflect|::callable(write), |reflect|::callable(close_output), |reflect|::callable(drain)]);
+        |access|::allow_readers(
+            @mutable plan,
+            schema,
+            [
+                |reflect|::callable(write),
+                |reflect|::callable(write_bytes),
+                |reflect|::callable(close_output),
+                |reflect|::callable(drain)
+            ]
+        );
         plan
     }
 }
@@ -71,6 +86,16 @@ boundary trait NativeOutput {
         reaches |sound|::AudioOutput
         requires source.length > 0 && channels_count > 0 && channels_count <= 2;
 
+    machine write_bytes(
+        handle: u64,
+        completion: u64,
+        frame_bytes: u32,
+        source: @[u8]
+    ) -> i64
+        blocks?
+        reaches |sound|::AudioOutput
+        requires source.length > 0 && frame_bytes > 0 && frame_bytes <= 4;
+
     machine drain(
         handle: u64,
         completion: u64,
@@ -95,11 +120,32 @@ public machine open_output(
     blocks?
     reaches |sound|::AudioOutput
 {
-    let outcome: OutputResult = match blocks? NativeOutput::open(device, format, false) {
+    blocks? open_encoded_output(device, format, Encoding::Signed16LE)
+}
+
+public machine open_encoded_output(
+    device: Device,
+    format: Format,
+    encoding: Encoding
+) -> OutputResult
+    blocks?
+    reaches |sound|::AudioOutput
+{
+    let unsigned8: bool8 = match encoding {
+        Encoding::Unsigned8 -> true,
+        Encoding::Signed16LE -> false
+    };
+    let stride: u32 = match {
+        !valid(format) || format.channels > 2 -> 0,
+        unsigned8 -> format.channels,
+        _ -> format.channels * 2
+    };
+    let outcome: OutputResult = match blocks? NativeOutput::open(device, format, unsigned8) {
         Opened::Ok { handle, completion } ->
             OutputResult::Ok {
                 stream: Output {
                     state: OutputState {
+                        frame_bytes: stride,
                         handle: handle,
                         completion: completion,
                         channels: format.channels
@@ -121,8 +167,27 @@ public machine write(
     let channels: u32 = stream.state.channels;
     let outcome: i64 = match {
         source.length == 0 -> 0,
-        channels > 0 && channels <= 2 && source.length > 0 && source.length % (channels as u64) == 0 ->
+        channels > 0 && channels <= 2 && stream.state.frame_bytes == channels * 2 && source.length > 0 && source.length % (channels as u64) == 0 ->
             blocks? NativeOutput::write(stream.state.handle, stream.state.completion, channels, source),
+        _ -> -22
+    };
+    outcome
+}
+
+// The byte layout must match the encoding selected at open. The result
+// counts frames, including when a provider accepts only a prefix.
+public machine write_bytes(
+    stream: @mutable Output,
+    source: @[u8]
+) -> i64
+    blocks?
+    reaches |sound|::AudioOutput
+{
+    let stride: u32 = stream.state.frame_bytes;
+    let outcome: i64 = match {
+        source.length == 0 -> 0,
+        stride > 0 && stride <= 4 && source.length > 0 && source.length % (stride as u64) == 0 ->
+            blocks? NativeOutput::write_bytes(stream.state.handle, stream.state.completion, stride, source),
         _ -> -22
     };
     outcome

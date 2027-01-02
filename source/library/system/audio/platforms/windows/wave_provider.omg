@@ -1,7 +1,5 @@
 use audio/platforms/windows/wave.omg as device_api;
-use audio/playback.omg as audio;
 use audio/pcm.omg;
-use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {omega}/language/core/collections/slice.omg;
 use audio/audio.omg as sound;
 
@@ -112,90 +110,6 @@ machine write_block(
     outcome
 }
 
-Playback satisfies |audio|::AudioPlayback {
-    machine play(
-        image: @[u8]
-    ) -> i32
-        blocks?
-        terminates?
-        reaches |sound|::AudioOutput
-    {
-        let outcome: i32 = match image.length > 44 && image.length <= 2147483647 && |audio|::valid_wave(image) {
-            true -> {
-                let format: |pcm|::Format = |pcm|::Format {
-                    rate: |bytes|::load_u32_le(image, 24),
-                    channels: image[22] as u32,
-                    latency_us: 100000
-                };
-                let alignment: u64 = image[32] as u64;
-                match alignment > 0 && alignment <= 4 && (image.length - 44) / alignment <= 1073741823 {
-                    true -> blocks? play_valid(image, format, alignment),
-                    false -> -1
-                }
-            },
-            false -> -1
-        };
-        outcome
-    }
-}
-
-machine play_valid(
-    image: @[u8],
-    format: |pcm|::Format,
-    alignment: u64
-) -> i32
-    requires image.length > 44 && image.length <= 2147483647 && alignment > 0 && alignment <= 4
-    blocks?
-    terminates?
-    reaches |sound|::AudioOutput
-{
-    let outcome: i32 = match blocks? |pcm|::NativeOutput::open(|pcm|::Device::Default, format, image[34] == 8) {
-        |pcm|::Opened::Error { status } -> status,
-        |pcm|::Opened::Ok { handle, completion } -> {
-            let status: i32 = blocks? write_frames(handle, completion, format.channels, image, 44, alignment);
-            let closed: i32 = blocks? |pcm|::NativeOutput::close(handle, completion, format.channels);
-            match status == 0 {
-                true -> closed,
-                false -> status
-            }
-        }
-    };
-    outcome
-}
-
-machine write_frames(
-    handle: u64,
-    completion: u64,
-    channels: u32,
-    image: @[u8],
-    offset: u64,
-    alignment: u64
-) -> i32
-    requires offset <= image.length && image.length <= 2147483647 && alignment > 0 && alignment <= 4
-    blocks?
-    terminates by image.length - offset
-    reaches |sound|::AudioOutput
-{
-    let remaining: u64 = image.length - offset;
-    let count: u64 = match remaining > 4096 {
-        true -> 4096,
-        false -> remaining
-    };
-    let written: i64 = match count > 0 && count <= remaining {
-        true -> blocks? write_block(handle, completion, alignment, @image[offset..offset + count]),
-        false -> 0
-    };
-    let advanced: u64 = match written > 0 && written <= 4096 {
-        true -> (written as u64) * alignment,
-        false -> 0
-    };
-    transition {
-        offset == image.length -> blocks? |pcm|::NativeOutput::drain(handle, completion, channels),
-        advanced > 0 && advanced <= count && advanced <= remaining -> blocks? write_frames(handle, completion, channels, image, offset + advanced, alignment),
-        _ -> -1
-    }
-}
-
 PcmOutput satisfies |pcm|::NativeOutput {
     machine open(
         device: |pcm|::Device,
@@ -250,6 +164,24 @@ PcmOutput satisfies |pcm|::NativeOutput {
             source.length % channels != 0 || source.length / channels > 1073741823 -> -22,
             source.length > 2048 -> blocks? write_block(handle, completion, stride, @source[0..2048] as @[u8]),
             _ -> blocks? write_block(handle, completion, stride, source as @[u8])
+        }
+    }
+
+    machine write_bytes(
+        handle: u64,
+        completion: u64,
+        frame_bytes: u32,
+        source: @[u8]
+    ) -> i64
+        blocks?
+        reaches |sound|::AudioOutput
+        requires source.length > 0 && frame_bytes > 0 && frame_bytes <= 4
+    {
+        let stride: u64 = frame_bytes as u64;
+        transition {
+            source.length % stride != 0 -> -22,
+            source.length > 4096 -> blocks? write_block(handle, completion, stride, @source[0..4096]),
+            _ -> blocks? write_block(handle, completion, stride, source)
         }
     }
 

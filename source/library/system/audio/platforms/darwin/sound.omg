@@ -101,7 +101,8 @@ boundary trait AppKit {
 
 // CFDataCreate copies the borrowed pointer/length pair. Keep the data and
 // sound alive until playback finishes, then release both before pool teardown.
-public machine play_wave(
+// NSSound accepts encoded audio data. The caller selects the file format.
+public machine play_encoded(
     image: @[u8]
 ) -> i32
     blocks?

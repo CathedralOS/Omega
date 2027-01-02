@@ -1,35 +1,6 @@
 # Audio
 
-Play a short, complete PCM WAV with the default output device:
-
-```omega
-use {system}/audio/playback.omg as audio;
-use {system}/audio/audio.omg as output;
-
-machine play_clip(image: @[u8]) -> i32
-    blocks? terminates? reaches |output|::AudioOutput {
-    blocks? |audio|::AudioPlayback::play(image)
-}
-```
-
-Admit `AudioOutput` for the bundled system dependency. Keep the bytes borrowed
-until the call returns. Zero means completed; a negative result means invalid
-input or playback failure. No mixer, event loop or background worker is
-installed. Use the [sine sample](../../../../samples/programs/audio/sine_tone)
-for a complete build and caller.
-
-[The validator](playback.omg) checks a 44-byte header, a single
-16-byte PCM format chunk, and one nonempty, even-sized data chunk containing
-whole frames. Samples may be unsigned 8-bit or signed little-endian 16-bit,
-mono or stereo. The WAV player doesn't support additional chunks or compression.
-
-The player validates the entire image before opening a device.
-[Windows](platforms/windows/wave_provider.omg) and [Linux](platforms/linux/alsa_provider.omg)
-submit whole frames in blocks, retry short transfers and drain before closing.
-Linux uses the default ALSA PCM through `libasound.so.2`.
-On macOS, [whole-file playback](platforms/darwin/sound_provider.omg)
-copies the image into Core Foundation data and waits for NSSound to finish.
-This keeps asynchronous Audio Queue callbacks out of serial Psi execution.
+For whole-file playback, see the [WAV package](../../../../packages/wav).
 
 ## PCM streams
 
@@ -43,11 +14,14 @@ return a frame count or negative error; retry the remaining whole frames
 after a short transfer. No worker retains the buffer. See the
 [stream example](../../../../source-rust/application/tests/fixtures/audio/run/stream/main.omg).
 
+For interleaved bytes, use `open_encoded_output` with `Encoding::Unsigned8`
+or `Encoding::Signed16LE`. Pass whole frames to `write_bytes`. Its return value
+counts frames. The typed `write` requires a signed 16-bit stream.
+
 Windows submits whole frames to WinMM in blocks of up to 4096 bytes. The
 output header borrows the block so the native program and the Psi host can
 each supply a pointer in their own address space. Each write waits for the
 completion event and releases the header before returning the frame count.
-The WAV player advances by that count until it has played the entire image.
 
 macOS uses Audio Queue Services with a queue-owned buffer per transfer.
 The callback signals completion without retaining any caller memory.

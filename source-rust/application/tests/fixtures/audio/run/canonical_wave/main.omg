@@ -1,4 +1,4 @@
-use {system}/audio/playback.omg as speaker;
+use {wav}/playback.omg as speaker;
 use {system}/audio/audio.omg as output;
 use {omega}/language/core/process/process_exit.omg as exit;
 use {omega}/language/core/collections/byte_observation.omg as bytes;

@@ -49,6 +49,85 @@ boundary trait OutputSamples {
         reaches |sound|::AudioOutput;
 }
 
+machine submit_output(
+    handle: u64,
+    completion: u64,
+    pointer: u64,
+    frames: u64,
+    stride: u64,
+    whole_frames: bool8
+) -> i64
+    blocks?
+    reaches |sound|::AudioOutput
+{
+    let pending: i64 = blocks? |device_api|::Completion::wait(completion, 0);
+    let outcome: i64 = match pending == 0 && stride >= 1 && stride <= 4 && frames <= 1073741823 && whole_frames {
+        true -> {
+            let bytes: u64 = frames * stride;
+            mutable buffer: u64;
+            let status: i32 = blocks? |device_api|::QueueOutput::allocate(handle, bytes as u32, @mutable buffer);
+            match status == 0 && buffer > 0 && buffer <= 18446744073709551599 {
+                true -> {
+                    let transferred: i64 = blocks? transfer(handle, completion, pointer, buffer, bytes, stride);
+                    let released: i32 = blocks? |device_api|::QueueOutput::free(handle, buffer);
+                    match released == 0 {
+                        true -> transferred,
+                        false -> -1
+                    }
+                },
+                false -> -1
+            }
+        },
+        false -> -22
+    };
+    outcome
+
+    machine transfer(
+        queue: u64,
+        event: u64,
+        pointer: u64,
+        buffer: u64,
+        bytes: u64,
+        stride: u64
+    ) -> i64
+        requires buffer > 0 && buffer <= 18446744073709551599 && stride >= 1 && stride <= 4 && bytes <= 4294967295
+        blocks?
+        reaches |sound|::AudioOutput
+    {
+        // AudioQueueBuffer begins with capacity, sample pointer and
+        // valid byte count at offsets 0, 8 and 16 respectively.
+        mutable header: [u64; 3];
+        _ = OutputSamples::header(@mutable header, buffer, 24);
+        _ = OutputSamples::copy(header[1], pointer, bytes);
+        let count: u32 = bytes as u32;
+        _ = OutputSamples::copy(buffer + 16, address_of(@count) as u64, 4);
+        // Enroll before submission: completion can race the return.
+        // Failed submissions produce no callback, so undo enrollment here.
+        |device_api|::Completion::enter(event);
+        let submitted: i32 = blocks? |device_api|::QueueOutput::enqueue(queue, buffer, 0, 0);
+        let outcome: i64 = match submitted == 0 {
+            true -> {
+                let started: i32 = blocks? |device_api|::QueueOutput::start(queue, 0);
+                match started == 0 {
+                    true -> {
+                        let waited: i64 = blocks? |device_api|::Completion::wait(event, 18446744073709551615);
+                        match waited == 0 {
+                            true -> (bytes / stride) as i64,
+                            false -> -1
+                        }
+                    },
+                    false -> -1
+                }
+            },
+            false -> {
+                |device_api|::Completion::leave(event);
+                -1
+            }
+        };
+        outcome
+    }
+}
+
 PcmOutput satisfies |pcm|::NativeOutput {
     machine open(
         device: |pcm|::Device,
@@ -107,72 +186,23 @@ PcmOutput satisfies |pcm|::NativeOutput {
         let stride: u64 = channels * 2;
         let frames: u64 = source.length / channels;
         let pointer: u64 = address_of(@source[0]) as u64;
-        let pending: i64 = blocks? |device_api|::Completion::wait(completion, 0);
-        let outcome: i64 = match pending == 0 && stride >= 1 && stride <= 4 && frames <= 1073741823 && source.length % channels == 0 {
-            true -> {
-                let bytes: u64 = frames * stride;
-                mutable buffer: u64;
-                let status: i32 = blocks? |device_api|::QueueOutput::allocate(handle, bytes as u32, @mutable buffer);
-                match status == 0 && buffer > 0 && buffer <= 18446744073709551599 {
-                    true -> {
-                        let transferred: i64 = blocks? transfer(handle, completion, pointer, buffer, bytes, stride);
-                        let released: i32 = blocks? |device_api|::QueueOutput::free(handle, buffer);
-                        match released == 0 {
-                            true -> transferred,
-                            false -> -1
-                        }
-                    },
-                    false -> -1
-                }
-            },
-            false -> -22
-        };
-        outcome
+        blocks? submit_output(handle, completion, pointer, frames, stride, source.length % channels == 0)
+    }
 
-        machine transfer(
-            queue: u64,
-            event: u64,
-            pointer: u64,
-            buffer: u64,
-            bytes: u64,
-            stride: u64
-        ) -> i64
-            requires buffer > 0 && buffer <= 18446744073709551599 && stride >= 1 && stride <= 4 && bytes <= 4294967295
-            blocks?
-            reaches |sound|::AudioOutput
-        {
-            // AudioQueueBuffer begins with capacity, sample pointer and
-            // valid byte count at offsets 0, 8 and 16 respectively.
-            mutable header: [u64; 3];
-            _ = OutputSamples::header(@mutable header, buffer, 24);
-            _ = OutputSamples::copy(header[1], pointer, bytes);
-            let count: u32 = bytes as u32;
-            _ = OutputSamples::copy(buffer + 16, address_of(@count) as u64, 4);
-            // Enroll before submission: completion can race the return.
-            // Failed submissions produce no callback, so undo enrollment here.
-            |device_api|::Completion::enter(event);
-            let submitted: i32 = blocks? |device_api|::QueueOutput::enqueue(queue, buffer, 0, 0);
-            let outcome: i64 = match submitted == 0 {
-                true -> {
-                    let started: i32 = blocks? |device_api|::QueueOutput::start(queue, 0);
-                    match started == 0 {
-                        true -> {
-                            let waited: i64 = blocks? |device_api|::Completion::wait(event, 18446744073709551615);
-                            match waited == 0 {
-                                true -> (bytes / stride) as i64,
-                                false -> -1
-                            }
-                        },
-                        false -> -1
-                    }
-                },
-                false -> {
-                    |device_api|::Completion::leave(event);
-                    -1
-                }
-            };
-            outcome
-        }
+    machine write_bytes(
+        handle: u64,
+        completion: u64,
+        frame_bytes: u32,
+        source: @[u8]
+    ) -> i64
+        blocks?
+        reaches |sound|::AudioOutput
+        requires source.length > 0 && frame_bytes > 0 && frame_bytes <= 4
+    {
+        let stride: u64 = frame_bytes as u64;
+        let frames: u64 = source.length / stride;
+        let pointer: u64 = address_of(@source[0]) as u64;
+        blocks? submit_output(handle, completion, pointer, frames, stride, source.length % stride == 0)
     }
 
     machine drain(
