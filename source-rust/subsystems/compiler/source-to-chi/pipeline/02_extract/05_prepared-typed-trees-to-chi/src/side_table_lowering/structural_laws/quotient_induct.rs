@@ -4066,10 +4066,27 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
                 self.lower_expr(cast.value, env)
             }
             ExpressionNode::Call(call) => {
+                let call_args = syntax.expressions.expression_handles(call.arguments);
+                if call.is_runtime_invoke {
+                    let Some(callee_term) = self.lower_expr(call.callee, env)? else {
+                        return Ok(None);
+                    };
+                    let mut lowered_args = Vec::with_capacity(call_args.len());
+                    for &arg_h in call_args {
+                        let Some(arg_term) = self.lower_expr(arg_h, env)? else {
+                            return Ok(None);
+                        };
+                        lowered_args.push(arg_term);
+                    }
+                    return Ok(Some(
+                        self.signature
+                            .arena
+                            .apply_arguments(callee_term, &lowered_args),
+                    ));
+                }
                 let Some(callee_sym) = call_target_machine_symbol(self.context, expr, call) else {
                     return Ok(None);
                 };
-                let call_args = syntax.expressions.expression_handles(call.arguments);
                 if let Some(rec) = self
                     .active_recursion
                     .as_ref()

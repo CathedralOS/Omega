@@ -1250,3 +1250,79 @@ public machine cite_sum_pairs_append(left: PairList, right: PairList)
     );
     assert!(!accepted && report.contains("cannot prove"), "{report}");
 }
+
+#[test]
+fn quotient_local_callable_sequence_and_telescoping_refusal() {
+    const VALID: &str = "\
+use {omega}/language/core/math/nat.omg as nat;
+use {omega}/language/core/math/real.omg as real;
+use {omega}/language/core/proof/foundation.omg as proof;
+
+public data RealSeq = machine(index: |nat|::Nat) -> |real|::Real reaches none;
+
+public machine diff_sum(seq: RealSeq, count: |nat|::Nat) -> |real|::Real
+    terminates by count
+{
+    let outcome: |real|::Real = match count {
+        |nat|::Nat::Zero -> |real|::zero(),
+        |nat|::Nat::Succ { prev } -> |real|::add(
+            diff_sum(seq, prev),
+            |real|::subtract(invoke seq(|nat|::Nat::Succ { prev: prev }), invoke seq(prev))
+        )
+    };
+    outcome
+}
+
+public machine telescoping(seq: RealSeq, count: |nat|::Nat)
+    terminates by count
+    ensures |proof|::Identity::<|real|::Real>(
+        diff_sum(seq, count),
+        |real|::subtract(invoke seq(count), invoke seq(|nat|::Nat::Zero))
+    )
+{
+    transition count {
+        |nat|::Nat::Zero -> zero_case(seq),
+        |nat|::Nat::Succ { prev } -> succ_case(seq, prev)
+    }
+
+    machine zero_case(seq: RealSeq) {
+        |real|::add_neg_right(invoke seq(|nat|::Nat::Zero));
+    }
+
+    machine succ_case(seq: RealSeq, prev: |nat|::Nat) {
+        telescoping(seq, prev);
+        |real|::add_comm(
+            |real|::subtract(invoke seq(prev), invoke seq(|nat|::Nat::Zero)),
+            |real|::subtract(invoke seq(|nat|::Nat::Succ { prev: prev }), invoke seq(prev))
+        );
+        |real|::add_assoc(
+            invoke seq(|nat|::Nat::Succ { prev: prev }),
+            |real|::negate(invoke seq(prev)),
+            |real|::subtract(invoke seq(prev), invoke seq(|nat|::Nat::Zero))
+        );
+        |real|::add_assoc(
+            |real|::negate(invoke seq(prev)),
+            invoke seq(prev),
+            |real|::negate(invoke seq(|nat|::Nat::Zero))
+        );
+        |real|::add_neg_left(invoke seq(prev));
+        |real|::add_zero_left(|real|::negate(invoke seq(|nat|::Nat::Zero)));
+    }
+}
+";
+    let (accepted, report) = project::check(
+        "quotient_local_callable_valid",
+        &[("main.omg", VALID)],
+        &["--check", "--verify", "main.omg"],
+    );
+    assert!(accepted, "{report}");
+
+    // Fail-closed: omitting the inductive hypothesis must be refused.
+    let missing_ih = VALID.replace("        telescoping(seq, prev);\n", "");
+    let (accepted, report) = project::check(
+        "quotient_local_callable_missing_ih",
+        &[("main.omg", &missing_ih)],
+        &["--check", "--verify", "main.omg"],
+    );
+    assert!(!accepted && report.contains("cannot prove"), "{report}");
+}
