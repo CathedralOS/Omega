@@ -35,6 +35,58 @@ public machine ensure_slot<Element [copy]>(
     outcome
 }
 
+public const PAGE_RETAINED_BYTES: u64 = 65536u64;
+
+public machine buffer_backing_bytes<Element [copy]>(
+    buffer: @|dynamic_buffer|::DynamicBuffer<Element>
+) -> u64
+    reaches none
+{
+    |dynamic_buffer|::capacity::<Element>(buffer) *| size_of::<Element>()
+}
+
+public machine shrink_outlier_to<Element [copy]>(
+    buffer: @mutable |dynamic_buffer|::DynamicBuffer<Element>,
+    retained_length: u64
+)
+    requires buffer.length <= 4294967294u64, retained_length <= 4294967294u64
+    ensures buffer.length <= 4294967294u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    match buffer_backing_bytes::<Element>(@$buffer) > PAGE_RETAINED_BYTES {
+        false -> {},
+        true ->
+            match |dynamic_buffer|::allocate_zeroed::<Element>(retained_length) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {},
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as fresh } -> {
+                    let outlier: |dynamic_buffer|::DynamicBuffer<Element> = move $buffer;
+                    $buffer = move fresh;
+                    |dynamic_buffer|::release::<Element>(move outlier);
+                }
+            }
+    };
+}
+
+public machine shrink_unbounded_outlier_to<Element [copy]>(
+    buffer: @mutable |dynamic_buffer|::DynamicBuffer<Element>,
+    retained_length: u64
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    match buffer_backing_bytes::<Element>(@$buffer) > PAGE_RETAINED_BYTES {
+        false -> {},
+        true ->
+            match |dynamic_buffer|::allocate_zeroed::<Element>(retained_length) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {},
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as fresh } -> {
+                    let outlier: |dynamic_buffer|::DynamicBuffer<Element> = move $buffer;
+                    $buffer = move fresh;
+                    |dynamic_buffer|::release::<Element>(move outlier);
+                }
+            }
+    };
+}
+
 public machine ensure_len<Element [copy]>(
     buffer: @mutable |dynamic_buffer|::DynamicBuffer<Element>,
     min_length: u64

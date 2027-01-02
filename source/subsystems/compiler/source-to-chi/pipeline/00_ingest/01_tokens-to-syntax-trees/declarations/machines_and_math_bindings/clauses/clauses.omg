@@ -553,11 +553,10 @@ machine continue_with_outcomes(
             match !stream.finished {
                 true -> continue_with_outcomes(source, stream, cursor, declaration, page, table, stack, context, index, 1u8),
                 false -> {
-                    match |dynamic_buffer|::allocate_zeroed::<|facts|::OutcomeEntry>(8u64) {
+                    match |dynamic_buffer|::allocate::<|facts|::OutcomeEntry>(0u64) {
                         |dynamic_buffer|::CreateOutcome::Failed -> Result::Incomplete,
                         |dynamic_buffer|::CreateOutcome::Ok { buffer as outcomes_init } -> {
                             mutable outcomes: |dynamic_buffer|::DynamicBuffer<|facts|::OutcomeEntry> = move outcomes_init;
-                            |dynamic_buffer|::clear::<|facts|::OutcomeEntry>(@mutable outcomes);
                             let result: Result = scan_outcomes_without_services(
                                 source,
                                 stream,
@@ -604,11 +603,10 @@ machine continue_with_outcomes_with_services(
             match !stream.finished {
                 true -> continue_with_outcomes_with_services(source, stream, cursor, declaration, page, table, stack, context, index, handles, state, 1u8),
                 false -> {
-                    match |dynamic_buffer|::allocate_zeroed::<|facts|::OutcomeEntry>(8u64) {
+                    match |dynamic_buffer|::allocate::<|facts|::OutcomeEntry>(0u64) {
                         |dynamic_buffer|::CreateOutcome::Failed -> Result::Incomplete,
                         |dynamic_buffer|::CreateOutcome::Ok { buffer as outcomes_init } -> {
                             mutable outcomes: |dynamic_buffer|::DynamicBuffer<|facts|::OutcomeEntry> = move outcomes_init;
-                            |dynamic_buffer|::clear::<|facts|::OutcomeEntry>(@mutable outcomes);
                             let result: Result = scan_outcomes_with_services(
                                 source,
                                 stream,

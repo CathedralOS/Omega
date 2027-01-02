@@ -232,8 +232,9 @@ public machine push_constraint(
     domain: |types|::DomainConstraint
 ) -> bool8 {
     let pending: u64 = table.pending_constraint_count;
+    let room_ready: bool8 = |types|::ensure_constraint_room(table);
     let outcome: bool8 = match {
-        pending >= table.constraints.length || table.constraint_count >= table.constraints.length - pending -> false,
+        !room_ready || pending >= table.constraints.length || table.constraint_count >= table.constraints.length - pending -> false,
         _ -> {
             |types|::tref_constraints_set(table, table.constraints.length - pending - 1, domain);
             table.pending_constraint_count = pending + 1;
@@ -251,8 +252,9 @@ public machine finish_constraints(
 ) -> |spans|::PageHandleSpan {
     let pending: u64 = table.pending_constraint_count;
     let first: u64 = table.constraint_count;
+    let room_ready: bool8 = |types|::ensure_constraint_room(table);
     let outcome: |spans|::PageHandleSpan = match {
-        start > pending || pending >= table.constraints.length || first >= table.constraints.length -> |spans|::PageHandleSpan { .. },
+        !room_ready || start > pending || pending >= table.constraints.length || first >= table.constraints.length -> |spans|::PageHandleSpan { .. },
         _ -> {
             let preceding: u64 = pending - start;
             let end: u64 = first + preceding;

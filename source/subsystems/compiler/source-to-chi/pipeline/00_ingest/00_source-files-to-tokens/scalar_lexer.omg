@@ -170,7 +170,7 @@ public machine lex_unit_scalar(
             }
         },
         false -> {
-            |tokens_ir|::stream_init(tokens, source.length as u32);
+            |tokens_ir|::stream_reset_and_shrink(tokens, source.length as u32);
             match |tokens_ir|::stream_reserve_tokens(tokens, source.length) {
                 false -> LexResult { status: STREAM_FULL, span_start: 0u64, span_end: 0u64 },
                 true -> {

@@ -1,6 +1,7 @@
 // Syntax page coordinates, subject captures and identifier paths.
 
 use expressions/values.omg;
+use types/types.omg;
 use statements/control_flow.omg;
 use names/identifiers.omg;
 use names/import_qualifiers.omg;
@@ -761,6 +762,59 @@ public machine test_dispatch_survives_slab_growth_rewind_and_bulk_replacement(
             require_true(!|values|::ensure_expression_slot(@mutable table, 4294967294u64));
             require_true(table.count == 3);
             |values|::expression_table_release(move table);
+        }
+    };
+}
+
+public machine test_syntax_tree_tables_compact_init_dynamic_growth_and_outlier_shrink(
+    bufs: @mutable SyntaxTreesTestBufs
+)
+    satisfies SyntaxTreesTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |trees|::syntax_tree_tables_create() {
+        |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as initial } -> {
+            mutable tables: |trees|::SyntaxTreeTables = move initial;
+            // Cold pages start unmapped (zero OS backing bytes); active pages start compact.
+            require_true(tables.retired_members.values.length == 0u64 && tables.retired_payload_fields.values.length == 0u64);
+            require_true(tables.expressions.qualifiers.length == 0u64 && tables.expressions.cast_expressions.length == 0u64);
+            require_true(tables.statements.dispatches.outcome_proof_selectors.length == 0u64 && tables.statements.selectors.length == 0u64);
+            let baseline_bytes: u64 = |trees|::syntax_tree_tables_backing_bytes(@tables);
+            require_true(baseline_bytes > 0u64);
+
+            // Positive twin: dynamic growth of pending fields, constraints, dispatch patterns/selectors,
+            // and large outlier pages (>64 KiB) succeeds and `syntax_tree_tables_shrink_outliers` reclaims them.
+            tables.expressions.field_count = tables.expressions.fields.length as u32;
+            require_true(|values|::ensure_field_room(@mutable tables.expressions));
+            require_true(tables.expressions.fields.length > 64u64);
+
+            tables.type_references.constraint_count = tables.type_references.constraints.length;
+            require_true(|types|::ensure_constraint_room(@mutable tables.type_references));
+            require_true(tables.type_references.constraints.length > 64u64);
+
+            require_true(|control_flow|::ensure_dispatch_pattern_len(@mutable tables.statements.dispatches, 2048u64));
+            require_true(|control_flow|::ensure_dispatch_selector_len(@mutable tables.statements.dispatches, 2048u64));
+            require_true(|values|::ensure_path_slot(@mutable tables.expressions, 8192u32));
+            require_true(|types|::ensure_node_slot(@mutable tables.type_references, 4096u64));
+            let inflated_bytes: u64 = |trees|::syntax_tree_tables_backing_bytes(@tables);
+            require_true(inflated_bytes > baseline_bytes +| 524288u64);
+
+            |trees|::clear(@mutable tables);
+            |trees|::syntax_tree_tables_shrink_outliers(@mutable tables);
+            let shrunk_bytes: u64 = |trees|::syntax_tree_tables_backing_bytes(@tables);
+            require_true(shrunk_bytes <= baseline_bytes);
+            require_true(tables.statements.dispatches.outcome_proof_selectors.length == 0u64);
+
+            // Negative twin: out-of-range handles fail closed without mutating table counts.
+            require_true(!|control_flow|::ensure_dispatch_pattern_len(@mutable tables.statements.dispatches, 4294967295u64));
+            require_true(!|control_flow|::ensure_dispatch_selector_len(@mutable tables.statements.dispatches, 4294967295u64));
+            require_true(!|control_flow|::ensure_dispatch_subject_len(@mutable tables.statements.dispatches, 4294967295u64));
+            require_true(tables.expressions.count == 0u64 && tables.type_references.count == 0u64);
+            |trees|::syntax_tree_tables_release(move tables);
         }
     };
 }

@@ -318,20 +318,20 @@ public machine parsed_root_items_create(
 ) -> ParsedRootItemsCreateOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: ParsedRootItemsCreateOutcome = match |dynamic_buffer|::allocate_zeroed::<Root>(ROOT_ITEM_CAPACITY) {
+    let outcome: ParsedRootItemsCreateOutcome = match |dynamic_buffer|::allocate_zeroed::<Root>(128u64) {
         |dynamic_buffer|::CreateOutcome::Failed -> {
             |trees|::syntax_tree_tables_release(move tables);
             ParsedRootItemsCreateOutcome::Failed
         },
         |dynamic_buffer|::CreateOutcome::Ok { buffer as items } ->
-            match |dynamic_buffer|::allocate_zeroed::<|identifiers|::Identifier>(ROOT_MEMBER_CAPACITY) {
+            match |dynamic_buffer|::allocate_zeroed::<|identifiers|::Identifier>(128u64) {
                 |dynamic_buffer|::CreateOutcome::Failed -> {
                     |dynamic_buffer|::release::<Root>(move items);
                     |trees|::syntax_tree_tables_release(move tables);
                     ParsedRootItemsCreateOutcome::Failed
                 },
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as members } ->
-                    match |dynamic_buffer|::allocate_zeroed::<|imports|::UseItem>(ROOT_IMPORT_CAPACITY) {
+                    match |dynamic_buffer|::allocate_zeroed::<|imports|::UseItem>(64u64) {
                         |dynamic_buffer|::CreateOutcome::Failed -> {
                             |dynamic_buffer|::release::<|identifiers|::Identifier>(move members);
                             |dynamic_buffer|::release::<Root>(move items);
@@ -470,6 +470,71 @@ public data ParseResult [copy] {
     case Complete;
     case Refused(error: |expected|::ParseError);
     case Incomplete;
+}
+
+public machine parsed_root_items_backing_bytes(
+    roots: @ParsedRootItems
+) -> u64
+    reaches none
+{
+    |dynamic_buffer|::capacity::<Root>(@roots.items) *| size_of::<Root>() +| |dynamic_buffer|::capacity::<|identifiers|::Identifier>(@roots.members) *| size_of::<|identifiers|::Identifier>() +| |dynamic_buffer|::capacity::<|imports|::UseItem>(@roots.imports) *| size_of::<|imports|::UseItem>() +| |machine_declarations|::machine_page_backing_bytes(@roots.signatures) +| |trees|::syntax_tree_tables_backing_bytes(@roots.tables) +| |dynamic_buffer|::capacity::<|qualifier_page|::FileQualifier>(@roots.qualifiers.rows) *| size_of::<|qualifier_page|::FileQualifier>()
+}
+
+public machine parsed_root_items_shrink_outliers(
+    roots: @mutable ParsedRootItems
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    match |dynamic_buffer|::capacity::<Root>(@roots.items) *| size_of::<Root>() > PARSE_SCRATCH_RETAINED_BYTES {
+        false -> {},
+        true ->
+            match |dynamic_buffer|::allocate_zeroed::<Root>(128u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {},
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as fresh } -> {
+                    let outlier: |dynamic_buffer|::DynamicBuffer<Root> = move roots.items;
+                    roots.items = move fresh;
+                    |dynamic_buffer|::release::<Root>(move outlier);
+                }
+            }
+    };
+    match |dynamic_buffer|::capacity::<|identifiers|::Identifier>(@roots.members) *| size_of::<|identifiers|::Identifier>() > PARSE_SCRATCH_RETAINED_BYTES {
+        false -> {},
+        true ->
+            match |dynamic_buffer|::allocate_zeroed::<|identifiers|::Identifier>(128u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {},
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as fresh } -> {
+                    let outlier: |dynamic_buffer|::DynamicBuffer<|identifiers|::Identifier> = move roots.members;
+                    roots.members = move fresh;
+                    |dynamic_buffer|::release::<|identifiers|::Identifier>(move outlier);
+                }
+            }
+    };
+    match |dynamic_buffer|::capacity::<|imports|::UseItem>(@roots.imports) *| size_of::<|imports|::UseItem>() > PARSE_SCRATCH_RETAINED_BYTES {
+        false -> {},
+        true ->
+            match |dynamic_buffer|::allocate_zeroed::<|imports|::UseItem>(64u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {},
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as fresh } -> {
+                    let outlier: |dynamic_buffer|::DynamicBuffer<|imports|::UseItem> = move roots.imports;
+                    roots.imports = move fresh;
+                    |dynamic_buffer|::release::<|imports|::UseItem>(move outlier);
+                }
+            }
+    };
+    match |dynamic_buffer|::capacity::<|qualifier_page|::FileQualifier>(@roots.qualifiers.rows) *| size_of::<|qualifier_page|::FileQualifier>() > PARSE_SCRATCH_RETAINED_BYTES {
+        false -> {},
+        true ->
+            match |dynamic_buffer|::allocate_zeroed::<|qualifier_page|::FileQualifier>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {},
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as fresh } -> {
+                    let outlier: |dynamic_buffer|::DynamicBuffer<|qualifier_page|::FileQualifier> = move roots.qualifiers.rows;
+                    roots.qualifiers.rows = move fresh;
+                    |dynamic_buffer|::release::<|qualifier_page|::FileQualifier>(move outlier);
+                }
+            }
+    };
+    |machine_declarations|::machine_page_shrink_outliers(@mutable roots.signatures);
+    |trees|::syntax_tree_tables_shrink_outliers(@mutable roots.tables);
 }
 
 public machine clear(
@@ -653,6 +718,7 @@ machine parse_into_reusing_at_offset(
     crashes? Trap
 {
     clear(roots);
+    parsed_root_items_shrink_outliers(roots);
     let outcome: ParseResult = match generation != 0u32 && stream.finished && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS && stream.token_len <= stream.kinds.length
             && stream.token_len < stream.starts.length && (stream.source_len as u64) == source.length && retain_spellings(
             source,
