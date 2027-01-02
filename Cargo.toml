@@ -4,6 +4,7 @@ members = [
     "source-rust/subsystems/compiler/build/providers",
     "source-rust/subsystems/compiler/build/model",
     "source-rust/application",
+    "source-rust/application/compiler-cabi",
     "source-rust/foundation/arena",
     "source-rust/foundation/bignum",
     "source-rust/foundation/bounded-process",

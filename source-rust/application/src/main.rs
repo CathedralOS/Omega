@@ -91,7 +91,6 @@ fn main() -> ExitCode {
         } => commands::packages::run(PackageCommand::DiscardReview, options, accept_all, output),
         command @ Invocation::ListProfiles(_)
         | command @ Invocation::Compile(_)
-        | command @ Invocation::Chi(_)
         | command @ Invocation::Run(_)
         | command @ Invocation::Analyze(_)
         | command @ Invocation::Complexity(_)
@@ -126,7 +125,6 @@ fn run_on_execution_budget(
         match invocation {
             Invocation::ListProfiles(path) => commands::compile::list_profiles(&path),
             Invocation::Compile(request) => commands::compile::run(request, output),
-            Invocation::Chi(request) => commands::chi::run(request),
             Invocation::Analyze(request) => commands::analyze::run(request, output),
             Invocation::Complexity(request) => commands::complexity::run(request, output),
             Invocation::RewriteSource(request) => commands::rewrite::run(request, output),

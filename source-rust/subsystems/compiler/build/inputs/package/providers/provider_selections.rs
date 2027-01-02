@@ -673,36 +673,54 @@ impl PackageCompilationInputs {
             .map_err(|_| {
                 package_construction_refusal("provider source is outside its package root")
             })?;
-        let (admitted_path, admitted_package_root) = if original.origin == SourceOrigin::Toolchain {
-            let core_root = crate::source::source_imports::bundled_core_root()?;
-            if !original.path.starts_with(core_root) {
-                return Err(package_construction_refusal(
-                    "provider anchor is outside the core toolchain",
-                ));
+        let (admitted_path, admitted_package_root) = match original.origin {
+            SourceOrigin::Toolchain => {
+                let core_root = crate::source::source_imports::bundled_core_root()?;
+                if !original.path.starts_with(core_root) {
+                    return Err(package_construction_refusal(
+                        "provider anchor is outside the core toolchain",
+                    ));
+                }
+                (
+                    original.path.to_path_buf(),
+                    original.package_root.to_path_buf(),
+                )
             }
-            (
-                original.path.to_path_buf(),
-                original.package_root.to_path_buf(),
-            )
-        } else {
-            let owner = original.package_identity.ok_or_else(|| {
-                package_construction_refusal(
-                    "provider declaration has no immutable supplying package",
+            SourceOrigin::ToolchainLibrary => {
+                let compiler_root = crate::source::source_imports::bundled_compiler_root()?;
+                if !original.path.starts_with(compiler_root) {
+                    return Err(package_construction_refusal(
+                        "provider anchor is outside the toolchain compiler library",
+                    ));
+                }
+                (
+                    original.path.to_path_buf(),
+                    original.package_root.to_path_buf(),
                 )
-            })?;
-            let package_root = self.package_root(owner).ok_or_else(|| {
-                package_construction_refusal(
-                    "internal compiler error: saved provider declaration belongs to a package outside the accepted dependency set",
-                )
-            })?;
-            (package_root.join(relative_path), package_root.to_path_buf())
+            }
+            SourceOrigin::User | SourceOrigin::ToolchainContract => {
+                let owner = original.package_identity.ok_or_else(|| {
+                    package_construction_refusal(
+                        "provider declaration has no immutable supplying package",
+                    )
+                })?;
+                let package_root = self.package_root(owner).ok_or_else(|| {
+                    package_construction_refusal(
+                        "internal compiler error: saved provider declaration belongs to a package outside the accepted dependency set",
+                    )
+                })?;
+                (package_root.join(relative_path), package_root.to_path_buf())
+            }
         };
         let admitted_stratum = match original.resolution_stratum {
             SourceResolutionStratum::Base => {
-                let verification_fs = if original.origin == SourceOrigin::Toolchain {
-                    toolchain_filesystem
-                } else {
-                    self.source_filesystem()
+                let verification_fs = match original.origin {
+                    SourceOrigin::Toolchain | SourceOrigin::ToolchainLibrary => {
+                        toolchain_filesystem
+                    }
+                    SourceOrigin::User | SourceOrigin::ToolchainContract => {
+                        self.source_filesystem()
+                    }
                 };
                 let matches = verification_fs
                     .check_file_bytes(&admitted_path, original.source.as_bytes())

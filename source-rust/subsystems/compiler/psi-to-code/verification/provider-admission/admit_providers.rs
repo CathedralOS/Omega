@@ -688,28 +688,12 @@ fn require_reached_providers(
                     target_profile.target_name(),
                 )).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid));
             }
-            if terminal_semantics::hosted_compiler_invocation(input.module(), declaration).is_some()
+            if (terminal_semantics::hosted_compiler_invocation(input.module(), declaration)
+                .is_some()
+                || terminal_semantics::hosted_provider_loader(input.module(), declaration).is_some())
+                && engine == crate::ExecutionEngine::Psi
             {
-                if engine == crate::ExecutionEngine::Psi {
-                    return None;
-                }
-                let requirement = plan.identities.text(declaration.identity)?;
-                return Some(Diagnostic::error(format!(
-                    "`{}` requires interpreted Psi execution (`omega run --run-allow CompilerInvocation`); no native provider is selected on target `{}`",
-                    requirement_path(requirement),
-                    target_profile.target_name(),
-                )).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid));
-            }
-            if terminal_semantics::hosted_provider_loader(input.module(), declaration).is_some() {
-                if engine == crate::ExecutionEngine::Psi {
-                    return None;
-                }
-                let requirement = plan.identities.text(declaration.identity)?;
-                return Some(Diagnostic::error(format!(
-                    "`{}` requires interpreted Psi execution (`omega run --run-allow ProviderLoader`); no native provider is selected on target `{}`",
-                    requirement_path(requirement),
-                    target_profile.target_name(),
-                )).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid));
+                return None;
             }
             if let Some(kind) = declaration
                 .declaration

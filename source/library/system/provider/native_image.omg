@@ -4,8 +4,8 @@ use {omega}/language/core/collections/slice.omg as slices;
 use {omega}/language/core/cryptography/blake3_portable.omg as blake3;
 
 // Pure-Omega, zero-`Unsafe`, zero-`dlopen` verifier and container decoder for
-// self-contained native provider images emitted by `omega chi compile-provider`
-// or `CompilerInvocation::compile_chi_to_provider`.
+// self-contained native provider images emitted by
+// `CompilerInvocation::compile_chi_to_provider`.
 //
 // Enforces:
 // 1. Schema-4 `OMGCMPD\0` header and cryptographic BLAKE3 `realization_identity`

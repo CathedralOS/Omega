@@ -1683,7 +1683,7 @@ impl<'host> CompilerInvocationImport<'host> {
         let TerminalCompilerInvocationDelegation::Granted(host) = delegation else {
             return Err(TerminalRuntimeError::missing(
                 "runtime-compiler-invocation",
-                "program reaches `CompilerInvocation` without `--run-allow CompilerInvocation`",
+                "program reaches `CompilerInvocation`, which is unavailable in contained execution",
             ));
         };
         let signature = TerminalImportSignature::from(declaration);

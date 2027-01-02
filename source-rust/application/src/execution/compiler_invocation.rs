@@ -3,11 +3,11 @@
 // `psi-to-code` compilation pipeline.
 //
 // Security boundary:
-// - Constructed ONLY when the user explicitly grants `--run-allow CompilerInvocation`.
 // - Every `CHI\0` wire payload or in-memory `ChiModuleData` is untrusted and
 //   MUST pass `chi-admission` + Stage 00 lowering + Stage 06 sole soundness
 //   checking before any `PublishedPsi` or native image is produced.
 // - Grants zero ambient host filesystem, network, process, or provider authority.
+// - Contained untrusted saved `.psi` execution leaves `CompilerInvocation` unprovided.
 
 #![deny(clippy::wildcard_enum_match_arm)]
 
@@ -47,12 +47,12 @@ use terminal_runtime::{
 };
 
 #[derive(Default)]
-pub(crate) struct ToolchainCompilerInvocationHost {
+pub struct ToolchainCompilerInvocationHost {
     sessions: RefCell<Vec<TargetProfile>>,
 }
 
 impl ToolchainCompilerInvocationHost {
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         Self::default()
     }
 

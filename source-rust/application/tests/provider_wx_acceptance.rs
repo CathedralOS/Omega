@@ -792,7 +792,7 @@ fn chi_to_psi_to_native_wx_provider_loader_end_to_end_and_replacement() {
     assert_eq!(ledger.snapshot().reclaimed_placements, 2);
 
     // 1C. Single live Omega guest program under
-    //     `omega run --run-allow CompilerInvocation --run-allow ProviderLoader`:
+    //     `omega run`:
     //     compiles BOTH v1 and v2 CHI0 wire modules IN-PROCESS via
     //     `CompilerInvocation::compile_chi_to_native`, installs each into W^X
     //     memory via `ProviderLoader::<MathOps>::load_provider`, invokes
@@ -990,16 +990,7 @@ public machine main()
     let mount = format!("{}::/provider", data_dir.display());
     let run_out = run_omega(
         &guest_dir,
-        &[
-            "run",
-            "--run-directories-readonly",
-            &mount,
-            "--run-allow",
-            "CompilerInvocation",
-            "--run-allow",
-            "ProviderLoader",
-            "build.omg",
-        ],
+        &["run", "--run-directories-readonly", &mount, "build.omg"],
     );
     assert!(
         run_out.status.success(),
@@ -1089,14 +1080,7 @@ public machine main()
     let mount = format!("{}::/provider", data_dir.display());
     let run_out = run_omega(
         &guest_dir,
-        &[
-            "run",
-            "--run-directories-readonly",
-            &mount,
-            "--run-allow",
-            "ProviderLoader",
-            "build.omg",
-        ],
+        &["run", "--run-directories-readonly", &mount, "build.omg"],
     );
     assert!(
         run_out.status.success(),
@@ -1216,14 +1200,7 @@ public machine main()
     let mount = format!("{}::/provider", data_dir.display());
     let positive_run = run_omega(
         &positive_dir,
-        &[
-            "run",
-            "--run-directories-readonly",
-            &mount,
-            "--run-allow",
-            "ProviderLoader",
-            "build.omg",
-        ],
+        &["run", "--run-directories-readonly", &mount, "build.omg"],
     );
     assert!(
         positive_run.status.success(),
@@ -1532,7 +1509,7 @@ fn unauthorized_native_image_rejected_through_live_provider_loader_with_zero_lea
     assert_eq!(ledger.snapshot().live_bytes, 0);
     assert_eq!(ledger.snapshot().quarantined_placements, 0);
 
-    // 5B. Live `omega run --run-allow ProviderLoader` verification for both unauthorized images.
+    // 5B. Live `omega run` verification for both unauthorized images.
     let guest_main = r#"use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/types/provider.omg as provider;
 use {system}/filesystem/filesystem.omg as fs;
@@ -1605,14 +1582,7 @@ public machine main()
         fs::write(data_dir.join("desc.bin"), desc_bytes).unwrap();
         let run_out = run_omega(
             &guest_dir,
-            &[
-                "run",
-                "--run-directories-readonly",
-                &mount,
-                "--run-allow",
-                "ProviderLoader",
-                "build.omg",
-            ],
+            &["run", "--run-directories-readonly", &mount, "build.omg"],
         );
         let output_text = format_output(&run_out);
         assert!(
@@ -2253,7 +2223,7 @@ fn acceptance_chi_compile_to_provider_with_borrowed_byte_slices() {
     assert_eq!(ledger.snapshot().reclaimed_placements, 1);
 
     // 6B. Zero-prebaked-artifact live Omega guest under
-    //     `omega run --run-allow CompilerInvocation --run-allow ProviderLoader`:
+    //     `omega run`:
     //     Disk contains ONLY `v1_chi.bin` and `v2_chi.bin` (NO `.so`/`.dylib`/`.dll`
     //     and NO `.desc` files!). Guest calls `compile_chi_to_provider`, checks
     //     `OutputBufferTooSmall`, loads multi-method `Provider<ByteOps>` with
@@ -2490,16 +2460,7 @@ public machine main()
     let mount = format!("{}::/provider", data_dir.display());
     let run_out = run_omega(
         &guest_dir,
-        &[
-            "run",
-            "--run-directories-readonly",
-            &mount,
-            "--run-allow",
-            "CompilerInvocation",
-            "--run-allow",
-            "ProviderLoader",
-            "build.omg",
-        ],
+        &["run", "--run-directories-readonly", &mount, "build.omg"],
     );
     assert!(
         run_out.status.success(),

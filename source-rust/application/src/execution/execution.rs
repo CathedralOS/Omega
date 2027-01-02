@@ -12,11 +12,11 @@
 // current working directory when confined environments (such as Windows
 // `ProgramLaunch`) deny access to `C:\Windows`.
 mod compilation;
-pub(crate) mod compiler_invocation;
 mod contained;
 mod psi;
 mod retained_artifacts;
 
+pub(crate) use omega::compiler_invocation;
 pub(crate) use omega::observation::{PsiTermination, TerminalOutcome};
 pub(crate) use omega::provider_loader;
 
@@ -83,8 +83,6 @@ impl Drop for RunScratchDirectory {
 pub struct RunRequest {
     pub run_directories: platform_custody::directory_mappings::DirectoryMappings,
     pub program_launch: terminal_runtime::TerminalProgramLaunchDelegation,
-    pub allow_compiler_invocation: bool,
-    pub allow_provider_loader: bool,
     pub guest_arguments: Vec<String>,
     pub build_snapshot: Option<BuildSnapshotRequest>,
     pub root_path: PathBuf,
@@ -157,8 +155,6 @@ pub struct PreparedProjectRun {
     psi_work_budget: u64,
     run_directories: platform_custody::directory_mappings::DirectoryMappings,
     program_launch: terminal_runtime::TerminalProgramLaunchDelegation,
-    allow_compiler_invocation: bool,
-    allow_provider_loader: bool,
     guest_arguments: Vec<String>,
     keep_artifacts: bool,
     stream_output: bool,
@@ -200,8 +196,6 @@ pub fn prepare_project(
         psi_work_budget,
         run_directories: request.run_directories,
         program_launch: request.program_launch,
-        allow_compiler_invocation: request.allow_compiler_invocation,
-        allow_provider_loader: request.allow_provider_loader,
         guest_arguments: request.guest_arguments,
         keep_artifacts: request.keep_artifacts,
         stream_output: request.stream_output,
@@ -216,8 +210,6 @@ pub fn execute_prepared_project(prepared: PreparedProjectRun) -> Result<RunOutco
         psi_work_budget,
         run_directories,
         program_launch,
-        allow_compiler_invocation,
-        allow_provider_loader,
         guest_arguments,
         keep_artifacts,
         stream_output,
@@ -248,8 +240,6 @@ pub fn execute_prepared_project(prepared: PreparedProjectRun) -> Result<RunOutco
         psi_work_budget,
         run_directories,
         program_launch,
-        allow_compiler_invocation,
-        allow_provider_loader,
         guest_arguments,
         if keep_artifacts {
             psi::Output::Capture

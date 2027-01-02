@@ -17,8 +17,6 @@ pub(super) fn execute(
     psi_work_budget: u64,
     directories: platform_custody::directory_mappings::DirectoryMappings,
     program_launch: terminal_runtime::TerminalProgramLaunchDelegation,
-    allow_compiler_invocation: bool,
-    allow_provider_loader: bool,
     guest_arguments: Vec<String>,
     output: Output,
 ) -> Result<TerminalRuntimeObservation, TerminalRuntimeError> {
@@ -47,19 +45,12 @@ pub(super) fn execute(
             guest_arguments,
         );
     }
-    let compiler_host = allow_compiler_invocation
-        .then(super::compiler_invocation::ToolchainCompilerInvocationHost::new);
-    let compiler_invocation = match compiler_host.as_ref() {
-        Some(host) => terminal_runtime::TerminalCompilerInvocationDelegation::Granted(host),
-        None => terminal_runtime::TerminalCompilerInvocationDelegation::Unprovided,
-    };
-    let provider_loader = if allow_provider_loader {
-        terminal_runtime::TerminalProviderLoaderDelegation::Granted(std::rc::Rc::new(
-            super::provider_loader::ToolchainProviderLoaderHost::new(),
-        ))
-    } else {
-        terminal_runtime::TerminalProviderLoaderDelegation::Unprovided
-    };
+    let compiler_host = super::compiler_invocation::ToolchainCompilerInvocationHost::new();
+    let compiler_invocation =
+        terminal_runtime::TerminalCompilerInvocationDelegation::Granted(&compiler_host);
+    let provider_loader = terminal_runtime::TerminalProviderLoaderDelegation::Granted(
+        std::rc::Rc::new(super::provider_loader::ToolchainProviderLoaderHost::new()),
+    );
     let request = TerminalRuntimeRequest {
         entry: None,
         filesystem,

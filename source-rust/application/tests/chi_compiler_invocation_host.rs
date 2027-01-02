@@ -5,14 +5,14 @@
 //    with zero `CompilerInvocation` reach and zero compiler/backend linkage in
 //    `PublishedPsi` and native `macos_arm64`.
 // 3. Live `{omega}/compiler/compiler.omg` `CompilerInvocation` host execution
-//    under `--run-allow CompilerInvocation` (open_session, admit_chi_bytes
+//    under `omega run` without ad-hoc flags (open_session, admit_chi_bytes
 //    valid/invalid, compile_chi_to_psi valid/invalid with GuestPC ChiOrigin,
 //    InMemory ChiArtifact, compile_chi_to_native Mach-O `0xFEEDFACF`, and
 //    OutputBufferTooSmall).
-// 4. Zero ambient authority: exact same program WITHOUT `--run-allow CompilerInvocation`
-//    fails closed.
+// 4. Removed `--run-allow CompilerInvocation` flag is rejected, and contained
+//    untrusted saved `.psi` execution fails closed on `CompilerInvocation`.
 // 5. Anti-spoofing twin: user-declared fake `boundary trait CompilerInvocation`
-//    is refused even WITH `--run-allow CompilerInvocation`.
+//    is refused.
 
 #![forbid(unsafe_code)]
 #![deny(clippy::wildcard_enum_match_arm)]
@@ -909,20 +909,17 @@ fn live_compiler_invocation_build_manifest() -> String {
 }
 
 #[test]
-fn live_compiler_invocation_host_succeeds_with_explicit_grant() {
+fn live_compiler_invocation_host_succeeds_in_process() {
     let source = live_compiler_invocation_program_source();
     let manifest = live_compiler_invocation_build_manifest();
     let scratch = project::stage(
         "chi-live-compiler-host",
         &[("build.omg", &manifest), ("main.omg", &source)],
     );
-    let output = run_omega(
-        scratch.path(),
-        &["run", "--run-allow", "CompilerInvocation", "build.omg"],
-    );
+    let output = run_omega(scratch.path(), &["run", "build.omg"]);
     assert!(
         output.status.success(),
-        "live CompilerInvocation host test must succeed with `--run-allow CompilerInvocation`:\n{}",
+        "live CompilerInvocation host test must succeed under `omega run` without ad-hoc flags:\n{}",
         format_output(&output)
     );
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -949,23 +946,67 @@ fn live_compiler_invocation_host_succeeds_with_explicit_grant() {
 }
 
 #[test]
-fn compiler_invocation_fails_closed_without_explicit_run_allow_grant() {
+fn compiler_invocation_rejects_removed_run_allow_flag_and_fails_closed_in_contained_psi() {
     let source = live_compiler_invocation_program_source();
     let manifest = live_compiler_invocation_build_manifest();
     let scratch = project::stage(
-        "chi-no-ambient-grant",
+        "chi-contained-and-cli-reject",
         &[("build.omg", &manifest), ("main.omg", &source)],
     );
-    let output = run_omega(scratch.path(), &["run", "build.omg"]);
-    assert!(
-        !output.status.success(),
-        "CompilerInvocation MUST fail closed without `--run-allow CompilerInvocation`:\n{}",
-        format_output(&output)
+    // 1. Ad-hoc `--run-allow CompilerInvocation` CLI flag is banned and rejected.
+    let cli_reject = run_omega(
+        scratch.path(),
+        &["run", "--run-allow", "CompilerInvocation", "build.omg"],
     );
-    let combined = project::combined_output(&output);
+    assert!(
+        !cli_reject.status.success(),
+        "removed `--run-allow CompilerInvocation` flag MUST be rejected:\n{}",
+        format_output(&cli_reject)
+    );
+    let cli_combined = project::combined_output(&cli_reject);
+    assert!(
+        cli_combined.contains("unsupported runtime Product service"),
+        "expected unsupported runtime Product service diagnostic:\n{cli_combined}"
+    );
+
+    // 2. Contained execution of an untrusted saved `.psi` artifact still fails closed.
+    let contained_source = r#"use {omega}/compiler/compiler.omg as compiler;
+
+machine main()
+    reaches |compiler|::CompilerInvocation
+{
+    let target: |compiler|::TargetEnvironment = |compiler|::TargetEnvironment {
+        architecture: |compiler|::TargetArchitecture::X86_64,
+        operating_system: |compiler|::TargetOperatingSystem::Linux
+    };
+    _ = |compiler|::open_session(target);
+}
+"#;
+    let contained_scratch =
+        project::stage("chi-contained-psi-only", &[("main.omg", contained_source)]);
+    let psi_path = contained_scratch.path().join("saved.psi");
+    let emit = run_omega(
+        contained_scratch.path(),
+        &["--emit-psi", psi_path.to_str().unwrap(), "main.omg"],
+    );
+    assert!(
+        emit.status.success(),
+        "emitting saved .psi failed:\n{}",
+        format_output(&emit)
+    );
+    let contained = run_omega(
+        contained_scratch.path(),
+        &["run", psi_path.to_str().unwrap()],
+    );
+    assert!(
+        !contained.status.success(),
+        "CompilerInvocation MUST fail closed in contained untrusted saved .psi execution:\n{}",
+        format_output(&contained)
+    );
+    let combined = project::combined_output(&contained);
     assert!(
         combined.contains("CompilerInvocation"),
-        "refusal diagnostic must explain missing CompilerInvocation grant:\n{combined}"
+        "contained refusal diagnostic must mention CompilerInvocation:\n{combined}"
     );
 }
 
@@ -1015,13 +1056,10 @@ machine main()
 "#;
 
     let scratch = project::stage("chi-spoof-compiler-trait", &[("main.omg", fake_source)]);
-    let output = run_omega(
-        scratch.path(),
-        &["run", "--run-allow", "CompilerInvocation", "main.omg"],
-    );
+    let output = run_omega(scratch.path(), &["run", "main.omg"]);
     assert!(
         !output.status.success(),
-        "user-authored fake CompilerInvocation trait MUST be refused even with --run-allow CompilerInvocation:\n{}",
+        "user-authored fake CompilerInvocation trait MUST be refused:\n{}",
         format_output(&output)
     );
     let combined = project::combined_output(&output);

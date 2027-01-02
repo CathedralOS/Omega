@@ -1,22 +1,27 @@
-// End-to-end acceptance tests for standalone native Chi JIT compilation and
-// zero-`Unsafe`, zero-`dlopen` W^X execution:
+// End-to-end acceptance tests for standalone native in-process Chi JIT
+// compilation (`omega-as-library`) and zero-`Unsafe`, zero-`dlopen` W^X
+// execution:
 //
-// 1. `omega chi admit / compile-psi / compile-native / compile-provider` CLI
-//    surface compiles multi-export Chi byte-slice modules (`find_byte(@[u8],
-//    u8, u64)` + `xor_bytes(@mutable [u8], u8)`) into self-contained native
-//    images and verified schema-4 `OMGCMPD\0` component descriptions, refusing
-//    invalid Chi fail-closed.
+// 1. Removed ad-hoc `omega chi` CLI is rejected; the in-process
+//    `ToolchainCompilerInvocationHost` library compiles multi-export Chi
+//    byte-slice modules (`find_byte(@[u8], u8, u64)` + `xor_bytes(@mutable [u8],
+//    u8)`) into self-contained native images and verified schema-4 `OMGCMPD\0`
+//    component descriptions, refusing invalid Chi fail-closed.
 // 2. A real standalone native Omega executable built with `omega build` (zero
-//    `Unsafe` reach, zero `dlopen`) verifies `OMGCMPD\0` BLAKE3 realization
-//    identity, rejects a tampered description digest, decodes the ELF64
-//    container, installs v1 into W^X OS pages via linear `CodePlacement`,
-//    resolves `find_byte` and `xor_bytes` via `resolve_installed_entry`,
-//    refuses private helper `find_byte_loop`, invokes both natively on
-//    `@[u8]` and `@mutable [u8]` slices (verifying exact return values and
-//    in-place mutation), retires & releases v1 cleanly, installs and invokes
-//    v2, and retires & releases v2 cleanly.
-// 3. Compile-time negative twin: forging an `InstalledEntry` without
-//    `resolve_installed_entry` is rejected at compile time.
+//    `Unsafe` reach, zero `dlopen`, zero subprocesses, zero `--run-allow`) calls
+//    `{omega}/compiler/compiler.omg::CompilerInvocation` directly in-process via
+//    `libomega_compiler` (`open_session`, `admit_chi_bytes`, `compile_chi_to_psi`,
+//    `compile_chi_to_native`, `compile_chi_to_provider`), verifies `OMGCMPD\0`
+//    BLAKE3 realization identity, rejects a tampered description digest, decodes
+//    the ELF64 container, installs v1 into W^X OS pages via linear
+//    `CodePlacement`, resolves `find_byte` and `xor_bytes` via
+//    `resolve_installed_entry`, refuses private helper `find_byte_loop`, invokes
+//    both natively on `@[u8]` and `@mutable [u8]` slices (verifying exact return
+//    values and in-place mutation), retires & releases v1 cleanly, compiles and
+//    installs v2 in-process, invokes v2, and retires & releases v2 cleanly.
+// 3. Compile-time negative twins: forging an `InstalledEntry` without
+//    `resolve_installed_entry` or forging a user custody domain is rejected at
+//    compile time.
 
 #![deny(clippy::wildcard_enum_match_arm)]
 
@@ -27,12 +32,17 @@ use chi::{
 };
 use chi_wire::encode_chi;
 use component_description::decode_component_description_with_artifact;
+use omega::compiler_invocation::ToolchainCompilerInvocationHost;
 use platform_custody::temporary_directory::TemporaryDirectory;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use target::TargetProfile;
 use terminal_runtime::embedding::decode_self_contained_native_image;
+use terminal_runtime::{
+    CompilerChiInput, CompilerInvocationHost, CompilerStatusCode, CompilerTargetArchitecture,
+    CompilerTargetEnvironment, CompilerTargetOperatingSystem,
+};
 
 fn omega_binary() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_omega"))
@@ -377,95 +387,114 @@ fn build_chi_byte_ops_wire_module(match_bias: u64, xor_key_mask: u8) -> Vec<u8> 
     encode_chi(storage.view()).expect("encode byte_ops Chi wire bytes")
 }
 
-#[test]
-fn omega_chi_cli_compiles_byte_ops_to_native_provider_and_rejects_invalid() {
-    let scratch =
-        TemporaryDirectory::create("omega-chi-cli-compile-provider", false).expect("scratch");
-    let chi_path = scratch.path().join("byte_ops.chi");
-    let psi_path = scratch.path().join("byte_ops.psi");
-    let native_only_path = scratch.path().join("byte_ops_only.so");
-    let provider_image_path = scratch.path().join("provider_image.bin");
-    let provider_desc_path = scratch.path().join("provider_desc.bin");
+fn host_compiler_target() -> CompilerTargetEnvironment {
+    match TargetProfile::host() {
+        TargetProfile::LinuxX64 => CompilerTargetEnvironment {
+            architecture: CompilerTargetArchitecture::X86_64,
+            operating_system: CompilerTargetOperatingSystem::Linux,
+        },
+        TargetProfile::LinuxArm64 => CompilerTargetEnvironment {
+            architecture: CompilerTargetArchitecture::Arm64,
+            operating_system: CompilerTargetOperatingSystem::Linux,
+        },
+        TargetProfile::MacosArm64 => CompilerTargetEnvironment {
+            architecture: CompilerTargetArchitecture::Arm64,
+            operating_system: CompilerTargetOperatingSystem::MacOs,
+        },
+        TargetProfile::MacosX64 => CompilerTargetEnvironment {
+            architecture: CompilerTargetArchitecture::X86_64,
+            operating_system: CompilerTargetOperatingSystem::MacOs,
+        },
+        TargetProfile::WindowsX64 => CompilerTargetEnvironment {
+            architecture: CompilerTargetArchitecture::X86_64,
+            operating_system: CompilerTargetOperatingSystem::Windows,
+        },
+        TargetProfile::WindowsArm64 => CompilerTargetEnvironment {
+            architecture: CompilerTargetArchitecture::Arm64,
+            operating_system: CompilerTargetOperatingSystem::Windows,
+        },
+        TargetProfile::UefiX64
+        | TargetProfile::CrossPlatformCli
+        | TargetProfile::LocalUnchecked
+        | TargetProfile::AlphaBootstrap
+        | TargetProfile::Wasm32Wasi
+        | TargetProfile::Wasm32Freestanding
+        | TargetProfile::Wasm32WasiP2
+        | TargetProfile::Wasm64Wasi
+        | TargetProfile::Wasm64Freestanding
+        | TargetProfile::LinuxRiscv64
+        | TargetProfile::IosArm64
+        | TargetProfile::IosArm64Simulator => {
+            panic!(
+                "unsupported host target profile: {:?}",
+                TargetProfile::host()
+            )
+        }
+    }
+}
 
+#[test]
+fn omega_chi_cli_is_removed_and_in_process_compiler_library_compiles_provider() {
+    let scratch =
+        TemporaryDirectory::create("omega-chi-in-process-library", false).expect("scratch");
+    let chi_path = scratch.path().join("byte_ops.chi");
     let chi_wire = build_chi_byte_ops_wire_module(0, 0);
     fs::write(&chi_path, &chi_wire).unwrap();
 
-    // 1. `omega chi admit`
-    let admit_out = run_omega(
+    // 1. Removed ad-hoc `omega chi` CLI command MUST be rejected.
+    let cli_reject = run_omega(
         scratch.path(),
         &["chi", "admit", chi_path.to_str().unwrap()],
     );
     assert!(
-        admit_out.status.success(),
-        "omega chi admit failed:\n{}",
-        format_output(&admit_out)
+        !cli_reject.status.success(),
+        "removed `omega chi` CLI command MUST be rejected:\n{}",
+        format_output(&cli_reject)
     );
 
-    // 2. `omega chi compile-psi`
-    let psi_out = run_omega(
-        scratch.path(),
-        &[
-            "chi",
-            "compile-psi",
-            "--output",
-            psi_path.to_str().unwrap(),
-            chi_path.to_str().unwrap(),
-        ],
-    );
-    assert!(
-        psi_out.status.success(),
-        "omega chi compile-psi failed:\n{}",
-        format_output(&psi_out)
-    );
-    let psi_bytes = fs::read(&psi_path).unwrap();
-    assert!(psi_bytes.starts_with(b"PSITERM\0"));
+    // 2. Direct in-process `ToolchainCompilerInvocationHost` library compilation.
+    let host = ToolchainCompilerInvocationHost::new();
+    let target_env = host_compiler_target();
+    let session = host.open_session(target_env);
+    assert!(session > 0, "open_session must return nonzero token");
 
-    // 3. `omega chi compile-native`
-    let native_out = run_omega(
-        scratch.path(),
-        &[
-            "chi",
-            "compile-native",
-            "--output",
-            native_only_path.to_str().unwrap(),
-            chi_path.to_str().unwrap(),
-        ],
-    );
-    assert!(
-        native_out.status.success(),
-        "omega chi compile-native failed:\n{}",
-        format_output(&native_out)
-    );
+    let admit = host.admit_chi_bytes(session, target_env, &chi_wire);
+    assert_eq!(admit.status, CompilerStatusCode::Succeeded);
 
-    // 4. `omega chi compile-provider`
-    let provider_out = run_omega(
-        scratch.path(),
-        &[
-            "chi",
-            "compile-provider",
-            "--output",
-            provider_image_path.to_str().unwrap(),
-            "--wire",
-            provider_desc_path.to_str().unwrap(),
-            chi_path.to_str().unwrap(),
-        ],
+    let psi = host.compile_chi_to_psi(
+        session,
+        target_env,
+        CompilerChiInput::WireBytes(&chi_wire),
+        true,
     );
-    assert!(
-        provider_out.status.success(),
-        "omega chi compile-provider failed:\n{}",
-        format_output(&provider_out)
+    assert_eq!(psi.status, CompilerStatusCode::Succeeded);
+    assert!(psi.output_bytes.starts_with(b"PSITERM\0"));
+
+    let native = host.compile_chi_to_native(
+        session,
+        target_env,
+        CompilerChiInput::WireBytes(&chi_wire),
+        true,
     );
+    assert_eq!(native.status, CompilerStatusCode::Succeeded);
+    assert!(!native.output_bytes.is_empty());
 
-    let image_bytes = fs::read(&provider_image_path).unwrap();
-    let desc_bytes = fs::read(&provider_desc_path).unwrap();
-    assert!(desc_bytes.starts_with(b"OMGCMPD\0"));
+    let provider = host.compile_chi_to_provider(
+        session,
+        target_env,
+        CompilerChiInput::WireBytes(&chi_wire),
+        true,
+    );
+    assert_eq!(provider.status, CompilerStatusCode::Succeeded);
+    assert!(provider.description_bytes.starts_with(b"OMGCMPD\0"));
 
-    let (verified_desc, _artifact) = decode_component_description_with_artifact(&desc_bytes)
-        .expect("OMGCMPD description must verify");
+    let (verified_desc, _artifact) =
+        decode_component_description_with_artifact(&provider.description_bytes)
+            .expect("OMGCMPD description must verify");
     assert!(verified_desc.realization_identity.is_some());
 
     let host_profile = TargetProfile::host();
-    let decoded = decode_self_contained_native_image(host_profile, &image_bytes)
+    let decoded = decode_self_contained_native_image(host_profile, &provider.native_bytes)
         .expect("self-contained native provider image must decode");
     let expected_find = if matches!(
         host_profile,
@@ -497,34 +526,23 @@ fn omega_chi_cli_compiles_byte_ops_to_native_provider_and_rejects_invalid() {
         "private helper `find_byte_loop` must never be exported"
     );
 
-    // 5. Fail-closed negative twin: corrupted CHI0 bytes fail with non-zero exit code.
-    let corrupt_path = scratch.path().join("corrupt.chi");
-    fs::write(&corrupt_path, b"NOT_CHI_WIRE_BYTES").unwrap();
-    let bad_out = run_omega(
-        scratch.path(),
-        &[
-            "chi",
-            "compile-provider",
-            "--output",
-            provider_image_path.to_str().unwrap(),
-            "--wire",
-            provider_desc_path.to_str().unwrap(),
-            corrupt_path.to_str().unwrap(),
-        ],
+    // 3. Fail-closed negative twin: corrupted CHI0 bytes fail admission.
+    let bad = host.compile_chi_to_provider(
+        session,
+        target_env,
+        CompilerChiInput::WireBytes(b"NOT_CHI_WIRE_BYTES"),
+        true,
     );
-    assert!(
-        !bad_out.status.success(),
-        "corrupted CHI0 wire input must fail closed"
-    );
+    assert_eq!(bad.status, CompilerStatusCode::AdmissionRefused);
 }
 
 #[cfg(target_os = "linux")]
 #[test]
 fn standalone_native_binary_jits_chi_byte_slice_scanner_with_zero_unsafe() {
     let host_profile = TargetProfile::host();
-    let (target_name, elf_machine) = match host_profile {
-        TargetProfile::LinuxX64 => ("linux_x86_64", "ELF_MACHINE_X86_64"),
-        TargetProfile::LinuxArm64 => ("linux_arm64", "ELF_MACHINE_AARCH64"),
+    let (target_name, elf_machine, compiler_arch) = match host_profile {
+        TargetProfile::LinuxX64 => ("linux_x86_64", "ELF_MACHINE_X86_64", "X86_64"),
+        TargetProfile::LinuxArm64 => ("linux_arm64", "ELF_MACHINE_AARCH64", "Arm64"),
         TargetProfile::MacosArm64
         | TargetProfile::MacosX64
         | TargetProfile::WindowsX64
@@ -548,55 +566,33 @@ fn standalone_native_binary_jits_chi_byte_slice_scanner_with_zero_unsafe() {
     let scratch = TemporaryDirectory::create("standalone-native-chi-jit", false).expect("scratch");
     let v1_chi_path = scratch.path().join("v1.chi");
     let v2_chi_path = scratch.path().join("v2.chi");
-    let v1_img_path = scratch.path().join("v1.so");
-    let v1_desc_path = scratch.path().join("v1.desc");
-    let v2_img_path = scratch.path().join("v2.so");
-    let v2_desc_path = scratch.path().join("v2.desc");
 
+    // Write ONLY raw CHI0 wire modules — ZERO pre-compiled .so/.desc, ZERO subprocesses!
     fs::write(&v1_chi_path, build_chi_byte_ops_wire_module(0, 0)).unwrap();
     fs::write(&v2_chi_path, build_chi_byte_ops_wire_module(1000, 0x55)).unwrap();
 
-    // Compile v1 and v2 via `omega chi compile-provider`.
-    for (chi, img, desc) in [
-        (&v1_chi_path, &v1_img_path, &v1_desc_path),
-        (&v2_chi_path, &v2_img_path, &v2_desc_path),
-    ] {
-        let out = run_omega(
-            scratch.path(),
-            &[
-                "chi",
-                "compile-provider",
-                "--output",
-                img.to_str().unwrap(),
-                "--wire",
-                desc.to_str().unwrap(),
-                chi.to_str().unwrap(),
-            ],
-        );
-        assert!(
-            out.status.success(),
-            "omega chi compile-provider failed:\n{}",
-            format_output(&out)
-        );
-    }
-
-    // Build a standalone native Omega application with ZERO `Unsafe` and ZERO `dlopen`.
+    // Build a standalone native Omega application with ZERO `Unsafe`, ZERO `dlopen`,
+    // and ZERO subprocesses: it calls `{omega}/compiler/compiler.omg::CompilerInvocation`
+    // directly in-process via `libomega_compiler.so`.
     let app_dir = scratch.path().join("native_jit_app");
     fs::create_dir_all(&app_dir).unwrap();
 
     let build_source = r#"use main.omg as app;
 use {omega}/build/dependency.omg;
+use {omega}/compiler/compiler.omg as compiler;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/process/process_exit.omg as proc_exit;
+use {system}/provider/compiler_invocation.omg as compiler_host;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Application { name: "native_chi_jit_runner" };
-    let allowed: [BoundaryServiceReference; 6] = [
+    let allowed: [BoundaryServiceReference; 7] = [
         Build::service::<|proc_exit|::ProcessExit>(builder),
         Build::service::<|vm|::OsPageMemory>(builder),
+        Build::service::<|compiler|::CompilerInvocation>(builder),
         Build::service::<|fs_auth|::FilesystemContentRead>(builder),
         Build::service::<|fs_auth|::FilesystemContentWrite>(builder),
         Build::service::<|fs_auth|::FilesystemMetadataMutation>(builder),
@@ -604,6 +600,12 @@ machine build(
     ];
     let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
     _ = |dependency|::add(builder, system, @allowed[..]);
+    Build::select_provider::<|compiler|::CompilerInvocation, |compiler_host|::NativeCompilerInvocation>(builder, linux_x86_64);
+    Build::select_provider::<|compiler|::CompilerInvocation, |compiler_host|::NativeCompilerInvocation>(builder, linux_arm64);
+    Build::select_provider::<|compiler|::CompilerInvocation, |compiler_host|::NativeCompilerInvocation>(builder, macos_arm64);
+    Build::select_provider::<|compiler|::CompilerInvocation, |compiler_host|::NativeCompilerInvocation>(builder, macos_x86_64);
+    Build::select_provider::<|compiler|::CompilerInvocation, |compiler_host|::NativeCompilerInvocation>(builder, windows_x86_64);
+    Build::select_provider::<|compiler|::CompilerInvocation, |compiler_host|::NativeCompilerInvocation>(builder, windows_arm64);
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
@@ -613,13 +615,13 @@ machine build(
 }
 "#;
 
-    let v1_img_lit = v1_img_path.to_str().unwrap();
-    let v1_desc_lit = v1_desc_path.to_str().unwrap();
-    let v2_img_lit = v2_img_path.to_str().unwrap();
-    let v2_desc_lit = v2_desc_path.to_str().unwrap();
+    let v1_chi_lit = v1_chi_path.to_str().unwrap();
+    let v2_chi_lit = v2_chi_path.to_str().unwrap();
 
     let main_source = format!(
-        r#"use {{omega}}/language/core/authority/filesystem_authority.omg as fs_auth;
+        r#"use {{omega}}/compiler/chi.omg as chi;
+use {{omega}}/compiler/compiler.omg as compiler;
+use {{omega}}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {{omega}}/language/core/process/process_exit.omg as proc_exit;
 use {{omega}}/language/core/types/never.omg;
 use {{system}}/executable_installation/executable_installation.omg as exec;
@@ -633,6 +635,32 @@ machine fail_with(code: i32) -> |never|::Never
     reaches |proc_exit|::ProcessExit
 {{
     |proc_exit|::ProcessExit::exit_process(code)
+}}
+
+machine status_succeeded(status: |compiler|::CompileStatus) -> bool8
+    reaches none
+{{
+    transition status {{
+        |compiler|::CompileStatus::Succeeded -> true,
+        |compiler|::CompileStatus::AdmissionRefused -> false,
+        |compiler|::CompileStatus::CheckRefused -> false,
+        |compiler|::CompileStatus::EmissionRefused -> false,
+        |compiler|::CompileStatus::OutputBufferTooSmall -> false,
+        |compiler|::CompileStatus::UnsupportedTarget -> false
+    }}
+}}
+
+machine status_admission_refused(status: |compiler|::CompileStatus) -> bool8
+    reaches none
+{{
+    transition status {{
+        |compiler|::CompileStatus::AdmissionRefused -> true,
+        |compiler|::CompileStatus::Succeeded -> false,
+        |compiler|::CompileStatus::CheckRefused -> false,
+        |compiler|::CompileStatus::EmissionRefused -> false,
+        |compiler|::CompileStatus::OutputBufferTooSmall -> false,
+        |compiler|::CompileStatus::UnsupportedTarget -> false
+    }}
 }}
 
 machine retire_and_release(placement: |exec|::CodePlacement) -> bool8
@@ -661,173 +689,248 @@ machine retire_and_release(placement: |exec|::CodePlacement) -> bool8
 public machine main()
     blocks?
     terminates?
-    reaches |proc_exit|::ProcessExit + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    reaches |proc_exit|::ProcessExit
+        + |vm|::OsPageMemory
+        + |compiler|::CompilerInvocation
+        + |fs_auth|::FilesystemContentRead
+        + |fs_auth|::FilesystemContentWrite
+        + |fs_auth|::FilesystemMetadataMutation
+        + |fs_auth|::FilesystemNamespaceMutation
 {{
+    mutable chi_buf: [u8; 65536];
+    mutable psi_buf: [u8; 65536];
     mutable image_buf: [u8; 262144];
     mutable desc_buf: [u8; 65536];
     mutable flat_buf: [u8; 262144];
+    mutable diag_records: [|compiler|::CompileDiagnostic; 4];
+    mutable diag_text: [u8; 1024];
 
-    // 1. Read v1 ELF64 image and verified OMGCMPD description emitted by `omega chi compile-provider`.
-    let v1_img_len: u64 = match blocks? |fs|::Filesystem::read_all("{v1_img_lit}" as + |paths|::Path, @mutable image_buf[..], 262144u64) {{
+    // 1. Open in-process compiler session via `libomega_compiler.so` (zero subprocess!).
+    let host_target: |compiler|::TargetEnvironment = |compiler|::TargetEnvironment {{
+        architecture: |compiler|::TargetArchitecture::{compiler_arch},
+        operating_system: |compiler|::TargetOperatingSystem::Linux
+    }};
+    let session: |compiler|::CompilerSession = |compiler|::open_session(host_target);
+    match session.session_token > 0u64 {{
+        true -> {{}},
+        false -> {{ fail_with(1i32); }}
+    }};
+
+    // 2. Fail-closed in-process admission check on corrupted Chi wire bytes.
+    let bad_chi: [u8; 8] = [0x4eu8, 0x4fu8, 0x54u8, 0x5fu8, 0x43u8, 0x48u8, 0x49u8, 0x30u8];
+    let bad_admit: |compiler|::CompileResult = |compiler|::admit_chi_bytes(
+        session,
+        @bad_chi[..],
+        @mutable diag_records[..],
+        @mutable diag_text[..]
+    );
+    match status_admission_refused(bad_admit.status) && bad_admit.diagnostic_count > 0u64 {{
+        true -> {{}},
+        false -> {{ fail_with(2i32); }}
+    }};
+
+    // 3. Read raw v1 CHI0 wire bytes and compile in-process (admit + Psi + provider)!
+    let v1_chi_len: u64 = match blocks? |fs|::Filesystem::read_all("{v1_chi_lit}" as + |paths|::Path, @mutable chi_buf[..], 65536u64) {{
         |fs|::IoResult::Ok {{ count }} -> count,
         |fs|::IoResult::Error {{ kind as _ }} -> {{ fail_with(10i32); 0u64 }}
     }};
-    let v1_desc_len: u64 = match blocks? |fs|::Filesystem::read_all("{v1_desc_lit}" as + |paths|::Path, @mutable desc_buf[..], 65536u64) {{
-        |fs|::IoResult::Ok {{ count }} -> count,
-        |fs|::IoResult::Error {{ kind as _ }} -> {{ fail_with(11i32); 0u64 }}
-    }};
-
-    match v1_img_len > 0u64 && v1_img_len <= 262144u64 && v1_desc_len >= 46u64 && v1_desc_len <= 65536u64 {{
-        false -> {{ fail_with(12i32); }},
+    match v1_chi_len > 0u64 && v1_chi_len <= 65536u64 {{
+        false -> {{ fail_with(11i32); }},
         true -> {{
-            // 2. Fail-closed check: tampering 1 bit in OMGCMPD realization digest must reject.
-            let saved_byte: u8 = desc_buf[v1_desc_len - 1u64];
-            desc_buf[v1_desc_len - 1u64] = saved_byte ^ 0x01u8;
-            match |native_img|::install_verified_elf64_provider(
-                1u64,
-                "{target_name}",
-                |native_img|::{elf_machine},
-                @image_buf[0u64..v1_img_len],
-                @desc_buf[0u64..v1_desc_len],
-                @mutable flat_buf[..]
-            ) {{
-                |native_img|::VerifiedNativeInstallResult::Rejected {{ error as _ }} -> {{}},
-                |native_img|::VerifiedNativeInstallResult::Ok {{ placement, layout as _ }} -> {{
-                    let _cleaned: bool8 = retire_and_release(move placement);
-                    fail_with(13i32);
-                }}
+            let admit_v1: |compiler|::CompileResult = |compiler|::admit_chi_bytes(
+                session,
+                @chi_buf[0u64..v1_chi_len],
+                @mutable diag_records[..],
+                @mutable diag_text[..]
+            );
+            match status_succeeded(admit_v1.status) {{
+                true -> {{}},
+                false -> {{ fail_with(3i32); }}
             }};
-            desc_buf[v1_desc_len - 1u64] = saved_byte;
 
-            // 3. Install verified v1 ELF64 image into W^X CodePlacement.
-            match |native_img|::install_verified_elf64_provider(
-                1u64,
-                "{target_name}",
-                |native_img|::{elf_machine},
-                @image_buf[0u64..v1_img_len],
-                @desc_buf[0u64..v1_desc_len],
-                @mutable flat_buf[..]
-            ) {{
-                |native_img|::VerifiedNativeInstallResult::Rejected {{ error as _ }} -> {{ fail_with(14i32); }},
-                |native_img|::VerifiedNativeInstallResult::Ok {{ placement as v1_placement, layout as v1_layout }} -> {{
-                    // Private helper must NOT be exported.
-                    match |native_img|::find_elf64_export(@image_buf[0u64..v1_img_len], v1_layout, "find_byte_loop") {{
-                        |native_img|::NativeExportLookupResult::Rejected {{ error as _ }} -> {{}},
-                        |native_img|::NativeExportLookupResult::Ok {{ offset as _ }} -> {{ fail_with(15i32); }}
-                    }};
+            let psi_v1: |compiler|::CompileResult = |compiler|::compile_chi_to_psi(
+                |compiler|::compile_chi_request(session, |chi|::ChiArtifact::WireBytes {{ bytes: @chi_buf[0u64..v1_chi_len] }}),
+                @mutable psi_buf[..],
+                @mutable diag_records[..],
+                @mutable diag_text[..]
+            );
+            match status_succeeded(psi_v1.status) && psi_v1.output_bytes_written >= 8u64 && psi_buf[0u64] == 0x50u8 && psi_buf[1u64] == 0x53u8 {{
+                true -> {{}},
+                false -> {{ fail_with(4i32); }}
+            }};
 
-                    let find_off_v1: u64 = match |native_img|::find_elf64_export(@image_buf[0u64..v1_img_len], v1_layout, "find_byte") {{
-                        |native_img|::NativeExportLookupResult::Ok {{ offset }} -> offset,
-                        |native_img|::NativeExportLookupResult::Rejected {{ error as _ }} -> {{ fail_with(16i32); 0u64 }}
-                    }};
-                    let xor_off_v1: u64 = match |native_img|::find_elf64_export(@image_buf[0u64..v1_img_len], v1_layout, "xor_bytes") {{
-                        |native_img|::NativeExportLookupResult::Ok {{ offset }} -> offset,
-                        |native_img|::NativeExportLookupResult::Rejected {{ error as _ }} -> {{ fail_with(17i32); 0u64 }}
-                    }};
-
-                    let find_entry_v1: |exec|::InstalledEntry in |exec|::InstalledEntry::Verified = match |exec|::resolve_installed_entry(@v1_placement, find_off_v1) {{
-                        |exec|::InstalledEntryResult::Ok {{ entry }} -> entry,
-                        |exec|::InstalledEntryResult::Rejected {{ error as _ }} -> {{
-                            let _cleaned: bool8 = retire_and_release(move v1_placement);
-                            fail_with(18i32)
+            let v1_compiled: |compiler|::CompileProviderResult = |compiler|::compile_chi_to_provider(
+                |compiler|::compile_chi_request(session, |chi|::ChiArtifact::WireBytes {{ bytes: @chi_buf[0u64..v1_chi_len] }}),
+                @mutable image_buf[..],
+                @mutable desc_buf[..],
+                @mutable diag_records[..],
+                @mutable diag_text[..]
+            );
+            let v1_img_len: u64 = v1_compiled.native_bytes_written;
+            let v1_desc_len: u64 = v1_compiled.description_bytes_written;
+            match status_succeeded(v1_compiled.status) && v1_img_len > 0u64 && v1_img_len <= 262144u64 && v1_desc_len >= 46u64 && v1_desc_len <= 65536u64 {{
+                false -> {{ fail_with(12i32); }},
+                true -> {{
+                    // 4. Fail-closed check: tampering 1 bit in OMGCMPD realization digest must reject.
+                    let saved_byte: u8 = desc_buf[v1_desc_len - 1u64];
+                    desc_buf[v1_desc_len - 1u64] = saved_byte ^ 0x01u8;
+                    match |native_img|::install_verified_elf64_provider(
+                        1u64,
+                        "{target_name}",
+                        |native_img|::{elf_machine},
+                        @image_buf[0u64..v1_img_len],
+                        @desc_buf[0u64..v1_desc_len],
+                        @mutable flat_buf[..]
+                    ) {{
+                        |native_img|::VerifiedNativeInstallResult::Rejected {{ error as _ }} -> {{}},
+                        |native_img|::VerifiedNativeInstallResult::Ok {{ placement, layout as _ }} -> {{
+                            let _cleaned: bool8 = retire_and_release(move placement);
+                            fail_with(13i32);
                         }}
                     }};
-                    let xor_entry_v1: |exec|::InstalledEntry in |exec|::InstalledEntry::Verified = match |exec|::resolve_installed_entry(@v1_placement, xor_off_v1) {{
-                        |exec|::InstalledEntryResult::Ok {{ entry }} -> entry,
-                        |exec|::InstalledEntryResult::Rejected {{ error as _ }} -> {{
-                            let _cleaned: bool8 = retire_and_release(move v1_placement);
-                            fail_with(19i32)
-                        }}
-                    }};
+                    desc_buf[v1_desc_len - 1u64] = saved_byte;
 
-                    let haystack: [u8; 8] = [0x61u8, 0x62u8, 0x7au8, 0x64u8, 0x65u8, 0x7au8, 0x67u8, 0x68u8];
-                    let first_hit: u64 = |native_call|::invoke_bytes_u8_u64(@find_entry_v1, @haystack[..], 0x7au8, 0u64);
-                    let second_hit: u64 = |native_call|::invoke_bytes_u8_u64(@find_entry_v1, @haystack[..], 0x7au8, 3u64);
-                    let missing_hit: u64 = |native_call|::invoke_bytes_u8_u64(@find_entry_v1, @haystack[..], 0xffu8, 0u64);
-                    match first_hit == 2u64 && second_hit == 5u64 && missing_hit == 8u64 {{
-                        true -> {{}},
-                        false -> {{
-                            let _cleaned: bool8 = retire_and_release(move v1_placement);
-                            fail_with(20i32);
-                        }}
-                    }};
+                    // 5. Install verified v1 ELF64 image into W^X CodePlacement.
+                    match |native_img|::install_verified_elf64_provider(
+                        1u64,
+                        "{target_name}",
+                        |native_img|::{elf_machine},
+                        @image_buf[0u64..v1_img_len],
+                        @desc_buf[0u64..v1_desc_len],
+                        @mutable flat_buf[..]
+                    ) {{
+                        |native_img|::VerifiedNativeInstallResult::Rejected {{ error as _ }} -> {{ fail_with(14i32); }},
+                        |native_img|::VerifiedNativeInstallResult::Ok {{ placement as v1_placement, layout as v1_layout }} -> {{
+                            // Private helper must NOT be exported.
+                            match |native_img|::find_elf64_export(@image_buf[0u64..v1_img_len], v1_layout, "find_byte_loop") {{
+                                |native_img|::NativeExportLookupResult::Rejected {{ error as _ }} -> {{}},
+                                |native_img|::NativeExportLookupResult::Ok {{ offset as _ }} -> {{ fail_with(15i32); }}
+                            }};
 
-                    mutable payload: [u8; 4] = [0x10u8, 0x20u8, 0x30u8, 0x40u8];
-                    let xor_sum_v1: u64 = |native_call|::invoke_mut_bytes_u8(@xor_entry_v1, @mutable payload[..], 0x5au8);
-                    match xor_sum_v1 == 328u64 && payload[0u64] == 0x4au8 && payload[1u64] == 0x7au8 && payload[2u64] == 0x6au8 && payload[3u64] == 0x1au8 {{
-                        true -> {{}},
-                        false -> {{
-                            let _cleaned: bool8 = retire_and_release(move v1_placement);
-                            fail_with(21i32);
-                        }}
-                    }};
+                            let find_off_v1: u64 = match |native_img|::find_elf64_export(@image_buf[0u64..v1_img_len], v1_layout, "find_byte") {{
+                                |native_img|::NativeExportLookupResult::Ok {{ offset }} -> offset,
+                                |native_img|::NativeExportLookupResult::Rejected {{ error as _ }} -> {{ fail_with(16i32); 0u64 }}
+                            }};
+                            let xor_off_v1: u64 = match |native_img|::find_elf64_export(@image_buf[0u64..v1_img_len], v1_layout, "xor_bytes") {{
+                                |native_img|::NativeExportLookupResult::Ok {{ offset }} -> offset,
+                                |native_img|::NativeExportLookupResult::Rejected {{ error as _ }} -> {{ fail_with(17i32); 0u64 }}
+                            }};
 
-                    // 4. Retire and unmap v1 W^X pages cleanly.
-                    match retire_and_release(move v1_placement) {{
-                        true -> {{}},
-                        false -> {{ fail_with(22i32); }}
-                    }};
+                            let find_entry_v1: |exec|::InstalledEntry in |exec|::InstalledEntry::Verified = match |exec|::resolve_installed_entry(@v1_placement, find_off_v1) {{
+                                |exec|::InstalledEntryResult::Ok {{ entry }} -> entry,
+                                |exec|::InstalledEntryResult::Rejected {{ error as _ }} -> {{
+                                    let _cleaned: bool8 = retire_and_release(move v1_placement);
+                                    fail_with(18i32)
+                                }}
+                            }};
+                            let xor_entry_v1: |exec|::InstalledEntry in |exec|::InstalledEntry::Verified = match |exec|::resolve_installed_entry(@v1_placement, xor_off_v1) {{
+                                |exec|::InstalledEntryResult::Ok {{ entry }} -> entry,
+                                |exec|::InstalledEntryResult::Rejected {{ error as _ }} -> {{
+                                    let _cleaned: bool8 = retire_and_release(move v1_placement);
+                                    fail_with(19i32)
+                                }}
+                            }};
 
-                    // 5. Era 2: load, verify, install, invoke, and release v2!
-                    let v2_img_len: u64 = match blocks? |fs|::Filesystem::read_all("{v2_img_lit}" as + |paths|::Path, @mutable image_buf[..], 262144u64) {{
-                        |fs|::IoResult::Ok {{ count }} -> count,
-                        |fs|::IoResult::Error {{ kind as _ }} -> {{ fail_with(23i32); 0u64 }}
-                    }};
-                    let v2_desc_len: u64 = match blocks? |fs|::Filesystem::read_all("{v2_desc_lit}" as + |paths|::Path, @mutable desc_buf[..], 65536u64) {{
-                        |fs|::IoResult::Ok {{ count }} -> count,
-                        |fs|::IoResult::Error {{ kind as _ }} -> {{ fail_with(24i32); 0u64 }}
-                    }};
-                    match v2_img_len > 0u64 && v2_img_len <= 262144u64 && v2_desc_len >= 46u64 && v2_desc_len <= 65536u64 {{
-                        false -> {{ fail_with(25i32); }},
-                        true ->
-                            match |native_img|::install_verified_elf64_provider(
-                                2u64,
-                                "{target_name}",
-                                |native_img|::{elf_machine},
-                                @image_buf[0u64..v2_img_len],
-                                @desc_buf[0u64..v2_desc_len],
-                                @mutable flat_buf[..]
-                            ) {{
-                                |native_img|::VerifiedNativeInstallResult::Rejected {{ error as _ }} -> {{ fail_with(26i32); }},
-                                |native_img|::VerifiedNativeInstallResult::Ok {{ placement as v2_placement, layout as v2_layout }} -> {{
-                                    let find_off_v2: u64 = match |native_img|::find_elf64_export(@image_buf[0u64..v2_img_len], v2_layout, "find_byte") {{
-                                        |native_img|::NativeExportLookupResult::Ok {{ offset }} -> offset,
-                                        |native_img|::NativeExportLookupResult::Rejected {{ error as _ }} -> {{ fail_with(27i32); 0u64 }}
-                                    }};
-                                    let xor_off_v2: u64 = match |native_img|::find_elf64_export(@image_buf[0u64..v2_img_len], v2_layout, "xor_bytes") {{
-                                        |native_img|::NativeExportLookupResult::Ok {{ offset }} -> offset,
-                                        |native_img|::NativeExportLookupResult::Rejected {{ error as _ }} -> {{ fail_with(28i32); 0u64 }}
-                                    }};
-                                    let find_entry_v2: |exec|::InstalledEntry in |exec|::InstalledEntry::Verified = match |exec|::resolve_installed_entry(@v2_placement, find_off_v2) {{
-                                        |exec|::InstalledEntryResult::Ok {{ entry }} -> entry,
-                                        |exec|::InstalledEntryResult::Rejected {{ error as _ }} -> {{
-                                            let _cleaned: bool8 = retire_and_release(move v2_placement);
-                                            fail_with(29i32)
-                                        }}
-                                    }};
-                                    let xor_entry_v2: |exec|::InstalledEntry in |exec|::InstalledEntry::Verified = match |exec|::resolve_installed_entry(@v2_placement, xor_off_v2) {{
-                                        |exec|::InstalledEntryResult::Ok {{ entry }} -> entry,
-                                        |exec|::InstalledEntryResult::Rejected {{ error as _ }} -> {{
-                                            let _cleaned: bool8 = retire_and_release(move v2_placement);
-                                            fail_with(30i32)
-                                        }}
-                                    }};
-                                    let biased_hit: u64 = |native_call|::invoke_bytes_u8_u64(@find_entry_v2, @haystack[..], 0x7au8, 0u64);
-                                    let xor_sum_v2: u64 = |native_call|::invoke_mut_bytes_u8(@xor_entry_v2, @mutable payload[..], 0x0fu8);
-                                    match biased_hit == 1002u64 && xor_sum_v2 == 160u64 && payload[0u64] == 0x10u8 && payload[1u64] == 0x20u8
-                                        && payload[2u64] == 0x30u8 && payload[3u64] == 0x40u8 {{
-                                        true -> {{}},
-                                        false -> {{
-                                            let _cleaned: bool8 = retire_and_release(move v2_placement);
-                                            fail_with(31i32);
-                                        }}
-                                    }};
-                                    match retire_and_release(move v2_placement) {{
-                                        true -> {{}},
-                                        false -> {{ fail_with(32i32); }}
+                            let haystack: [u8; 8] = [0x61u8, 0x62u8, 0x7au8, 0x64u8, 0x65u8, 0x7au8, 0x67u8, 0x68u8];
+                            let first_hit: u64 = |native_call|::invoke_bytes_u8_u64(@find_entry_v1, @haystack[..], 0x7au8, 0u64);
+                            let second_hit: u64 = |native_call|::invoke_bytes_u8_u64(@find_entry_v1, @haystack[..], 0x7au8, 3u64);
+                            let missing_hit: u64 = |native_call|::invoke_bytes_u8_u64(@find_entry_v1, @haystack[..], 0xffu8, 0u64);
+                            match first_hit == 2u64 && second_hit == 5u64 && missing_hit == 8u64 {{
+                                true -> {{}},
+                                false -> {{
+                                    let _cleaned: bool8 = retire_and_release(move v1_placement);
+                                    fail_with(20i32);
+                                }}
+                            }};
+
+                            mutable payload: [u8; 4] = [0x10u8, 0x20u8, 0x30u8, 0x40u8];
+                            let xor_sum_v1: u64 = |native_call|::invoke_mut_bytes_u8(@xor_entry_v1, @mutable payload[..], 0x5au8);
+                            match xor_sum_v1 == 328u64 && payload[0u64] == 0x4au8 && payload[1u64] == 0x7au8 && payload[2u64] == 0x6au8 && payload[3u64] == 0x1au8 {{
+                                true -> {{}},
+                                false -> {{
+                                    let _cleaned: bool8 = retire_and_release(move v1_placement);
+                                    fail_with(21i32);
+                                }}
+                            }};
+
+                            // 6. Retire and unmap v1 W^X pages cleanly.
+                            match retire_and_release(move v1_placement) {{
+                                true -> {{}},
+                                false -> {{ fail_with(22i32); }}
+                            }};
+
+                            // 7. Era 2: read raw v2 CHI0 wire bytes, compile IN-PROCESS, verify, install, invoke, and release v2!
+                            let v2_chi_len: u64 = match blocks? |fs|::Filesystem::read_all("{v2_chi_lit}" as + |paths|::Path, @mutable chi_buf[..], 65536u64) {{
+                                |fs|::IoResult::Ok {{ count }} -> count,
+                                |fs|::IoResult::Error {{ kind as _ }} -> {{ fail_with(23i32); 0u64 }}
+                            }};
+                            match v2_chi_len > 0u64 && v2_chi_len <= 65536u64 {{
+                                false -> {{ fail_with(24i32); }},
+                                true -> {{
+                                    let v2_compiled: |compiler|::CompileProviderResult = |compiler|::compile_chi_to_provider(
+                                        |compiler|::compile_chi_request(session, |chi|::ChiArtifact::WireBytes {{ bytes: @chi_buf[0u64..v2_chi_len] }}),
+                                        @mutable image_buf[..],
+                                        @mutable desc_buf[..],
+                                        @mutable diag_records[..],
+                                        @mutable diag_text[..]
+                                    );
+                                    let v2_img_len: u64 = v2_compiled.native_bytes_written;
+                                    let v2_desc_len: u64 = v2_compiled.description_bytes_written;
+                                    match status_succeeded(v2_compiled.status) && v2_img_len > 0u64 && v2_img_len <= 262144u64 && v2_desc_len >= 46u64 && v2_desc_len <= 65536u64 {{
+                                        false -> {{ fail_with(25i32); }},
+                                        true ->
+                                            match |native_img|::install_verified_elf64_provider(
+                                                2u64,
+                                                "{target_name}",
+                                                |native_img|::{elf_machine},
+                                                @image_buf[0u64..v2_img_len],
+                                                @desc_buf[0u64..v2_desc_len],
+                                                @mutable flat_buf[..]
+                                            ) {{
+                                                |native_img|::VerifiedNativeInstallResult::Rejected {{ error as _ }} -> {{ fail_with(26i32); }},
+                                                |native_img|::VerifiedNativeInstallResult::Ok {{ placement as v2_placement, layout as v2_layout }} -> {{
+                                                    let find_off_v2: u64 = match |native_img|::find_elf64_export(@image_buf[0u64..v2_img_len], v2_layout, "find_byte") {{
+                                                        |native_img|::NativeExportLookupResult::Ok {{ offset }} -> offset,
+                                                        |native_img|::NativeExportLookupResult::Rejected {{ error as _ }} -> {{ fail_with(27i32); 0u64 }}
+                                                    }};
+                                                    let xor_off_v2: u64 = match |native_img|::find_elf64_export(@image_buf[0u64..v2_img_len], v2_layout, "xor_bytes") {{
+                                                        |native_img|::NativeExportLookupResult::Ok {{ offset }} -> offset,
+                                                        |native_img|::NativeExportLookupResult::Rejected {{ error as _ }} -> {{ fail_with(28i32); 0u64 }}
+                                                    }};
+                                                    let find_entry_v2: |exec|::InstalledEntry in |exec|::InstalledEntry::Verified = match |exec|::resolve_installed_entry(@v2_placement, find_off_v2) {{
+                                                        |exec|::InstalledEntryResult::Ok {{ entry }} -> entry,
+                                                        |exec|::InstalledEntryResult::Rejected {{ error as _ }} -> {{
+                                                            let _cleaned: bool8 = retire_and_release(move v2_placement);
+                                                            fail_with(29i32)
+                                                        }}
+                                                    }};
+                                                    let xor_entry_v2: |exec|::InstalledEntry in |exec|::InstalledEntry::Verified = match |exec|::resolve_installed_entry(@v2_placement, xor_off_v2) {{
+                                                        |exec|::InstalledEntryResult::Ok {{ entry }} -> entry,
+                                                        |exec|::InstalledEntryResult::Rejected {{ error as _ }} -> {{
+                                                            let _cleaned: bool8 = retire_and_release(move v2_placement);
+                                                            fail_with(30i32)
+                                                        }}
+                                                    }};
+                                                    let biased_hit: u64 = |native_call|::invoke_bytes_u8_u64(@find_entry_v2, @haystack[..], 0x7au8, 0u64);
+                                                    let xor_sum_v2: u64 = |native_call|::invoke_mut_bytes_u8(@xor_entry_v2, @mutable payload[..], 0x0fu8);
+                                                    match biased_hit == 1002u64 && xor_sum_v2 == 160u64 && payload[0u64] == 0x10u8 && payload[1u64] == 0x20u8
+                                                        && payload[2u64] == 0x30u8 && payload[3u64] == 0x40u8 {{
+                                                        true -> {{}},
+                                                        false -> {{
+                                                            let _cleaned: bool8 = retire_and_release(move v2_placement);
+                                                            fail_with(31i32);
+                                                        }}
+                                                    }};
+                                                    match retire_and_release(move v2_placement) {{
+                                                        true -> {{}},
+                                                        false -> {{ fail_with(32i32); }}
+                                                    }};
+                                                }}
+                                            }}
                                     }};
                                 }}
-                            }}
+                            }};
+                        }}
                     }};
                 }}
             }};
@@ -858,8 +961,10 @@ public machine main()
     );
     let build_stderr = String::from_utf8_lossy(&build_out.stderr);
     assert!(
-        !build_stderr.contains("native_image.omg") && !build_stderr.contains("native_call.omg"),
-        "expected warning-free compilation of native_image.omg and native_call.omg, got:\n{}",
+        !build_stderr.contains("native_image.omg")
+            && !build_stderr.contains("native_call.omg")
+            && !build_stderr.contains("compiler_invocation.omg"),
+        "expected warning-free compilation of provider/compiler runtime modules, got:\n{}",
         build_stderr
     );
 
@@ -870,12 +975,24 @@ public machine main()
         exe_path.display()
     );
 
+    let lib_dir = omega_binary()
+        .parent()
+        .expect("omega binary parent directory")
+        .to_path_buf();
+    let lib_path = lib_dir.join("libomega_compiler.so");
+    assert!(
+        lib_path.is_file(),
+        "expected built in-process compiler library at {} (build with `cargo build --release -p omega-compiler-cabi`)",
+        lib_path.display()
+    );
+
     let run_out = Command::new(&exe_path)
+        .env("LD_LIBRARY_PATH", &lib_dir)
         .output()
         .expect("execute standalone native Chi JIT binary");
     assert!(
         run_out.status.success(),
-        "standalone native Chi JIT binary failed:\n{}",
+        "standalone native in-process Chi JIT binary failed:\n{}",
         format_output(&run_out)
     );
 }

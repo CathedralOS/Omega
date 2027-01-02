@@ -6,8 +6,8 @@
 // WebAssembly `\0asm` provider modules (zero ambient imports).
 //
 // Security boundary:
-// - Constructed ONLY when the user explicitly grants `--run-allow ProviderLoader`
-//   or embeds `ToolchainProviderLoaderHost` in a trusted `TerminalRuntimeRequest`.
+// - Supplied to trusted `omega run` and trusted embedding runtimes; contained
+//   untrusted saved `.psi` execution leaves `ProviderLoader` unprovided.
 // - Every `OMGCMPD\0` description is verified independently against its embedded
 //   `PSITERM\0` artifact (schema v4, zero unmet imports, zero custody/outgoing
 //   demands, and only `StackProvision` obligations permitted on native realizations).
