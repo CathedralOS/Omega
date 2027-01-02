@@ -285,6 +285,23 @@ method_fields! {
 
 pub(crate) struct Schemas;
 
+// Surface equality resolves local names and deliberately ignores their order.
+// Sharing a wire definition must preserve even unused slots and their indices.
+fn same_definition(left: &ServiceSurface, right: &ServiceSurface) -> bool {
+    let ServiceSurface {
+        trait_name,
+        identities,
+        trait_package_identity,
+        receiver_applications,
+        methods,
+    } = left;
+    *trait_name == right.trait_name
+        && *trait_package_identity == right.trait_package_identity
+        && identities == &right.identities
+        && receiver_applications == &right.receiver_applications
+        && methods == &right.methods
+}
+
 impl Schemas {
     pub(crate) fn write(
         writer: &mut Writer,
@@ -292,14 +309,28 @@ impl Schemas {
         layout: Layout,
     ) -> Result<(), CodecError> {
         writer.len("service schemas", rows.len())?;
-        for TerminalServiceSchema {
-            declaration,
-            application,
-            surface,
-        } in rows
-        {
+        for (index, row) in rows.iter().enumerate() {
+            let TerminalServiceSchema {
+                declaration,
+                application,
+                surface,
+            } = row;
             Index::write(writer, declaration)?;
             Index::write(writer, application)?;
+            if matches!(layout, Layout::Artifact) {
+                if !surface.trait_name.is_valid() {
+                    return Err(CodecError::MalformedStructuralFoundation(
+                        "absent service trait",
+                    ));
+                }
+                if let Some(owner) = rows[..index].iter().position(|prior| {
+                    Arc::ptr_eq(surface, &prior.surface) || same_definition(surface, &prior.surface)
+                }) {
+                    writer.u32(0);
+                    writer.len("service definition row", owner)?;
+                    continue;
+                }
+            }
             let ServiceSurface {
                 trait_name,
                 identities,
@@ -327,21 +358,46 @@ impl Schemas {
         reader: &mut Reader<'_>,
         account: &mut crate::LoadAccount,
     ) -> Result<Vec<TerminalServiceSchema>, CodecError> {
-        let count = bounded_count(reader, 25)?;
-        let mut schemas = Vec::with_capacity(count);
+        let count = bounded_count(reader, 16)?;
+        let mut schemas: Vec<TerminalServiceSchema> = Vec::with_capacity(count);
+        // Borrow the original bytes. Empty spans mark references, never targets.
+        let mut definitions: Vec<(&[u8], u64)> = Vec::with_capacity(count);
         for _ in 0..count {
             let declaration = Index::read(reader)?;
             let application = Index::read(reader)?;
+            let start = reader.remaining_slice();
             let trait_name = ProviderIdentity::read(reader)?;
+            if !trait_name.is_valid() {
+                let owner = reader.u32()? as usize;
+                if owner >= schemas.len() || definitions[owner].0.is_empty() {
+                    return Err(CodecError::NonCanonicalOrder(
+                        "service definition reference",
+                    ));
+                }
+                // Following phases still visit every logical surface, including
+                // the enclosing names restored in the defining row.
+                account.charge("shared service definition", definitions[owner].1)?;
+                schemas.push(TerminalServiceSchema {
+                    declaration,
+                    application,
+                    surface: Arc::clone(&schemas[owner].surface),
+                });
+                definitions.push((&[], 0));
+                continue;
+            }
             let identities = Identities::read(reader)?;
             let trait_package_identity = BoundaryPackage::read(reader)?;
             let receiver_applications = List::<Receiver>::read(reader)?;
+            let restored_before = account.used();
             let enclosing = identities.text(trait_name);
             let method_count = bounded_count(reader, 54)?;
             let mut methods = Vec::with_capacity(method_count);
             for _ in 0..method_count {
                 methods.push(read_method(reader, enclosing, account)?);
             }
+            let bytes = &start[..start.len() - reader.remaining()];
+            let restored = account.used() - restored_before;
+            definitions.push((bytes, restored.saturating_add(bytes.len() as u64)));
             schemas.push(TerminalServiceSchema {
                 declaration,
                 application,
@@ -353,6 +409,11 @@ impl Schemas {
                     methods,
                 }),
             });
+        }
+        definitions.retain(|(bytes, _)| !bytes.is_empty());
+        definitions.sort_unstable();
+        if definitions.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+            return Err(CodecError::NonCanonicalOrder("repeated service definition"));
         }
         Ok(schemas)
     }
@@ -452,6 +513,89 @@ mod tests {
         assert!(
             write_method(&mut Writer::default(), &ServiceMethod::default(), "Service").is_err()
         );
+    }
+
+    #[test]
+    fn service_definitions_share_only_exact_surfaces_and_keep_their_keys() {
+        let mut identities = ProviderIdentityTable::default();
+        let trait_name = identities.intern("Surface");
+        let mut names = TerminalIdentityTableBuilder::default();
+        let first = TerminalServiceSchema {
+            declaration: names.intern("first"),
+            application: names.intern("application"),
+            surface: Arc::new(ServiceSurface {
+                trait_name,
+                identities,
+                ..Default::default()
+            }),
+        };
+        let mut different = first.clone();
+        different.declaration = names.intern("different");
+        Arc::make_mut(&mut different.surface)
+            .identities
+            .intern("unused");
+        // Semantic equality alone does not preserve the local ID space.
+        assert_eq!(first.surface, different.surface);
+        let other = TerminalServiceSchema {
+            declaration: names.intern("other"),
+            application: names.intern("another"),
+            surface: Arc::new((*first.surface).clone()),
+        };
+        let encode = |rows: &[TerminalServiceSchema], layout| {
+            let mut writer = Writer::default();
+            Schemas::write(&mut writer, rows, layout).unwrap();
+            writer.finish()
+        };
+        let decode = |bytes: &[u8]| {
+            let mut account = crate::LoadAccount::open(Default::default(), bytes.len()).unwrap();
+            let mut reader = Reader::new(bytes);
+            let rows = Schemas::read(&mut reader, &mut account)?;
+            assert_eq!(reader.remaining(), 0);
+            Ok::<_, CodecError>(rows)
+        };
+        let rows = [first, different, other];
+        let mut bytes = encode(&rows, Layout::Artifact);
+        let inline = encode(&rows, Layout::Commitment);
+        assert_eq!(bytes.len(), encode(&rows[..2], Layout::Artifact).len() + 16);
+        let mut limited = crate::LoadAccount::open(
+            crate::PsiLoadLimits {
+                work_units: 0,
+                ..Default::default()
+            },
+            bytes.len(),
+        )
+        .unwrap();
+        assert!(matches!(
+            Schemas::read(&mut Reader::new(&bytes), &mut limited),
+            Err(CodecError::LoadWorkExhausted { .. })
+        ));
+        let loaded = decode(&bytes).unwrap();
+        assert_eq!(loaded.as_slice(), rows);
+        assert!(Arc::ptr_eq(&loaded[0].surface, &loaded[2].surface));
+        assert_eq!(loaded[1].surface.identities, rows[1].surface.identities);
+        assert_eq!(encode(&loaded, Layout::Commitment), inline);
+        assert!(matches!(
+            decode(&inline),
+            Err(CodecError::NonCanonicalOrder(_))
+        ));
+        assert!(decode(&bytes[..bytes.len() - 1]).is_err());
+        let reference = bytes.len() - 4;
+        for invalid in [2u32, 3, u32::MAX] {
+            bytes[reference..].copy_from_slice(&invalid.to_le_bytes());
+            assert!(matches!(
+                decode(&bytes),
+                Err(CodecError::NonCanonicalOrder(_))
+            ));
+        }
+        bytes[reference..].fill(0);
+        bytes[0] = 4;
+        bytes.extend_from_within(reference - 12..);
+        let last = bytes.len() - 4;
+        bytes[last] = 2;
+        assert!(matches!(
+            decode(&bytes),
+            Err(CodecError::NonCanonicalOrder(_))
+        ));
     }
 
     #[test]
