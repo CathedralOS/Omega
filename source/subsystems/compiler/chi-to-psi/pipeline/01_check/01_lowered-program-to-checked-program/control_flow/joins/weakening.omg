@@ -24,9 +24,100 @@ use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
 use {stage06_proof_prove}/prover.omg;
 use {stage06_proof_search}/splitting.omg;
 use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/page_run_pool.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
 public const STRUCTURAL_ARM_NONE: u32 = 4294967295u32;
+
+data EmptyEscalationToken [linear] {}
+
+data ProverPoolSlot [linear] {
+    case Empty(token: EmptyEscalationToken);
+    case Ready(pool: |prover|::ProverScratchPool);
+}
+
+data SearchScratchSlot [linear] {
+    case Empty(token: EmptyEscalationToken);
+    case Ready(scratch: |splitting|::SearchScratch);
+}
+
+// Lazily allocated, reusable escalation scratch holding both `ProverScratchPool`
+// and `SearchScratch` so repeated goal escalations inside a `JoinPlan` reuse
+// warm buffers with zero `mmap`/`munmap` churn.
+public data JoinEscalationScratch [linear] {
+    prover_slot: ProverPoolSlot;
+    search_slot: SearchScratchSlot;
+}
+
+machine consume_empty_escalation_token(
+    token: EmptyEscalationToken
+)
+    reaches none
+{
+    let {} = move token;
+}
+
+machine empty_prover_slot(
+) -> ProverPoolSlot
+    reaches none
+{
+    ProverPoolSlot::Empty { token: EmptyEscalationToken { } }
+}
+
+machine empty_search_slot(
+) -> SearchScratchSlot
+    reaches none
+{
+    SearchScratchSlot::Empty { token: EmptyEscalationToken { } }
+}
+
+machine swap_prover_slot(
+    slot: @mutable ProverPoolSlot,
+    replacement: ProverPoolSlot
+) -> ProverPoolSlot
+    reaches none
+{
+    let previous: ProverPoolSlot = move $slot;
+    $slot = move replacement;
+    move previous
+}
+
+machine swap_search_slot(
+    slot: @mutable SearchScratchSlot,
+    replacement: SearchScratchSlot
+) -> SearchScratchSlot
+    reaches none
+{
+    let previous: SearchScratchSlot = move $slot;
+    $slot = move replacement;
+    move previous
+}
+
+public machine join_escalation_scratch_create(
+) -> JoinEscalationScratch
+    reaches none
+{
+    JoinEscalationScratch {
+        prover_slot: empty_prover_slot(),
+        search_slot: empty_search_slot()
+    }
+}
+
+public machine join_escalation_scratch_release(
+    scratch: JoinEscalationScratch
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { prover_slot, search_slot } = move scratch;
+    match move search_slot {
+        SearchScratchSlot::Empty { token } -> consume_empty_escalation_token(move token),
+        SearchScratchSlot::Ready { scratch as sc } -> |splitting|::release_search_scratch(move sc)
+    };
+    match move prover_slot {
+        ProverPoolSlot::Empty { token } -> consume_empty_escalation_token(move token),
+        ProverPoolSlot::Ready { pool } -> |prover|::prover_pool_release(move pool)
+    };
+}
 
 // Escalates a single arrival goal `(premises |- goal_prop_id)` to:
 // 1. `stage06_proof_prove::prover_discharge_goal` (`DominatorTrailState` + `ordering/{comparison,order}`),
@@ -39,13 +130,27 @@ public machine escalate_goal_to_prover(
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
+    mutable scratch: JoinEscalationScratch = join_escalation_scratch_create();
+    let outcome: bool8 = escalate_goal_to_prover_with_scratch(@mutable scratch, arena, premises, goal_prop_id);
+    join_escalation_scratch_release(move scratch);
+    outcome
+}
+
+public machine escalate_goal_to_prover_with_scratch(
+    scratch: @mutable JoinEscalationScratch,
+    arena: @mutable |sa|::SymbolicPropArena,
+    premises: @[u32],
+    goal_prop_id: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
     let terminal_outcome: bool8 = match goal_prop_id == |sa|::SYMBOLIC_NONE {
         true -> false,
         false -> {
-            let proved_by_prover: bool8 = try_prover_escalation(@$arena, premises, goal_prop_id);
+            let proved_by_prover: bool8 = try_prover_escalation(@mutable scratch.prover_slot, @$arena, premises, goal_prop_id);
             match proved_by_prover {
                 true -> true,
-                false -> try_search_escalation(arena, premises, goal_prop_id)
+                false -> try_search_escalation(@mutable scratch.search_slot, arena, premises, goal_prop_id)
             }
         }
     };
@@ -85,36 +190,117 @@ public machine escalate_goal_to_prover(
         }
     }
 
-    machine try_prover_escalation(
+    machine run_prover_with_pool(
+        pool: @mutable |prover|::ProverScratchPool,
         arena: @|sa|::SymbolicPropArena,
         premises: @[u32],
         goal_prop_id: u32
     ) -> bool8
         reaches |virtual_memory|::OsPageMemory
     {
-        let terminal_outcome: bool8 = match |prover|::prover_pool_create() {
-            |prover|::ProverScratchPoolCreateOutcome::Failed -> false,
-            |prover|::ProverScratchPoolCreateOutcome::Ok { pool as pool_init } -> {
-                mutable pool: |prover|::ProverScratchPool = move pool_init;
-                let prop_cnt: u64 = |sa|::symbolic_arena_prop_len(arena) +| 1u64;
-                let term_cnt: u64 = |sa|::symbolic_arena_scalar_len(arena) +| 1u64;
-                let begun: bool8 = |prover|::prover_begin_machine(@mutable pool, term_cnt, prop_cnt, term_cnt);
-                let assumed: bool8 = begun && assume_all_premises(@mutable pool, arena, premises, 0u64);
-                let proved: bool8 = match assumed {
-                    false -> false,
-                    true -> {
-                        let out: |prover|::ProverOutcome = |prover|::prover_discharge_goal(@mutable pool, arena, 0u32, goal_prop_id, false);
-                        out.status == |prover|::PROVE_STATUS_PROVED_TRAIL || out.status == |prover|::PROVE_STATUS_PROVED_EXACT || out.status == |prover|::PROVE_STATUS_PROVED_ESCALATED
-                    }
-                };
-                |prover|::prover_pool_release(move pool);
-                proved
+        let prop_cnt: u64 = |sa|::symbolic_arena_prop_len(arena) +| 1u64;
+        let term_cnt: u64 = |sa|::symbolic_arena_scalar_len(arena) +| 1u64;
+        let begun: bool8 = |prover|::prover_begin_machine(pool, term_cnt, prop_cnt, term_cnt);
+        let assumed: bool8 = begun && assume_all_premises(pool, arena, premises, 0u64);
+        let proved: bool8 = match assumed {
+            false -> false,
+            true -> {
+                let out: |prover|::ProverOutcome = |prover|::prover_discharge_goal(pool, arena, 0u32, goal_prop_id, false);
+                out.status == |prover|::PROVE_STATUS_PROVED_TRAIL || out.status == |prover|::PROVE_STATUS_PROVED_EXACT || out.status == |prover|::PROVE_STATUS_PROVED_ESCALATED
             }
         };
-        terminal_outcome
+        proved
+    }
+
+    machine return_prover_slot(
+        slot: @mutable ProverPoolSlot,
+        pool: |prover|::ProverScratchPool
+    )
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let displaced: ProverPoolSlot = swap_prover_slot(slot, ProverPoolSlot::Ready { pool: move pool });
+        match move displaced {
+            ProverPoolSlot::Empty { token } -> consume_empty_escalation_token(move token),
+            ProverPoolSlot::Ready { pool as old_pool } -> |prover|::prover_pool_release(move old_pool)
+        };
+    }
+
+    machine try_prover_escalation(
+        slot: @mutable ProverPoolSlot,
+        arena: @|sa|::SymbolicPropArena,
+        premises: @[u32],
+        goal_prop_id: u32
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let taken: ProverPoolSlot = swap_prover_slot(slot, empty_prover_slot());
+        let outcome: bool8 = match move taken {
+            ProverPoolSlot::Ready { pool as pool_init } -> {
+                mutable pool: |prover|::ProverScratchPool = move pool_init;
+                let proved: bool8 = run_prover_with_pool(@mutable pool, arena, premises, goal_prop_id);
+                return_prover_slot(slot, move pool);
+                proved
+            },
+            ProverPoolSlot::Empty { token } -> {
+                consume_empty_escalation_token(move token);
+                match |prover|::prover_pool_create() {
+                    |prover|::ProverScratchPoolCreateOutcome::Failed -> false,
+                    |prover|::ProverScratchPoolCreateOutcome::Ok { pool as pool_init } -> {
+                        mutable pool: |prover|::ProverScratchPool = move pool_init;
+                        let proved: bool8 = run_prover_with_pool(@mutable pool, arena, premises, goal_prop_id);
+                        return_prover_slot(slot, move pool);
+                        proved
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine run_search_with_scratch(
+        sc: @mutable |splitting|::SearchScratch,
+        arena: @mutable |sa|::SymbolicPropArena,
+        premises: @[u32],
+        goal_prop_id: u32
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let empty_axioms: [u32; 0] = [];
+        let empty_shape: [u64; 0] = [];
+        let base_opts: |splitting|::SearchOptions = |splitting|::default_options();
+        let join_opts: |splitting|::SearchOptions = |splitting|::SearchOptions {
+            mode: base_opts.mode,
+            steps: 128u64,
+            combinations: 16u64,
+            case_subject: 0u32
+        };
+        let res: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
+            arena,
+            sc,
+            premises,
+            @empty_axioms[..],
+            goal_prop_id,
+            join_opts,
+            @empty_shape[..]
+        );
+        res.valid && res.proved
+    }
+
+    machine return_search_slot(
+        slot: @mutable SearchScratchSlot,
+        sc: |splitting|::SearchScratch
+    )
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let displaced: SearchScratchSlot = swap_search_slot(slot, SearchScratchSlot::Ready { scratch: move sc });
+        match move displaced {
+            SearchScratchSlot::Empty { token } -> consume_empty_escalation_token(move token),
+            SearchScratchSlot::Ready { scratch as old_sc } -> |splitting|::release_search_scratch(move old_sc)
+        };
     }
 
     machine try_search_escalation(
+        slot: @mutable SearchScratchSlot,
         arena: @mutable |sa|::SymbolicPropArena,
         premises: @[u32],
         goal_prop_id: u32
@@ -125,33 +311,29 @@ public machine escalate_goal_to_prover(
         let skip_large_disj: bool8 = gl.found && gl.node.kind == |sa|::PROP_NODE_DISJUNCTION && gl.node.b > 4u32;
         let terminal_outcome: bool8 = match skip_large_disj {
             true -> false,
-            false ->
-                match |splitting|::try_create_search_scratch() {
-                    |splitting|::SearchScratchCreateOutcome::Failed -> false,
-                    |splitting|::SearchScratchCreateOutcome::Ok { scratch as sc_init } -> {
+            false -> {
+                let taken: SearchScratchSlot = swap_search_slot(slot, empty_search_slot());
+                match move taken {
+                    SearchScratchSlot::Ready { scratch as sc_init } -> {
                         mutable sc: |splitting|::SearchScratch = move sc_init;
-                        let empty_axioms: [u32; 0] = [];
-                        let empty_shape: [u64; 0] = [];
-                        let base_opts: |splitting|::SearchOptions = |splitting|::default_options();
-                        let join_opts: |splitting|::SearchOptions = |splitting|::SearchOptions {
-                            mode: base_opts.mode,
-                            steps: 128u64,
-                            combinations: 16u64,
-                            case_subject: 0u32
-                        };
-                        let res: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
-                            arena,
-                            @mutable sc,
-                            premises,
-                            @empty_axioms[..],
-                            goal_prop_id,
-                            join_opts,
-                            @empty_shape[..]
-                        );
-                        |splitting|::release_search_scratch(move sc);
-                        res.valid && res.proved
+                        let proved: bool8 = run_search_with_scratch(@mutable sc, arena, premises, goal_prop_id);
+                        return_search_slot(slot, move sc);
+                        proved
+                    },
+                    SearchScratchSlot::Empty { token } -> {
+                        consume_empty_escalation_token(move token);
+                        match |splitting|::try_create_search_scratch() {
+                            |splitting|::SearchScratchCreateOutcome::Failed -> false,
+                            |splitting|::SearchScratchCreateOutcome::Ok { scratch as sc_init } -> {
+                                mutable sc: |splitting|::SearchScratch = move sc_init;
+                                let proved: bool8 = run_search_with_scratch(@mutable sc, arena, premises, goal_prop_id);
+                                return_search_slot(slot, move sc);
+                                proved
+                            }
+                        }
                     }
                 }
+            }
         };
         terminal_outcome
     }
@@ -172,7 +354,16 @@ public machine find_unique_structural_arm(
     let pl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, disj_prop_id);
     let outcome: u32 = match !pl.found || pl.node.kind != |sa|::PROP_NODE_DISJUNCTION || key_prop_id == |sa|::SYMBOLIC_NONE {
         true -> STRUCTURAL_ARM_NONE,
-        false -> scan_arms(arena, pl.node, key_prop_id, 0u32, 0u32, STRUCTURAL_ARM_NONE)
+        false ->
+            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> STRUCTURAL_ARM_NONE,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as st_init } -> {
+                    mutable stack: |dynamic_buffer|::DynamicBuffer<u32> = move st_init;
+                    let matched: u32 = scan_arms(arena, pl.node, key_prop_id, @mutable stack, 0u32, 0u32, STRUCTURAL_ARM_NONE);
+                    |dynamic_buffer|::release::<u32>(move stack);
+                    matched
+                }
+            }
     };
     outcome
 
@@ -260,24 +451,19 @@ public machine find_unique_structural_arm(
     machine arm_contains_key(
         arena: @|sa|::SymbolicPropArena,
         arm_id: u32,
-        key_id: u32
+        key_id: u32,
+        stack: @mutable |dynamic_buffer|::DynamicBuffer<u32>
     ) -> bool8
         reaches |virtual_memory|::OsPageMemory
     {
         let outcome: bool8 = match arm_id == key_id {
             true -> true,
-            false ->
-                match |dynamic_buffer|::allocate::<u32>(4u64) {
-                    |dynamic_buffer|::CreateOutcome::Failed -> false,
-                    |dynamic_buffer|::CreateOutcome::Ok { buffer as st_init } -> {
-                        mutable stack: |dynamic_buffer|::DynamicBuffer<u32> = move st_init;
-                        let pushed: bool8 = |dynamic_buffer|::push_in_place::<u32>(@mutable stack, arm_id);
-                        let budget: u64 = |sa|::symbolic_arena_prop_len(arena) +| 16u64;
-                        let res: bool8 = pushed && work_contains(arena, key_id, @mutable stack, budget);
-                        |dynamic_buffer|::release::<u32>(move stack);
-                        res
-                    }
-                }
+            false -> {
+                |dynamic_buffer|::truncate::<u32>(stack, 0u64);
+                let pushed: bool8 = |dynamic_buffer|::push_in_place::<u32>(stack, arm_id);
+                let budget: u64 = |sa|::symbolic_arena_prop_len(arena) +| 16u64;
+                pushed && work_contains(arena, key_id, stack, budget)
+            }
         };
         outcome
     }
@@ -286,6 +472,7 @@ public machine find_unique_structural_arm(
         arena: @|sa|::SymbolicPropArena,
         disj: |sa|::PropositionNode,
         key_id: u32,
+        stack: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
         cursor: u32,
         match_count: u32,
         matched_arm: u32
@@ -300,13 +487,14 @@ public machine find_unique_structural_arm(
         };
         transition cursor == disj.b || match_count >= 2u32 {
             true -> final_arm,
-            false -> step_a(arena, disj, key_id, cursor, match_count, matched_arm)
+            false -> step_a(arena, disj, key_id, stack, cursor, match_count, matched_arm)
         }
 
         machine step_a(
             arena: @|sa|::SymbolicPropArena,
             disj: |sa|::PropositionNode,
             key_id: u32,
+            stack: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
             cursor: u32,
             match_count: u32,
             matched_arm: u32
@@ -316,7 +504,7 @@ public machine find_unique_structural_arm(
             reaches |virtual_memory|::OsPageMemory
         {
             let m: |sa|::U32HandleLookup = |sa|::symbolic_arena_member_at(arena, disj, cursor);
-            let hit: bool8 = m.found && arm_contains_key(arena, m.handle, key_id);
+            let hit: bool8 = m.found && arm_contains_key(arena, m.handle, key_id, stack);
             let next_cnt: u32 = match hit {
                 true -> match_count +| 1u32,
                 false -> match_count
@@ -325,7 +513,7 @@ public machine find_unique_structural_arm(
                 true -> cursor,
                 false -> matched_arm
             };
-            scan_arms(arena, disj, key_id, cursor + 1u32, next_cnt, next_arm)
+            scan_arms(arena, disj, key_id, stack, cursor + 1u32, next_cnt, next_arm)
         }
     }
 }
@@ -347,7 +535,8 @@ machine u32_in_slice(
     }
 }
 
-machine intern_conj_with_required(
+machine intern_conj_with_required_pooled(
+    pool: @mutable |page_run_pool|::PageRunPool,
     arena: @mutable |sa|::SymbolicPropArena,
     clauses: @[u32],
     required_prop_id: u32
@@ -362,7 +551,7 @@ machine intern_conj_with_required(
         clauses.length == 1u64 && !has_req -> clauses[0u64],
         !has_req -> |sa|::symbolic_arena_intern_conjunction(arena, clauses),
         _ ->
-            match |dynamic_buffer|::allocate::<u32>(clauses.length +| 1u64) {
+            match |page_run_pool|::acquire_dynamic_buffer::<u32>(pool, clauses.length +| 1u64) {
                 |dynamic_buffer|::CreateOutcome::Failed -> |sa|::SYMBOLIC_NONE,
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as tmp_init } -> {
                     mutable tmp: |dynamic_buffer|::DynamicBuffer<u32> = move tmp_init;
@@ -377,7 +566,7 @@ machine intern_conj_with_required(
                         tmp.length == 1u64 -> |dynamic_buffer|::as_slice::<u32>(@tmp)[0u64],
                         _ -> |sa|::symbolic_arena_intern_conjunction(arena, |dynamic_buffer|::as_slice::<u32>(@tmp))
                     };
-                    |dynamic_buffer|::release::<u32>(move tmp);
+                    |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move tmp);
                     res
                 }
             }
@@ -429,16 +618,31 @@ public machine direct_arrival_fallback(
 ) -> u32
     reaches |virtual_memory|::OsPageMemory
 {
-    let terminal_outcome: u32 = match |dynamic_buffer|::allocate::<u32>(top_conjs.length) {
+    mutable local_pool: |page_run_pool|::PageRunPool = |page_run_pool|::create(65536u64);
+    let outcome: u32 = direct_arrival_fallback_pooled(@mutable local_pool, arena, top_conjs, current_prop_id, required_prop_id);
+    |page_run_pool|::release(move local_pool);
+    outcome
+}
+
+public machine direct_arrival_fallback_pooled(
+    pool: @mutable |page_run_pool|::PageRunPool,
+    arena: @mutable |sa|::SymbolicPropArena,
+    top_conjs: @[u32],
+    current_prop_id: u32,
+    required_prop_id: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let terminal_outcome: u32 = match |page_run_pool|::acquire_dynamic_buffer::<u32>(pool, top_conjs.length) {
         |dynamic_buffer|::CreateOutcome::Failed -> |sa|::SYMBOLIC_NONE,
         |dynamic_buffer|::CreateOutcome::Ok { buffer as out_init } -> {
             mutable out: |dynamic_buffer|::DynamicBuffer<u32> = move out_init;
-            let changed: bool8 = strip_outer_loop(arena, top_conjs, required_prop_id, @mutable out, 0u64, false);
+            let changed: bool8 = strip_outer_loop(pool, arena, top_conjs, required_prop_id, @mutable out, 0u64, false);
             let next: u32 = match !changed {
                 true -> |sa|::SYMBOLIC_NONE,
-                false -> intern_conj_with_required(arena, |dynamic_buffer|::as_slice::<u32>(@out), required_prop_id)
+                false -> intern_conj_with_required_pooled(pool, arena, |dynamic_buffer|::as_slice::<u32>(@out), required_prop_id)
             };
-            |dynamic_buffer|::release::<u32>(move out);
+            |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move out);
             match next != |sa|::SYMBOLIC_NONE && next != current_prop_id && next != required_prop_id {
                 true -> next,
                 false -> |sa|::SYMBOLIC_NONE
@@ -564,6 +768,7 @@ public machine direct_arrival_fallback(
     }
 
     machine strip_outer_loop(
+        pool: @mutable |page_run_pool|::PageRunPool,
         arena: @mutable |sa|::SymbolicPropArena,
         top_conjs: @[u32],
         required_prop_id: u32,
@@ -577,10 +782,11 @@ public machine direct_arrival_fallback(
     {
         transition cursor == top_conjs.length {
             true -> changed,
-            false -> step_outer(arena, top_conjs, required_prop_id, out_clauses, cursor, changed)
+            false -> step_outer(pool, arena, top_conjs, required_prop_id, out_clauses, cursor, changed)
         }
 
         machine step_outer(
+            pool: @mutable |page_run_pool|::PageRunPool,
             arena: @mutable |sa|::SymbolicPropArena,
             top_conjs: @[u32],
             required_prop_id: u32,
@@ -601,12 +807,12 @@ public machine direct_arrival_fallback(
                     false
                 },
                 false ->
-                    match |dynamic_buffer|::allocate::<u32>(pl.node.b as u64) {
+                    match |page_run_pool|::acquire_dynamic_buffer::<u32>(pool, pl.node.b as u64) {
                         |dynamic_buffer|::CreateOutcome::Failed -> false,
                         |dynamic_buffer|::CreateOutcome::Ok { buffer as arms_init } ->
-                            match |dynamic_buffer|::allocate::<u32>(4u64) {
+                            match |page_run_pool|::acquire_dynamic_buffer::<u32>(pool, 4u64) {
                                 |dynamic_buffer|::CreateOutcome::Failed -> {
-                                    |dynamic_buffer|::release::<u32>(move arms_init);
+                                    |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move arms_init);
                                     false
                                 },
                                 |dynamic_buffer|::CreateOutcome::Ok { buffer as dir_init } -> {
@@ -619,14 +825,14 @@ public machine direct_arrival_fallback(
                                         _ -> |sa|::symbolic_arena_intern_disjunction(arena, |dynamic_buffer|::as_slice::<u32>(@arms_buf))
                                     };
                                     _ = |dynamic_buffer|::push_in_place::<u32>(out_clauses, rebuilt_disj);
-                                    |dynamic_buffer|::release::<u32>(move arms_buf);
-                                    |dynamic_buffer|::release::<u32>(move dir_buf);
+                                    |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move arms_buf);
+                                    |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move dir_buf);
                                     ch
                                 }
                             }
                     }
             };
-            strip_outer_loop(arena, top_conjs, required_prop_id, out_clauses, cursor + 1u64, changed || step_changed)
+            strip_outer_loop(pool, arena, top_conjs, required_prop_id, out_clauses, cursor + 1u64, changed || step_changed)
         }
     }
 }
@@ -642,16 +848,32 @@ public machine single_arrival_identity_fallback(
 ) -> u32
     reaches |virtual_memory|::OsPageMemory
 {
-    let terminal_outcome: u32 = match |dynamic_buffer|::allocate::<u32>(top_conjs.length) {
+    mutable local_pool: |page_run_pool|::PageRunPool = |page_run_pool|::create(65536u64);
+    let outcome: u32 = single_arrival_identity_fallback_pooled(@mutable local_pool, arena, top_conjs, param_value_ids, current_prop_id, required_prop_id);
+    |page_run_pool|::release(move local_pool);
+    outcome
+}
+
+public machine single_arrival_identity_fallback_pooled(
+    pool: @mutable |page_run_pool|::PageRunPool,
+    arena: @mutable |sa|::SymbolicPropArena,
+    top_conjs: @[u32],
+    param_value_ids: @[u32],
+    current_prop_id: u32,
+    required_prop_id: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let terminal_outcome: u32 = match |page_run_pool|::acquire_dynamic_buffer::<u32>(pool, top_conjs.length) {
         |dynamic_buffer|::CreateOutcome::Failed -> |sa|::SYMBOLIC_NONE,
         |dynamic_buffer|::CreateOutcome::Ok { buffer as kept_init } -> {
             mutable kept: |dynamic_buffer|::DynamicBuffer<u32> = move kept_init;
             _ = keep_identities(@$arena, top_conjs, param_value_ids, @mutable kept, 0u64);
             let next: u32 = match kept.length == 0u64 {
                 true -> |sa|::SYMBOLIC_NONE,
-                false -> intern_conj_with_required(arena, |dynamic_buffer|::as_slice::<u32>(@kept), required_prop_id)
+                false -> intern_conj_with_required_pooled(pool, arena, |dynamic_buffer|::as_slice::<u32>(@kept), required_prop_id)
             };
-            |dynamic_buffer|::release::<u32>(move kept);
+            |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move kept);
             match next != |sa|::SYMBOLIC_NONE && next != current_prop_id && next != required_prop_id {
                 true -> next,
                 false -> |sa|::SYMBOLIC_NONE
@@ -720,16 +942,32 @@ public machine multi_arrival_parameter_fallback(
 ) -> u32
     reaches |virtual_memory|::OsPageMemory
 {
-    let terminal_outcome: u32 = match |dynamic_buffer|::allocate::<u32>(top_conjs.length) {
+    mutable local_pool: |page_run_pool|::PageRunPool = |page_run_pool|::create(65536u64);
+    let outcome: u32 = multi_arrival_parameter_fallback_pooled(@mutable local_pool, arena, top_conjs, param_value_ids, current_prop_id, required_prop_id);
+    |page_run_pool|::release(move local_pool);
+    outcome
+}
+
+public machine multi_arrival_parameter_fallback_pooled(
+    pool: @mutable |page_run_pool|::PageRunPool,
+    arena: @mutable |sa|::SymbolicPropArena,
+    top_conjs: @[u32],
+    param_value_ids: @[u32],
+    current_prop_id: u32,
+    required_prop_id: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let terminal_outcome: u32 = match |page_run_pool|::acquire_dynamic_buffer::<u32>(pool, top_conjs.length) {
         |dynamic_buffer|::CreateOutcome::Failed -> |sa|::SYMBOLIC_NONE,
         |dynamic_buffer|::CreateOutcome::Ok { buffer as kept_init } -> {
             mutable kept: |dynamic_buffer|::DynamicBuffer<u32> = move kept_init;
             _ = keep_param_bounds(@$arena, top_conjs, param_value_ids, @mutable kept, 0u64);
             let next: u32 = match kept.length == 0u64 {
                 true -> |sa|::SYMBOLIC_NONE,
-                false -> intern_conj_with_required(arena, |dynamic_buffer|::as_slice::<u32>(@kept), required_prop_id)
+                false -> intern_conj_with_required_pooled(pool, arena, |dynamic_buffer|::as_slice::<u32>(@kept), required_prop_id)
             };
-            |dynamic_buffer|::release::<u32>(move kept);
+            |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move kept);
             match next != |sa|::SYMBOLIC_NONE && next != current_prop_id && next != required_prop_id {
                 true -> next,
                 false -> |sa|::SYMBOLIC_NONE
@@ -802,16 +1040,31 @@ public machine non_disjunction_fallback(
 ) -> u32
     reaches |virtual_memory|::OsPageMemory
 {
-    let terminal_outcome: u32 = match |dynamic_buffer|::allocate::<u32>(top_conjs.length) {
+    mutable local_pool: |page_run_pool|::PageRunPool = |page_run_pool|::create(65536u64);
+    let outcome: u32 = non_disjunction_fallback_pooled(@mutable local_pool, arena, top_conjs, current_prop_id, required_prop_id);
+    |page_run_pool|::release(move local_pool);
+    outcome
+}
+
+public machine non_disjunction_fallback_pooled(
+    pool: @mutable |page_run_pool|::PageRunPool,
+    arena: @mutable |sa|::SymbolicPropArena,
+    top_conjs: @[u32],
+    current_prop_id: u32,
+    required_prop_id: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let terminal_outcome: u32 = match |page_run_pool|::acquire_dynamic_buffer::<u32>(pool, top_conjs.length) {
         |dynamic_buffer|::CreateOutcome::Failed -> |sa|::SYMBOLIC_NONE,
         |dynamic_buffer|::CreateOutcome::Ok { buffer as kept_init } -> {
             mutable kept: |dynamic_buffer|::DynamicBuffer<u32> = move kept_init;
             let dropped_any: bool8 = keep_non_disj(@$arena, top_conjs, @mutable kept, 0u64, false);
             let next: u32 = match !dropped_any {
                 true -> |sa|::SYMBOLIC_NONE,
-                false -> intern_conj_with_required(arena, |dynamic_buffer|::as_slice::<u32>(@kept), required_prop_id)
+                false -> intern_conj_with_required_pooled(pool, arena, |dynamic_buffer|::as_slice::<u32>(@kept), required_prop_id)
             };
-            |dynamic_buffer|::release::<u32>(move kept);
+            |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move kept);
             match next != |sa|::SYMBOLIC_NONE && next != current_prop_id && next != required_prop_id {
                 true -> next,
                 false -> |sa|::SYMBOLIC_NONE
@@ -882,6 +1135,37 @@ public machine select_weakened_inferred_predicate(
 ) -> u32
     reaches |virtual_memory|::OsPageMemory
 {
+    mutable local_pool: |page_run_pool|::PageRunPool = |page_run_pool|::create(65536u64);
+    let outcome: u32 = select_weakened_inferred_predicate_pooled(
+        @mutable local_pool,
+        arena,
+        top_conjs,
+        surviving_conjs,
+        param_value_ids,
+        arrival_count,
+        trial_active,
+        trial_previous_prop_id,
+        current_prop_id,
+        required_prop_id
+    );
+    |page_run_pool|::release(move local_pool);
+    outcome
+}
+
+public machine select_weakened_inferred_predicate_pooled(
+    pool: @mutable |page_run_pool|::PageRunPool,
+    arena: @mutable |sa|::SymbolicPropArena,
+    top_conjs: @[u32],
+    surviving_conjs: @[u32],
+    param_value_ids: @[u32],
+    arrival_count: u64,
+    trial_active: bool8,
+    trial_previous_prop_id: u32,
+    current_prop_id: u32,
+    required_prop_id: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
     let truth_id: u32 = |sa|::symbolic_arena_intern_truth(arena);
     let eff_req: u32 = match required_prop_id == |sa|::SYMBOLIC_NONE {
         true -> truth_id,
@@ -896,23 +1180,23 @@ public machine select_weakened_inferred_predicate(
         true -> s1,
         false -> {
             // Stage 2: direct_arrival_fallback (strip nested disjunctions inside outer arms)
-            let s2: u32 = direct_arrival_fallback(arena, top_conjs, current_prop_id, eff_req);
+            let s2: u32 = direct_arrival_fallback_pooled(pool, arena, top_conjs, current_prop_id, eff_req);
             match s2 != |sa|::SYMBOLIC_NONE {
                 true -> s2,
                 false -> {
                     // Stage 3/4/5/6: structural fallback when surviving_conjs is empty or loses outer core
-                    let s7: u32 = intern_conj_with_required(arena, surviving_conjs, eff_req);
+                    let s7: u32 = intern_conj_with_required_pooled(pool, arena, surviving_conjs, eff_req);
                     match s7 != |sa|::SYMBOLIC_NONE && s7 != current_prop_id && surviving_conjs.length > 0u64 {
                         true -> s7,
                         false -> {
                             let s34: u32 = match arrival_count == 1u64 {
-                                true -> single_arrival_identity_fallback(arena, top_conjs, param_value_ids, current_prop_id, eff_req),
-                                false -> multi_arrival_parameter_fallback(arena, top_conjs, param_value_ids, current_prop_id, eff_req)
+                                true -> single_arrival_identity_fallback_pooled(pool, arena, top_conjs, param_value_ids, current_prop_id, eff_req),
+                                false -> multi_arrival_parameter_fallback_pooled(pool, arena, top_conjs, param_value_ids, current_prop_id, eff_req)
                             };
                             match s34 != |sa|::SYMBOLIC_NONE {
                                 true -> s34,
                                 false -> {
-                                    let s56: u32 = non_disjunction_fallback(arena, top_conjs, current_prop_id, eff_req);
+                                    let s56: u32 = non_disjunction_fallback_pooled(pool, arena, top_conjs, current_prop_id, eff_req);
                                     match s56 != |sa|::SYMBOLIC_NONE {
                                         true -> s56,
                                         false -> eff_req

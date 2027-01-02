@@ -12,6 +12,7 @@ use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
 use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
 use {lowered_program_names}/values/bindings.omg as lp_bind;
 use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/page_run_pool.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
 public data LiteralEqualityRow [copy] {
@@ -315,17 +316,31 @@ public machine literals_contradict_prop(
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
+    mutable local_pool: |page_run_pool|::PageRunPool = |page_run_pool|::create(0u64);
+    let outcome: bool8 = literals_contradict_prop_pooled(@mutable local_pool, arena, lits, prop_id);
+    |page_run_pool|::release(move local_pool);
+    outcome
+}
+
+public machine literals_contradict_prop_pooled(
+    pool: @mutable |page_run_pool|::PageRunPool,
+    arena: @|sa|::SymbolicPropArena,
+    lits: @[LiteralEqualityRow],
+    prop_id: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
     let outcome: bool8 = match lits.length == 0u64 || prop_id == |sa|::SYMBOLIC_NONE {
         true -> false,
         false ->
-            match |dynamic_buffer|::allocate::<u32>(4u64) {
+            match |page_run_pool|::acquire_dynamic_buffer::<u32>(pool, 4u64) {
                 |dynamic_buffer|::CreateOutcome::Failed -> false,
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as st_init } -> {
                     mutable stack: |dynamic_buffer|::DynamicBuffer<u32> = move st_init;
                     let pushed: bool8 = |dynamic_buffer|::push_in_place::<u32>(@mutable stack, prop_id);
                     let budget: u64 = |sa|::symbolic_arena_prop_len(arena) +| 16u64;
                     let res: bool8 = pushed && walk_work(arena, lits, @mutable stack, budget);
-                    |dynamic_buffer|::release::<u32>(move stack);
+                    |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move stack);
                     res
                 }
             }
@@ -482,6 +497,20 @@ public machine prune_disjunction_with_literals(
 ) -> u32
     reaches |virtual_memory|::OsPageMemory
 {
+    mutable local_pool: |page_run_pool|::PageRunPool = |page_run_pool|::create(65536u64);
+    let outcome: u32 = prune_disjunction_with_literals_pooled(@mutable local_pool, arena, lits, prop_id);
+    |page_run_pool|::release(move local_pool);
+    outcome
+}
+
+public machine prune_disjunction_with_literals_pooled(
+    pool: @mutable |page_run_pool|::PageRunPool,
+    arena: @mutable |sa|::SymbolicPropArena,
+    lits: @[LiteralEqualityRow],
+    prop_id: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
     let terminal_outcome: u32 = match lits.length == 0u64 || prop_id == |sa|::SYMBOLIC_NONE {
         true -> prop_id,
         false -> {
@@ -489,18 +518,18 @@ public machine prune_disjunction_with_literals(
             match !pl.found || pl.node.kind != |sa|::PROP_NODE_DISJUNCTION {
                 true -> prop_id,
                 false ->
-                    match |dynamic_buffer|::allocate::<u32>(pl.node.b as u64) {
+                    match |page_run_pool|::acquire_dynamic_buffer::<u32>(pool, pl.node.b as u64) {
                         |dynamic_buffer|::CreateOutcome::Failed -> prop_id,
                         |dynamic_buffer|::CreateOutcome::Ok { buffer as kept_init } -> {
                             mutable kept: |dynamic_buffer|::DynamicBuffer<u32> = move kept_init;
-                            let ok_f: bool8 = filter_arms(arena, lits, pl.node, 0u32, @mutable kept);
+                            let ok_f: bool8 = filter_arms(pool, arena, lits, pl.node, 0u32, @mutable kept);
                             let out_id: u32 = match {
                                 !ok_f -> prop_id,
                                 kept.length == 0u64 -> |sa|::symbolic_arena_intern_falsehood(arena),
                                 kept.length == 1u64 -> |dynamic_buffer|::as_slice::<u32>(@kept)[0u64],
                                 _ -> |sa|::symbolic_arena_intern_disjunction(arena, |dynamic_buffer|::as_slice::<u32>(@kept))
                             };
-                            |dynamic_buffer|::release::<u32>(move kept);
+                            |page_run_pool|::recycle_dynamic_buffer::<u32>(pool, move kept);
                             out_id
                         }
                     }
@@ -510,6 +539,7 @@ public machine prune_disjunction_with_literals(
     terminal_outcome
 
     machine filter_arms(
+        pool: @mutable |page_run_pool|::PageRunPool,
         arena: @mutable |sa|::SymbolicPropArena,
         lits: @[LiteralEqualityRow],
         disj_node: |sa|::PropositionNode,
@@ -522,10 +552,11 @@ public machine prune_disjunction_with_literals(
     {
         transition cursor == disj_node.b {
             true -> true,
-            false -> step_arm(arena, lits, disj_node, cursor, kept)
+            false -> step_arm(pool, arena, lits, disj_node, cursor, kept)
         }
 
         machine step_arm(
+            pool: @mutable |page_run_pool|::PageRunPool,
             arena: @mutable |sa|::SymbolicPropArena,
             lits: @[LiteralEqualityRow],
             disj_node: |sa|::PropositionNode,
@@ -540,14 +571,14 @@ public machine prune_disjunction_with_literals(
             let step_ok: bool8 = match !m.found {
                 true -> true,
                 false ->
-                    match literals_contradict_prop(@$arena, lits, m.handle) {
+                    match literals_contradict_prop_pooled(pool, @$arena, lits, m.handle) {
                         true -> true,
                         false -> |dynamic_buffer|::push_in_place::<u32>(kept, m.handle)
                     }
             };
             transition !step_ok {
                 true -> false,
-                false -> filter_arms(arena, lits, disj_node, cursor + 1u32, kept)
+                false -> filter_arms(pool, arena, lits, disj_node, cursor + 1u32, kept)
             }
         }
     }
