@@ -5061,6 +5061,211 @@ public machine test_join_plan_page_pool_recycles_runs()
     }
 }
 
+public machine test_w14_dirty_epoch_and_index_reset_twins()
+    satisfies SymbolicJoinsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sa|::symbolic_arena_create() {
+        |sa|::SymbolicPropArenaCreateOutcome::Failed -> require_ok(false),
+        |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as arena_init } ->
+            match |sj|::dominance_row_index_create() {
+                |sj|::DominanceRowIndexCreateOutcome::Failed -> {
+                    |sa|::symbolic_arena_release(move arena_init);
+                    require_ok(false);
+                },
+                |sj|::DominanceRowIndexCreateOutcome::Ok { index as idx_init } ->
+                    match |sj|::join_plan_create() {
+                        |sj|::JoinPlanCreateOutcome::Failed -> {
+                            |sj|::dominance_row_index_release(move idx_init);
+                            |sa|::symbolic_arena_release(move arena_init);
+                            require_ok(false);
+                        },
+                        |sj|::JoinPlanCreateOutcome::Ok { plan as plan_init } -> {
+                            mutable arena: |sa|::SymbolicPropArena = move arena_init;
+                            mutable dom_index: |sj|::DominanceRowIndex = move idx_init;
+                            mutable plan: |sj|::JoinPlan = move plan_init;
+                            verify_twins(@mutable arena, @mutable dom_index, @mutable plan);
+                            |sj|::join_plan_release(move plan);
+                            |sj|::dominance_row_index_release(move dom_index);
+                            |sa|::symbolic_arena_release(move arena);
+                        }
+                    }
+            }
+    };
+
+    machine verify_twins(
+        arena: @mutable |sa|::SymbolicPropArena,
+        facts: @mutable |sj|::DominanceRowIndex,
+        plan: @mutable |sj|::JoinPlan
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        let integer: u32 = |sa|::symbolic_arena_intern_int_type(
+            arena,
+            |sa|::IntTypeRow {
+                carrier: |lp_val|::INT_CARRIER_FIXED,
+                sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                bits: 64u16
+            }
+        );
+        let scalar: u32 = |sa|::symbolic_arena_intern_scalar_type(
+            arena,
+            |sa|::ScalarTypeRow {
+                kind: |lp_val|::SCALAR_TYPE_INTEGER,
+                int_carrier: |lp_val|::INT_CARRIER_FIXED,
+                int_sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                float_format: |lp_val|::IEEE_FMT_NONE,
+                int_bits: 64u16,
+                callable_contract_id: 0u64
+            }
+        );
+        let param_mid: u32 = |sa|::symbolic_arena_intern_scalar_value(arena, 20u32, scalar);
+        let param_end: u32 = |sa|::symbolic_arena_intern_scalar_value(arena, 21u32, scalar);
+        let left_val: u32 = |sa|::symbolic_arena_intern_scalar_value(arena, 22u32, scalar);
+        let right_val: u32 = |sa|::symbolic_arena_intern_scalar_value(arena, 23u32, scalar);
+        let zero: u32 = |sa|::symbolic_arena_intern_scalar_int(arena, integer, 0u64, false);
+        let five: u32 = |sa|::symbolic_arena_intern_scalar_int(arena, integer, 5u64, false);
+        let ten: u32 = |sa|::symbolic_arena_intern_scalar_int(arena, integer, 10u64, false);
+        require_ok(|sj|::dominance_row_index_init(facts, 5u64));
+        let left_lo: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_OR_EQUAL, zero, left_val);
+        let left_hi: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_OR_EQUAL, left_val, ten);
+        let right_lo: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_OR_EQUAL, zero, right_val);
+        let right_hi: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_OR_EQUAL, right_val, ten);
+        let authored_ok_prop: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_OR_EQUAL, param_end, ten);
+        let authored_bad_prop: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_OR_EQUAL, param_end, five);
+        // Place facts via both block facts AND indexed edge facts (including duplicate pushes to exercise O(1) dedup).
+        require_ok(|sj|::dominance_row_index_push_block_fact(facts, 1u64, left_lo));
+        require_ok(|sj|::dominance_row_index_push_block_fact(facts, 1u64, left_lo));
+        require_ok(|sj|::dominance_row_index_push_edge_fact(facts, 1u32, left_hi));
+        require_ok(|sj|::dominance_row_index_push_edge_fact(facts, 1u32, left_hi));
+        require_ok(|sj|::dominance_row_index_push_block_fact(facts, 2u64, right_lo));
+        require_ok(|sj|::dominance_row_index_push_edge_fact(facts, 2u32, right_hi));
+        let allowed_mid: [u32; 1] = [20u32];
+        let allowed_end: [u32; 1] = [21u32];
+        let idom: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 0u32];
+        let sub_left: [|sj|::ParamSubstitutionRow; 1] = [|sj|::ParamSubstitutionRow { formal_value_id: 20u32, actual_term_id: left_val }];
+        let sub_right: [|sj|::ParamSubstitutionRow; 1] = [|sj|::ParamSubstitutionRow { formal_value_id: 20u32, actual_term_id: right_val }];
+        let sub_end: [|sj|::ParamSubstitutionRow; 1] = [|sj|::ParamSubstitutionRow { formal_value_id: 21u32, actual_term_id: param_mid }];
+        require_ok(|sj|::join_plan_add_block(plan, 4u32, false, |sa|::SYMBOLIC_NONE, @allowed_mid[..]));
+        require_ok(|sj|::join_plan_add_block(plan, 5u32, true, authored_ok_prop, @allowed_end[..]));
+        require_ok(|sj|::join_plan_add_arrival(plan, 1u32, 2u32, 4u32, 1u32, @sub_left[..]));
+        require_ok(|sj|::join_plan_add_arrival(plan, 2u32, 3u32, 4u32, 2u32, @sub_right[..]));
+        require_ok(|sj|::join_plan_add_arrival(plan, 3u32, 4u32, 5u32, 3u32, @sub_end[..]));
+        // Positive twin 1: inferred join block 4 + edge facts prove authored block 5 (`param_end <= 10`).
+        require_ok(|sj|::join_plan_prepare_and_infer(arena, plan, @$facts, @idom[..], |sj|::DEFAULT_INFERRED_ATOM_BUDGET) == |sj|::JOIN_OK);
+        let first_checked: |sj|::JoinCheckOutcome = |sj|::check_joins_fixed_point(arena, plan, @$facts, @idom[..]);
+        require_ok(first_checked.ok && first_checked.status == |sj|::JOIN_OK);
+        // Negative twin 1: tightening authored block 5 to `param_end <= 5` on the SAME reused JoinPlan
+        // MUST fail closed (verifies dirty-epoch buffers are cleared before every fixed-point run).
+        require_ok(|sj|::block_predicates_record_authored(@mutable plan.predicates, 5u32, authored_bad_prop, 0u32));
+        let second_checked: |sj|::JoinCheckOutcome = |sj|::check_joins_fixed_point(arena, plan, @$facts, @idom[..]);
+        require_ok(!second_checked.ok && second_checked.status == |sj|::JOIN_ERR_UNPROVED_AUTHORED && second_checked.failed_block_id == 5u32);
+        // Positive + Negative twin 2: simulate `discharge/preparation.omg::clear_join_plan_in_place`
+        // directly clearing base buffers without touching O(1)/O(deg) side indices.
+        |dynamic_buffer|::clear::<|sj|::BlockPredicateRow>(@mutable plan.predicates.predicates);
+        |dynamic_buffer|::clear::<|sj|::EdgeArmHintRow>(@mutable plan.predicates.arm_hints);
+        |dynamic_buffer|::clear::<|sj|::JoinBlockSpecRow>(@mutable plan.blocks);
+        |dynamic_buffer|::clear::<|sj|::JoinArrivalEdgeRow>(@mutable plan.arrivals);
+        |dynamic_buffer|::clear::<|sj|::ParamSubstitutionRow>(@mutable plan.subst_pool);
+        |dynamic_buffer|::clear::<u32>(@mutable plan.allowed_val_pool);
+        require_ok(|sj|::dominance_row_index_init(facts, 4u64));
+        require_ok(|sj|::dominance_row_index_push_edge_fact(facts, 10u32, left_hi));
+        require_ok(|sj|::dominance_row_index_push_edge_fact(facts, 11u32, right_hi));
+        let sub_reset_left: [|sj|::ParamSubstitutionRow; 1] = [|sj|::ParamSubstitutionRow { formal_value_id: 21u32, actual_term_id: left_val }];
+        let sub_reset_right: [|sj|::ParamSubstitutionRow; 1] = [|sj|::ParamSubstitutionRow { formal_value_id: 21u32, actual_term_id: right_val }];
+        require_ok(|sj|::join_plan_add_block(plan, 4u32, true, authored_ok_prop, @allowed_end[..]));
+        require_ok(|sj|::join_plan_add_arrival(plan, 10u32, 2u32, 4u32, 10u32, @sub_reset_left[..]));
+        require_ok(|sj|::join_plan_add_arrival(plan, 11u32, 3u32, 4u32, 11u32, @sub_reset_right[..]));
+        require_ok(|sj|::join_plan_prepare_and_infer(arena, plan, @$facts, @idom[0u64..4u64], |sj|::DEFAULT_INFERRED_ATOM_BUDGET) == |sj|::JOIN_OK);
+        let reset_ok: |sj|::JoinCheckOutcome = |sj|::check_joins_fixed_point(arena, plan, @$facts, @idom[0u64..4u64]);
+        require_ok(reset_ok.ok && reset_ok.status == |sj|::JOIN_OK);
+        require_ok(|sj|::block_predicates_record_authored(@mutable plan.predicates, 4u32, authored_bad_prop, 0u32));
+        let reset_bad: |sj|::JoinCheckOutcome = |sj|::check_joins_fixed_point(arena, plan, @$facts, @idom[0u64..4u64]);
+        require_ok(!reset_bad.ok && reset_bad.status == |sj|::JOIN_ERR_UNPROVED_AUTHORED && reset_bad.failed_block_id == 4u32);
+    }
+}
+
+public machine test_w14_prepare_once_escalation_twins()
+    satisfies SymbolicJoinsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sa|::symbolic_arena_create() {
+        |sa|::SymbolicPropArenaCreateOutcome::Failed -> require_ok(false),
+        |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as arena_init } -> {
+            mutable arena: |sa|::SymbolicPropArena = move arena_init;
+            mutable escalation: |weak|::JoinEscalationScratch = |weak|::join_escalation_scratch_create();
+            verify_escalation(@mutable arena, @mutable escalation);
+            |weak|::join_escalation_scratch_release(move escalation);
+            |sa|::symbolic_arena_release(move arena);
+        }
+    };
+
+    machine verify_escalation(
+        arena: @mutable |sa|::SymbolicPropArena,
+        escalation: @mutable |weak|::JoinEscalationScratch
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        let integer: u32 = |sa|::symbolic_arena_intern_int_type(
+            arena,
+            |sa|::IntTypeRow {
+                carrier: |lp_val|::INT_CARRIER_FIXED,
+                sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                bits: 64u16
+            }
+        );
+        let scalar: u32 = |sa|::symbolic_arena_intern_scalar_type(
+            arena,
+            |sa|::ScalarTypeRow {
+                kind: |lp_val|::SCALAR_TYPE_INTEGER,
+                int_carrier: |lp_val|::INT_CARRIER_FIXED,
+                int_sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                float_format: |lp_val|::IEEE_FMT_NONE,
+                int_bits: 64u16,
+                callable_contract_id: 0u64
+            }
+        );
+        let first_val: u32 = |sa|::symbolic_arena_intern_scalar_value(arena, 30u32, scalar);
+        let second_val: u32 = |sa|::symbolic_arena_intern_scalar_value(arena, 31u32, scalar);
+        let third_val: u32 = |sa|::symbolic_arena_intern_scalar_value(arena, 32u32, scalar);
+        let one: u32 = |sa|::symbolic_arena_intern_scalar_int(arena, integer, 1u64, false);
+        let five: u32 = |sa|::symbolic_arena_intern_scalar_int(arena, integer, 5u64, false);
+        let ten: u32 = |sa|::symbolic_arena_intern_scalar_int(arena, integer, 10u64, false);
+        let prem_one_le_first: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_OR_EQUAL, one, first_val);
+        let prem_first_le_second: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_OR_EQUAL, first_val, second_val);
+        let prem_second_le_third: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_OR_EQUAL, second_val, third_val);
+        let prem_third_le_ten: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_OR_EQUAL, third_val, ten);
+        let premises_strong: [u32; 4] = [
+            prem_one_le_first,
+            prem_first_le_second,
+            prem_second_le_third,
+            prem_third_le_ten
+        ];
+        let premises_weak: [u32; 2] = [prem_one_le_first, prem_first_le_second];
+        let goal_one_le_third: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_OR_EQUAL, one, third_val);
+        let goal_first_le_ten: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_OR_EQUAL, first_val, ten);
+        let goal_unproved_le_five: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_OR_EQUAL, third_val, five);
+        let goal_second_le_ten: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_OR_EQUAL, second_val, ten);
+        // Arrival 1: prepare once and discharge multiple valid goals interleaved with an unproved goal.
+        |weak|::join_escalation_begin_arrival(escalation);
+        require_ok(|weak|::escalate_goal_for_arrival(escalation, arena, @premises_strong[..], goal_one_le_third));
+        require_ok(|weak|::escalate_goal_for_arrival(escalation, arena, @premises_strong[..], goal_first_le_ten));
+        // Negative twin on same arrival (exercises both Prover and Search/Known prepare-once tiers fail-closed).
+        require_ok(!|weak|::escalate_goal_for_arrival(escalation, arena, @premises_strong[..], goal_unproved_le_five));
+        // Subsequent valid goal on the SAME arrival after an unproved Search query MUST still succeed cleanly.
+        require_ok(|weak|::escalate_goal_for_arrival(escalation, arena, @premises_strong[..], goal_second_le_ten));
+        // Arrival 2: begin_arrival MUST invalidate Arrival 1's prepared state so weaker premises fail closed.
+        |weak|::join_escalation_begin_arrival(escalation);
+        require_ok(!|weak|::escalate_goal_for_arrival(escalation, arena, @premises_weak[..], goal_first_le_ten));
+        require_ok(!|weak|::escalate_goal_for_arrival(escalation, arena, @premises_weak[..], goal_one_le_third));
+        require_ok(|weak|::escalate_goal_for_arrival(escalation, arena, @premises_weak[..], prem_first_le_second));
+    }
+}
+
 public machine benchmark_join_relaxation()
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap

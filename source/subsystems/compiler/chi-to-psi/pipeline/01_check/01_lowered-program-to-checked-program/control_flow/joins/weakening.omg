@@ -21,6 +21,7 @@
 
 use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
 use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {stage06_proof_known}/known.omg;
 use {stage06_proof_prove}/prover.omg;
 use {stage06_proof_search}/splitting.omg;
 use {system}/virtual_memory/dynamic_buffer.omg;
@@ -41,12 +42,22 @@ data SearchScratchSlot [linear] {
     case Ready(scratch: |splitting|::SearchScratch);
 }
 
+data ProverStepResult [copy] {
+    prepare_ok: bool8;
+    proved: bool8;
+}
+
 // Lazily allocated, reusable escalation scratch holding both `ProverScratchPool`
 // and `SearchScratch` so repeated goal escalations inside a `JoinPlan` reuse
-// warm buffers with zero `mmap`/`munmap` churn.
+// warm buffers with zero `mmap`/`munmap` churn and prepare `Prover` / `Known`
+// at most once per arrival edge (`join_escalation_begin_arrival`).
 public data JoinEscalationScratch [linear] {
     prover_slot: ProverPoolSlot;
     search_slot: SearchScratchSlot;
+    prover_prepared: bool8;
+    prover_prepare_ok: bool8;
+    search_prepared: bool8;
+    search_prepare_ok: bool8;
 }
 
 machine consume_empty_escalation_token(
@@ -99,8 +110,23 @@ public machine join_escalation_scratch_create(
 {
     JoinEscalationScratch {
         prover_slot: empty_prover_slot(),
-        search_slot: empty_search_slot()
+        search_slot: empty_search_slot(),
+        prover_prepared: false,
+        prover_prepare_ok: false,
+        search_prepared: false,
+        search_prepare_ok: false
     }
+}
+
+public machine join_escalation_begin_arrival(
+    scratch: @mutable JoinEscalationScratch
+)
+    reaches none
+{
+    scratch.prover_prepared = false;
+    scratch.prover_prepare_ok = false;
+    scratch.search_prepared = false;
+    scratch.search_prepare_ok = false;
 }
 
 public machine join_escalation_scratch_release(
@@ -108,7 +134,14 @@ public machine join_escalation_scratch_release(
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    let { prover_slot, search_slot } = move scratch;
+    let {
+        prover_slot,
+        search_slot,
+        prover_prepared as _,
+        prover_prepare_ok as _,
+        search_prepared as _,
+        search_prepare_ok as _
+    } = move scratch;
     match move search_slot {
         SearchScratchSlot::Empty { token } -> consume_empty_escalation_token(move token),
         SearchScratchSlot::Ready { scratch as sc } -> |splitting|::release_search_scratch(move sc)
@@ -144,13 +177,30 @@ public machine escalate_goal_to_prover_with_scratch(
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
+    join_escalation_begin_arrival(scratch);
+    escalate_goal_for_arrival(scratch, arena, premises, goal_prop_id)
+}
+
+// Escalates one conjunct goal within an arrival started by `join_escalation_begin_arrival`.
+// Both `ProverScratchPool` (trail assumptions) and `SearchScratch` (`known::prepare`)
+// are prepared lazily at most once per arrival edge; each goal query restores its
+// scope via `prover_pop_scope` / `assembly::rewind` so subsequent conjuncts reuse
+// the exact prepared context without re-assuming or re-normalizing `premises`.
+public machine escalate_goal_for_arrival(
+    scratch: @mutable JoinEscalationScratch,
+    arena: @mutable |sa|::SymbolicPropArena,
+    premises: @[u32],
+    goal_prop_id: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
     let terminal_outcome: bool8 = match goal_prop_id == |sa|::SYMBOLIC_NONE {
         true -> false,
         false -> {
-            let proved_by_prover: bool8 = try_prover_escalation(@mutable scratch.prover_slot, @$arena, premises, goal_prop_id);
+            let proved_by_prover: bool8 = try_prover_escalation(scratch, @$arena, premises, goal_prop_id);
             match proved_by_prover {
                 true -> true,
-                false -> try_search_escalation(@mutable scratch.search_slot, arena, premises, goal_prop_id)
+                false -> try_search_escalation(scratch, arena, premises, goal_prop_id)
             }
         }
     };
@@ -190,26 +240,33 @@ public machine escalate_goal_to_prover_with_scratch(
         }
     }
 
-    machine run_prover_with_pool(
+    machine prepare_and_discharge_prover(
         pool: @mutable |prover|::ProverScratchPool,
         arena: @|sa|::SymbolicPropArena,
         premises: @[u32],
-        goal_prop_id: u32
-    ) -> bool8
+        goal_prop_id: u32,
+        already_prepared: bool8,
+        prepared_ok: bool8
+    ) -> ProverStepResult
         reaches |virtual_memory|::OsPageMemory
     {
-        let prop_cnt: u64 = |sa|::symbolic_arena_prop_len(arena) +| 1u64;
-        let term_cnt: u64 = |sa|::symbolic_arena_scalar_len(arena) +| 1u64;
-        let begun: bool8 = |prover|::prover_begin_machine(pool, term_cnt, prop_cnt, term_cnt);
-        let assumed: bool8 = begun && assume_all_premises(pool, arena, premises, 0u64);
-        let proved: bool8 = match assumed {
+        let ready: bool8 = match already_prepared {
+            true -> prepared_ok,
+            false -> {
+                let prop_cnt: u64 = |sa|::symbolic_arena_prop_len(arena) +| 1u64;
+                let term_cnt: u64 = |sa|::symbolic_arena_scalar_len(arena) +| 1u64;
+                let begun: bool8 = |prover|::prover_begin_machine(pool, term_cnt, prop_cnt, term_cnt);
+                begun && assume_all_premises(pool, arena, premises, 0u64)
+            }
+        };
+        let proved: bool8 = match ready {
             false -> false,
             true -> {
                 let out: |prover|::ProverOutcome = |prover|::prover_discharge_goal(pool, arena, 0u32, goal_prop_id, false);
                 out.status == |prover|::PROVE_STATUS_PROVED_TRAIL || out.status == |prover|::PROVE_STATUS_PROVED_EXACT || out.status == |prover|::PROVE_STATUS_PROVED_ESCALATED
             }
         };
-        proved
+        ProverStepResult { prepare_ok: ready, proved: proved }
     }
 
     machine return_prover_slot(
@@ -226,30 +283,45 @@ public machine escalate_goal_to_prover_with_scratch(
     }
 
     machine try_prover_escalation(
-        slot: @mutable ProverPoolSlot,
+        scratch: @mutable JoinEscalationScratch,
         arena: @|sa|::SymbolicPropArena,
         premises: @[u32],
         goal_prop_id: u32
     ) -> bool8
         reaches |virtual_memory|::OsPageMemory
     {
-        let taken: ProverPoolSlot = swap_prover_slot(slot, empty_prover_slot());
-        let outcome: bool8 = match move taken {
-            ProverPoolSlot::Ready { pool as pool_init } -> {
-                mutable pool: |prover|::ProverScratchPool = move pool_init;
-                let proved: bool8 = run_prover_with_pool(@mutable pool, arena, premises, goal_prop_id);
-                return_prover_slot(slot, move pool);
-                proved
-            },
-            ProverPoolSlot::Empty { token } -> {
-                consume_empty_escalation_token(move token);
-                match |prover|::prover_pool_create() {
-                    |prover|::ProverScratchPoolCreateOutcome::Failed -> false,
-                    |prover|::ProverScratchPoolCreateOutcome::Ok { pool as pool_init } -> {
+        let outcome: bool8 = match scratch.prover_prepared && !scratch.prover_prepare_ok {
+            true -> false,
+            false -> {
+                let already: bool8 = scratch.prover_prepared;
+                let prev_ok: bool8 = scratch.prover_prepare_ok;
+                let taken: ProverPoolSlot = swap_prover_slot(@mutable scratch.prover_slot, empty_prover_slot());
+                match move taken {
+                    ProverPoolSlot::Ready { pool as pool_init } -> {
                         mutable pool: |prover|::ProverScratchPool = move pool_init;
-                        let proved: bool8 = run_prover_with_pool(@mutable pool, arena, premises, goal_prop_id);
-                        return_prover_slot(slot, move pool);
-                        proved
+                        let step: ProverStepResult = prepare_and_discharge_prover(@mutable pool, arena, premises, goal_prop_id, already, prev_ok);
+                        return_prover_slot(@mutable scratch.prover_slot, move pool);
+                        scratch.prover_prepared = true;
+                        scratch.prover_prepare_ok = step.prepare_ok;
+                        step.proved
+                    },
+                    ProverPoolSlot::Empty { token } -> {
+                        consume_empty_escalation_token(move token);
+                        match |prover|::prover_pool_create() {
+                            |prover|::ProverScratchPoolCreateOutcome::Failed -> {
+                                scratch.prover_prepared = true;
+                                scratch.prover_prepare_ok = false;
+                                false
+                            },
+                            |prover|::ProverScratchPoolCreateOutcome::Ok { pool as pool_init } -> {
+                                mutable pool: |prover|::ProverScratchPool = move pool_init;
+                                let step: ProverStepResult = prepare_and_discharge_prover(@mutable pool, arena, premises, goal_prop_id, false, false);
+                                return_prover_slot(@mutable scratch.prover_slot, move pool);
+                                scratch.prover_prepared = true;
+                                scratch.prover_prepare_ok = step.prepare_ok;
+                                step.proved
+                            }
+                        }
                     }
                 }
             }
@@ -257,12 +329,14 @@ public machine escalate_goal_to_prover_with_scratch(
         outcome
     }
 
-    machine run_search_with_scratch(
+    machine prepare_and_run_search(
         sc: @mutable |splitting|::SearchScratch,
         arena: @mutable |sa|::SymbolicPropArena,
         premises: @[u32],
-        goal_prop_id: u32
-    ) -> bool8
+        goal_prop_id: u32,
+        already_prepared: bool8,
+        prepared_ok: bool8
+    ) -> ProverStepResult
         reaches |virtual_memory|::OsPageMemory
     {
         let empty_axioms: [u32; 0] = [];
@@ -274,16 +348,22 @@ public machine escalate_goal_to_prover_with_scratch(
             combinations: 16u64,
             case_subject: 0u32
         };
-        let res: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
-            arena,
-            sc,
-            premises,
-            @empty_axioms[..],
-            goal_prop_id,
-            join_opts,
-            @empty_shape[..]
-        );
-        res.valid && res.proved
+        let can_reuse: bool8 = already_prepared && prepared_ok && sc.checking.context.ready;
+        let ready: bool8 = match can_reuse {
+            true -> true,
+            false -> |known|::prepare(arena, premises, @empty_axioms[..], @mutable sc.checking.context, @mutable sc.checking.worker.known)
+        };
+        let proved: bool8 = match ready {
+            false -> {
+                |splitting|::clear_query(sc);
+                false
+            },
+            true -> {
+                let res: |splitting|::SearchResult = |splitting|::prove_prepared(arena, sc, goal_prop_id, join_opts, @empty_shape[..]);
+                res.valid && res.proved
+            }
+        };
+        ProverStepResult { prepare_ok: ready, proved: proved }
     }
 
     machine return_search_slot(
@@ -300,7 +380,7 @@ public machine escalate_goal_to_prover_with_scratch(
     }
 
     machine try_search_escalation(
-        slot: @mutable SearchScratchSlot,
+        scratch: @mutable JoinEscalationScratch,
         arena: @mutable |sa|::SymbolicPropArena,
         premises: @[u32],
         goal_prop_id: u32
@@ -309,26 +389,36 @@ public machine escalate_goal_to_prover_with_scratch(
     {
         let gl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(@$arena, goal_prop_id);
         let skip_large_disj: bool8 = gl.found && gl.node.kind == |sa|::PROP_NODE_DISJUNCTION && gl.node.b > 4u32;
-        let terminal_outcome: bool8 = match skip_large_disj {
+        let terminal_outcome: bool8 = match skip_large_disj || (scratch.search_prepared && !scratch.search_prepare_ok) {
             true -> false,
             false -> {
-                let taken: SearchScratchSlot = swap_search_slot(slot, empty_search_slot());
+                let already: bool8 = scratch.search_prepared;
+                let prev_ok: bool8 = scratch.search_prepare_ok;
+                let taken: SearchScratchSlot = swap_search_slot(@mutable scratch.search_slot, empty_search_slot());
                 match move taken {
                     SearchScratchSlot::Ready { scratch as sc_init } -> {
                         mutable sc: |splitting|::SearchScratch = move sc_init;
-                        let proved: bool8 = run_search_with_scratch(@mutable sc, arena, premises, goal_prop_id);
-                        return_search_slot(slot, move sc);
-                        proved
+                        let step: ProverStepResult = prepare_and_run_search(@mutable sc, arena, premises, goal_prop_id, already, prev_ok);
+                        return_search_slot(@mutable scratch.search_slot, move sc);
+                        scratch.search_prepared = true;
+                        scratch.search_prepare_ok = step.prepare_ok;
+                        step.proved
                     },
                     SearchScratchSlot::Empty { token } -> {
                         consume_empty_escalation_token(move token);
                         match |splitting|::try_create_search_scratch() {
-                            |splitting|::SearchScratchCreateOutcome::Failed -> false,
+                            |splitting|::SearchScratchCreateOutcome::Failed -> {
+                                scratch.search_prepared = true;
+                                scratch.search_prepare_ok = false;
+                                false
+                            },
                             |splitting|::SearchScratchCreateOutcome::Ok { scratch as sc_init } -> {
                                 mutable sc: |splitting|::SearchScratch = move sc_init;
-                                let proved: bool8 = run_search_with_scratch(@mutable sc, arena, premises, goal_prop_id);
-                                return_search_slot(slot, move sc);
-                                proved
+                                let step: ProverStepResult = prepare_and_run_search(@mutable sc, arena, premises, goal_prop_id, false, false);
+                                return_search_slot(@mutable scratch.search_slot, move sc);
+                                scratch.search_prepared = true;
+                                scratch.search_prepare_ok = step.prepare_ok;
+                                step.proved
                             }
                         }
                     }
