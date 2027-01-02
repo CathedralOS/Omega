@@ -136,6 +136,7 @@ data PathNodeRow [copy] {
     parent_path: u32;
     seg_kind: u8;
     field_id: u64;
+    variant: u64;
 }
 
 data ActiveLoanEntry [copy] {
@@ -878,24 +879,42 @@ machine paths_overlap(
     outcome
 }
 
-machine path_first_field_offset(
+data RootFieldStep [copy] {
+    is_field: bool8;
+    offset: u64;
+    variant: u64;
+}
+
+machine path_first_field_step(
     paths: @[PathNodeRow],
     path_id: u32
-) -> u64
+) -> RootFieldStep
     reaches none
 {
     let depth: u32 = path_depth(paths, path_id, 64u32);
-    let terminal_result: u64 = match depth == 0u32 {
-        true -> 18446744073709551615u64,
+    let terminal_result: RootFieldStep = match depth == 0u32 {
+        true -> RootFieldStep {
+                is_field: false,
+                offset: 18446744073709551615u64,
+                variant: 0u64
+            },
         false -> {
             let root_step: u32 = path_ancestor_at_depth(paths, path_id, depth - 1u32);
             match root_step > 0u32 && ((root_step - 1u32) as u64) < paths.length {
-                false -> 18446744073709551615u64,
+                false -> RootFieldStep {
+                        is_field: false,
+                        offset: 18446744073709551615u64,
+                        variant: 0u64
+                    },
                 true -> {
                     let node: PathNodeRow = paths[(root_step - 1u32) as u64];
-                    match node.seg_kind == PATH_SEG_FIELD {
-                        true -> node.field_id,
-                        false -> 18446744073709551615u64
+                    match node.parent_path == 0u32 && node.seg_kind == PATH_SEG_FIELD {
+                        true -> RootFieldStep { is_field: true, offset: node.field_id, variant: node.variant },
+                        false -> RootFieldStep {
+                                is_field: false,
+                                offset: 18446744073709551615u64,
+                                variant: 0u64
+                            }
                     }
                 }
             }
@@ -4685,7 +4704,8 @@ machine build_provenance_and_loans(
         buffers: @mutable MachineLoanBuffers,
         parent_path: u32,
         seg_kind: u8,
-        field_id: u64
+        field_id: u64,
+        variant: u64
     ) -> u32
         reaches |virtual_memory|::OsPageMemory
     {
@@ -4695,7 +4715,8 @@ machine build_provenance_and_loans(
                 PathNodeRow {
                     parent_path: parent_path,
                     seg_kind: seg_kind,
-                    field_id: field_id
+                    field_id: field_id,
+                    variant: variant
                 }
             ) {
             true -> next_id as u32,
@@ -5350,7 +5371,7 @@ machine build_provenance_and_loans(
                                             false -> 0u8
                                         };
                                         let new_pid: u32 = match emit_loans {
-                                            true -> push_path(buffers, src_pid, PATH_SEG_FIELD, inst.arg_b as u64),
+                                            true -> push_path(buffers, src_pid, PATH_SEG_FIELD, inst.arg_b as u64, inst.imm_u64),
                                             false ->
                                                 match idx < |dynamic_buffer|::len::<u32>(@buffers.val_path_id) {
                                                     true -> |dynamic_buffer|::as_slice::<u32>(@buffers.val_path_id)[idx],
@@ -5481,7 +5502,7 @@ machine build_provenance_and_loans(
                                             false -> 0u8
                                         };
                                         let new_pid: u32 = match emit_loans {
-                                            true -> push_path(buffers, src_pid, PATH_SEG_INDEX, 0u64),
+                                            true -> push_path(buffers, src_pid, PATH_SEG_INDEX, 0u64, 0u64),
                                             false ->
                                                 match idx < |dynamic_buffer|::len::<u32>(@buffers.val_path_id) {
                                                     true -> |dynamic_buffer|::as_slice::<u32>(@buffers.val_path_id)[idx],
@@ -7916,7 +7937,7 @@ machine verify_live_range_loans(
                     self_use || a_rl != loan.root_local -> false,
                     loan.path_id == 0u32 -> true,
                     a_pid == 0u32 -> {
-                        let loan_first: u64 = path_first_field_offset(paths, loan.path_id);
+                        let loan_first: u64 = path_first_field_step(paths, loan.path_id).offset;
                         loan_first == 18446744073709551615u64 || loan_first == inst.imm_u64
                     },
                     _ -> paths_overlap(paths, loan.path_id, a_pid)
@@ -9127,14 +9148,16 @@ machine verify_ownership_and_restoration(
                                         }
                                     },
                                     v_inst.op == |lp_ir|::OP_FIELD_READ -> {
-                                        let fld_off: u64 = path_first_field_offset(paths, v_pid);
+                                        let root_step: RootFieldStep = path_first_field_step(paths, v_pid);
+                                        let fld_off: u64 = root_step.offset;
+                                        let root_variant: u64 = root_step.variant;
                                         let fields: InitializedFields = match cur_st == LOC_STATE_INIT {
-                                            true -> projected_move_fields(program, loc.type_id, v_inst.imm_u64),
+                                            true -> projected_move_fields(program, loc.type_id, root_variant),
                                             false -> cmf[slot]
                                         };
                                         let fld_live: bool8 = match fields.is_payload {
                                             true ->
-                                                (cur_st == LOC_STATE_INIT || cur_st == LOC_STATE_DECOMPOSED) && fields.variant != 0 && (fields.variant as u64) == v_inst.imm_u64
+                                                (cur_st == LOC_STATE_INIT || cur_st == LOC_STATE_DECOMPOSED) && fields.variant != 0 && (fields.variant as u64) == root_variant
                                                     && fld_off < 64 && ((fields.mask >> fld_off) & 1) != 0,
                                             false ->
                                                 cur_st == LOC_STATE_INIT || (cur_st == LOC_STATE_DECOMPOSED && (fld_off >= 64 || ((fields.mask >> fld_off) & 1) != 0))
@@ -9168,9 +9191,25 @@ machine verify_ownership_and_restoration(
                                         }
                                     },
                                     _ -> {
-                                        let fld_off: u64 = path_first_field_offset(paths, v_pid);
-                                        let still_live: bool8 = cur_st == LOC_STATE_INIT || (cur_st == LOC_STATE_DECOMPOSED && (fld_off >= 64u64
-                                            || ((cmf[slot].mask >> fld_off) & 1u64) != 0u64));
+                                        let root_step: RootFieldStep = path_first_field_step(paths, v_pid);
+                                        let fld_off: u64 = root_step.offset;
+                                        let still_live: bool8 = match root_step.is_field {
+                                            true -> {
+                                                let fields: InitializedFields = match cur_st == LOC_STATE_INIT {
+                                                    true -> projected_move_fields(program, loc.type_id, root_step.variant),
+                                                    false -> cmf[slot]
+                                                };
+                                                match fields.is_payload {
+                                                    true ->
+                                                        (cur_st == LOC_STATE_INIT || cur_st == LOC_STATE_DECOMPOSED) && fields.variant != 0 && (fields.variant as u64) == root_step.variant
+                                                            && fld_off < 64u64 && ((fields.mask >> fld_off) & 1u64) != 0u64,
+                                                    false ->
+                                                        cur_st == LOC_STATE_INIT || (cur_st == LOC_STATE_DECOMPOSED && (fld_off >= 64u64 || ((fields.mask >> fld_off) & 1u64) != 0u64))
+                                                }
+                                            },
+                                            false ->
+                                                cur_st == LOC_STATE_INIT || (cur_st == LOC_STATE_DECOMPOSED && (fld_off >= 64u64 || ((cmf[slot].mask >> fld_off) & 1u64) != 0u64))
+                                        };
                                         match enforce_errors && !still_live {
                                             true -> phase_fail(LOAN_PHASE_ERR_STORAGE_PLAN, site_block, site_inst, 0u32),
                                             false -> phase_ok()
@@ -9940,7 +9979,8 @@ machine verify_ownership_and_restoration(
                                                 PathNodeRow {
                                                     parent_path: recv_pid,
                                                     seg_kind: PATH_SEG_FIELD,
-                                                    field_id: inst.imm_u64
+                                                    field_id: inst.imm_u64,
+                                                    variant: 0u64
                                                 }
                                             ) && |dynamic_buffer|::push_in_place::<FieldWriteRecord>(
                                                 @mutable buffers.field_writes,

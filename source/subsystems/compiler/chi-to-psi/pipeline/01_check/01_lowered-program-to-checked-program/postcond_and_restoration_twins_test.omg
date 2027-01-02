@@ -1319,6 +1319,99 @@ machine check_owned_payload_moves(
     run_loan_phase_expect(program, second_offset == 1, |cverdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL);
 }
 
+// Nested field reads through a sum variant payload (`outcome.(Ready).report.count`)
+// must look up the outermost variant symbol on the sum root rather than the inner
+// record projection's zero variant tag (`compare_gate_tables` pattern).
+//   mode 0: read copy nested field `report.count`, then move `report` -> ADMIT
+//   mode 1: move `report`, then read copy nested field `report.count` -> REFUSE
+//   mode 2: move sibling payload `first`, read `report.count`, then move `report` -> ADMIT
+//   mode 3: move nested affine sub-field `report.text`, then move `report` -> REFUSE
+//   mode 4: nested read with missing (0) outer variant tag on sum root -> REFUSE
+machine check_nested_payload_field_reads(
+    program: @mutable |lpir|::LoweredProgram,
+    mode: u8
+)
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    |lpir|::init_lowered_program(program);
+    |fixture_types|::seed(@mutable program.types);
+    let outcome: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 1, 0, 0);
+    let buffer: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 2, 0, 0);
+    let report: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 3, 0, 0);
+    |lpir|::set_affine_record(program, 0, true);
+    |lpir|::set_affine_record(program, 1, true);
+    |lpir|::set_affine_record(program, 2, true);
+    |lpir|::set_record_at(program, 0, |lpir|::SourceRecord::Cases { first: 0, count: 2 });
+    |lpir|::set_record_at(program, 1, |lpir|::SourceRecord::Fields { first: 2, count: 1 });
+    |lpir|::set_record_at(program, 2, |lpir|::SourceRecord::Fields { first: 3, count: 2 });
+    _ = |lpir|::set_cases_at(program, 0, |lpir|::SourceCase { symbol: 4, first: 0, count: 0,.. });
+    _ = |lpir|::set_cases_at(program, 1, |lpir|::SourceCase { symbol: 5, first: 0, count: 2,.. });
+    _ = |lpir|::set_fields_at(program, 0, |lpir|::SourceField { symbol: 6, type_id: buffer,.. });
+    _ = |lpir|::set_fields_at(program, 1, |lpir|::SourceField { symbol: 7, type_id: report,.. });
+    _ = |lpir|::set_fields_at(program, 2, |lpir|::SourceField { symbol: 8, type_id: |types|::TYPE_U64,.. });
+    _ = |lpir|::set_fields_at(program, 3, |lpir|::SourceField { symbol: 9, type_id: |types|::TYPE_U64,.. });
+    _ = |lpir|::set_fields_at(program, 4, |lpir|::SourceField { symbol: 10, type_id: buffer,.. });
+    program.field_count = 5;
+    program.case_count = 2;
+    let input: u32 = |lpir|::append_local(program, 11, outcome, true, false);
+    let moved_buf: u32 = |lpir|::append_local(program, 12, buffer, false, false);
+    let moved_report: u32 = |lpir|::append_local(program, 13, report, false, false);
+    let failure_count: u32 = |lpir|::append_local(program, 14, |types|::TYPE_U64, false, false);
+    let entry: u32 = |lpir|::append_block(program);
+    let ready: u32 = |lpir|::append_block(program);
+    let done: u32 = |lpir|::append_block(program);
+    |lpir|::begin_block_insts(program, entry);
+    let subject: u32 = |lpir|::append_inst(program, entry, |lpir|::OP_PARAM, outcome, input, 0, 0);
+    let matched: u32 = |lpir|::append_inst(program, entry, |lpir|::OP_CASE_TEST, |types|::TYPE_BOOL, subject, 0, 5);
+    |lpir|::set_block_terminator(program, entry, |lpir|::TERM_BRANCH, matched, 0, ready, done);
+    |lpir|::begin_block_insts(program, ready);
+    match mode {
+        0u8 -> {
+            let rep_for_copy: u32 = |lpir|::append_inst(program, ready, |lpir|::OP_FIELD_READ, report, subject, 1, 5);
+            let count_read: u32 = |lpir|::append_inst(program, ready, |lpir|::OP_FIELD_READ, |types|::TYPE_U64, rep_for_copy, 0, 0);
+            _ = |lpir|::append_inst(program, ready, |lpir|::OP_STORE_LOCAL, |types|::TYPE_U64, failure_count, count_read, 0);
+            let rep_for_move: u32 = |lpir|::append_inst(program, ready, |lpir|::OP_FIELD_READ, report, subject, 1, 5);
+            _ = |lpir|::append_inst(program, ready, |lpir|::OP_STORE_LOCAL, report, moved_report, rep_for_move, 0);
+        },
+        1u8 -> {
+            let rep_for_move: u32 = |lpir|::append_inst(program, ready, |lpir|::OP_FIELD_READ, report, subject, 1, 5);
+            _ = |lpir|::append_inst(program, ready, |lpir|::OP_STORE_LOCAL, report, moved_report, rep_for_move, 0);
+            let rep_for_copy: u32 = |lpir|::append_inst(program, ready, |lpir|::OP_FIELD_READ, report, subject, 1, 5);
+            let count_read: u32 = |lpir|::append_inst(program, ready, |lpir|::OP_FIELD_READ, |types|::TYPE_U64, rep_for_copy, 0, 0);
+            _ = |lpir|::append_inst(program, ready, |lpir|::OP_STORE_LOCAL, |types|::TYPE_U64, failure_count, count_read, 0);
+        },
+        2u8 -> {
+            let sibling: u32 = |lpir|::append_inst(program, ready, |lpir|::OP_FIELD_READ, buffer, subject, 0, 5);
+            _ = |lpir|::append_inst(program, ready, |lpir|::OP_STORE_LOCAL, buffer, moved_buf, sibling, 0);
+            let rep_for_copy: u32 = |lpir|::append_inst(program, ready, |lpir|::OP_FIELD_READ, report, subject, 1, 5);
+            let count_read: u32 = |lpir|::append_inst(program, ready, |lpir|::OP_FIELD_READ, |types|::TYPE_U64, rep_for_copy, 0, 0);
+            _ = |lpir|::append_inst(program, ready, |lpir|::OP_STORE_LOCAL, |types|::TYPE_U64, failure_count, count_read, 0);
+            let rep_for_move: u32 = |lpir|::append_inst(program, ready, |lpir|::OP_FIELD_READ, report, subject, 1, 5);
+            _ = |lpir|::append_inst(program, ready, |lpir|::OP_STORE_LOCAL, report, moved_report, rep_for_move, 0);
+        },
+        3u8 -> {
+            let rep_for_submove: u32 = |lpir|::append_inst(program, ready, |lpir|::OP_FIELD_READ, report, subject, 1, 5);
+            let sub_buf: u32 = |lpir|::append_inst(program, ready, |lpir|::OP_FIELD_READ, buffer, rep_for_submove, 1, 0);
+            _ = |lpir|::append_inst(program, ready, |lpir|::OP_STORE_LOCAL, buffer, moved_buf, sub_buf, 0);
+            let rep_for_move: u32 = |lpir|::append_inst(program, ready, |lpir|::OP_FIELD_READ, report, subject, 1, 5);
+            _ = |lpir|::append_inst(program, ready, |lpir|::OP_STORE_LOCAL, report, moved_report, rep_for_move, 0);
+        },
+        _ -> {
+            let rep_bad_variant: u32 = |lpir|::append_inst(program, ready, |lpir|::OP_FIELD_READ, report, subject, 1, 0);
+            let count_read: u32 = |lpir|::append_inst(program, ready, |lpir|::OP_FIELD_READ, |types|::TYPE_U64, rep_bad_variant, 0, 0);
+            _ = |lpir|::append_inst(program, ready, |lpir|::OP_STORE_LOCAL, |types|::TYPE_U64, failure_count, count_read, 0);
+        }
+    };
+    |lpir|::set_block_terminator(program, ready, |lpir|::TERM_JUMP, 0, 0, done, 0);
+    |lpir|::begin_block_insts(program, done);
+    let result: u32 = |lpir|::append_inst(program, done, |lpir|::OP_CONST_BOOL, |types|::TYPE_BOOL, 0, 0, 1);
+    |lpir|::set_block_terminator(program, done, |lpir|::TERM_RETURN, result, 0, 0, 0);
+    _ = |lpir|::append_machine(program, |fixture|::row(15, |types|::TYPE_BOOL, |fixture|::frame(0, 1, 4), |fixture|::block_range(0, entry, 3)));
+    let expect_ok: bool8 = mode == 0u8 || mode == 2u8;
+    run_loan_phase_expect(program, expect_ok, |cverdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL);
+}
+
 public machine test_borrowed_variant_payload_calls()
     satisfies PayloadLoanTests::run
     crashes? Trap
@@ -1327,6 +1420,11 @@ public machine test_borrowed_variant_payload_calls()
     mutable program: |lpir|::LoweredProgram = make_program();
     check_owned_payload_moves(@mutable program, 1);
     check_owned_payload_moves(@mutable program, 0);
+    check_nested_payload_field_reads(@mutable program, 0u8);
+    check_nested_payload_field_reads(@mutable program, 1u8);
+    check_nested_payload_field_reads(@mutable program, 2u8);
+    check_nested_payload_field_reads(@mutable program, 3u8);
+    check_nested_payload_field_reads(@mutable program, 4u8);
     check_payload_argument(@mutable program, false, false, |types|::REF_ACCESS_SHARED);
     check_payload_argument(@mutable program, true, false, |types|::REF_ACCESS_SHARED);
     check_payload_argument(@mutable program, false, true, |types|::REF_ACCESS_SHARED);
