@@ -1381,7 +1381,7 @@ public machine load_source(
     workspace: @mutable |frontend|::Stage06Workspace,
     slabs: @mutable |page_slabs|::PageStorage
 ) -> bool8
-    reaches |process|::ProcessArguments + |filesystem_authority|::FilesystemMetadataQuery + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+    reaches |core_wait|::WaitWake + |process|::ProcessArguments + |filesystem_authority|::FilesystemMetadataQuery + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
