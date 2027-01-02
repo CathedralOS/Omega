@@ -22,6 +22,7 @@ use {omega_package_manager}/driver/planning/command_plan.omg as planning;
 use {omega_package_manager}/driver/review/build_edit.omg as edit;
 use {wire}/record_views.omg as views;
 use {cli_options}/compile.omg;
+use {cli_options}/host_path.omg;
 use {cli_options}/subcommands.omg as cli_subcommands;
 use {backend_target}/target_profile.omg as profile;
 use {backend_target}/explicit_target_set.omg as sets;
@@ -174,44 +175,12 @@ machine join_child_path(
 ) -> u64
     ensures result <= output.length
 {
-    let needs_separator: bool8 = directory.length > 0u64 && directory[directory.length - 1u64] != 47u8 && directory[directory.length - 1u64] != 92u8;
-    let outcome: u64 = match directory.length <= 4096u64 && child_name.length <= 4096u64 {
+    let host_profile: u8 = |hosted|::HostTarget::profile();
+    let windows: bool8 = host_profile == |profile|::PROFILE_WINDOWS_X64 || host_profile == |profile|::PROFILE_WINDOWS_ARM64;
+    transition directory.length <= 4096u64 && child_name.length <= 4096u64 {
         false -> 0u64,
-        true -> {
-            match needs_separator {
-                true -> {
-                    match directory.length < output.length {
-                        false -> 0u64,
-                        true -> {
-                            let base_length: u64 = directory.length + 1u64;
-                            match base_length <= output.length && child_name.length <= output.length - base_length {
-                                false -> 0u64,
-                                true -> {
-                                    let total_length: u64 = base_length + child_name.length;
-                                    copy_bytes_at(output, 0u64, directory, 0u64);
-                                    output[directory.length] = 47u8;
-                                    copy_bytes_at(output, base_length, child_name, 0u64);
-                                    total_length
-                                }
-                            }
-                        }
-                    }
-                },
-                false -> {
-                    match directory.length <= output.length && child_name.length <= output.length - directory.length {
-                        false -> 0u64,
-                        true -> {
-                            let total_length: u64 = directory.length + child_name.length;
-                            copy_bytes_at(output, 0u64, directory, 0u64);
-                            copy_bytes_at(output, directory.length, child_name, 0u64);
-                            total_length
-                        }
-                    }
-                }
-            }
-        }
-    };
-    outcome
+        true -> |host_path|::join_host_path(directory, child_name, windows, output)
+    }
 }
 
 machine write_stdout_chunks(
@@ -743,31 +712,12 @@ machine prepare_root_prefix(
 ) -> u64
     ensures result <= path_buffer.length
 {
-    let needs_sep: bool8 = root.length > 0u64 && root[root.length - 1u64] != 47u8 && root[root.length - 1u64] != 92u8;
-    let outcome: u64 = match root.length > 0u64 && root.length <= 4095u64 {
+    let host_profile: u8 = |hosted|::HostTarget::profile();
+    let windows: bool8 = host_profile == |profile|::PROFILE_WINDOWS_X64 || host_profile == |profile|::PROFILE_WINDOWS_ARM64;
+    transition root.length > 0u64 && root.length <= 4095u64 {
         false -> 0u64,
-        true ->
-            match needs_sep {
-                true ->
-                    match root.length + 1u64 <= path_buffer.length {
-                        false -> 0u64,
-                        true -> {
-                            copy_bytes_at(path_buffer, 0u64, root, 0u64);
-                            path_buffer[root.length] = 47u8;
-                            root.length + 1u64
-                        }
-                    },
-                false ->
-                    match root.length <= path_buffer.length {
-                        false -> 0u64,
-                        true -> {
-                            copy_bytes_at(path_buffer, 0u64, root, 0u64);
-                            root.length
-                        }
-                    }
-            }
-    };
-    outcome
+        true -> |host_path|::prepare_host_prefix(root, windows, path_buffer)
+    }
 }
 
 machine append_relative_suffix(
@@ -1976,12 +1926,10 @@ machine admit_audit_inventory(
                     mutable canonical_paths: |dynamic_buffer|::DynamicBuffer<u8> = move canonical_buffer;
                     let entry_bytes: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable entry_paths);
                     let canonical: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable canonical_paths);
-                    let ok: i32 = match root.length < entry_bytes.length && 10u64 <= entry_bytes.length - root.length {
-                        false -> audit_error("invalid audit path", verbose),
-                        true -> {
-                            copy_bytes_at(entry_bytes, 0u64, root, 0u64);
-                            copy_bytes_at(entry_bytes, root.length, "/build.omg", 0u64);
-                            let entry_end: u64 = root.length + 10u64;
+                    let entry_end: u64 = |host_path|::join_host_path(root, "build.omg", windows, entry_bytes);
+                    let ok: i32 = match entry_end == 0u64 || entry_end > entry_bytes.length {
+                        true -> audit_error("invalid audit path", verbose),
+                        false -> {
                             let entry: @[u8] = @entry_bytes[..entry_end];
                             let parts: |entry_path|::StagedEntry = |entry_path|::staged_entry(entry, windows);
                             let prepared: |staged|::Preparation = blocks? |staged|::prepare(parts, entry, windows, canonical);

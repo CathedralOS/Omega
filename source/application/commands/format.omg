@@ -2,6 +2,7 @@
 // formatter and syntax workspace. Only path requests walk directories.
 use {cli_options}/compile.omg;
 use {cli_options}/format.omg as options;
+use {cli_options}/host_path.omg;
 use {system}/console/console.omg;
 use file_identity.omg as identity;
 use staged_file.omg as stage;
@@ -474,44 +475,11 @@ machine join_child_path(
     name: @[u8],
     output_buffer: @mutable [u8]
 ) -> u64 {
-    let need_sep: bool8 = directory.length > 0u64 && directory[directory.length - 1u64] != 47u8;
-    let outcome: u64 = match directory.length <= 4096u64 && name.length <= 4096u64 {
+    let windows: bool8 = |targets|::profile_platform_family(|hosted|::HostTarget::profile()) == |targets|::FAMILY_WINDOWS;
+    transition directory.length <= 4096u64 && name.length <= 4096u64 {
         false -> 0u64,
-        true -> {
-            match need_sep {
-                true -> {
-                    match directory.length < output_buffer.length {
-                        false -> 0u64,
-                        true -> {
-                            let base: u64 = directory.length + 1u64;
-                            match base <= output_buffer.length && name.length <= output_buffer.length - base {
-                                false -> 0u64,
-                                true -> {
-                                    let total: u64 = base + name.length;
-                                    copy_bytes_at(output_buffer, 0u64, directory, 0u64);
-                                    output_buffer[directory.length] = 47u8;
-                                    copy_bytes_at(output_buffer, base, name, 0u64);
-                                    total
-                                }
-                            }
-                        }
-                    }
-                },
-                false -> {
-                    match directory.length <= output_buffer.length && name.length <= output_buffer.length - directory.length {
-                        false -> 0u64,
-                        true -> {
-                            let total: u64 = directory.length + name.length;
-                            copy_bytes_at(output_buffer, 0u64, directory, 0u64);
-                            copy_bytes_at(output_buffer, directory.length, name, 0u64);
-                            total
-                        }
-                    }
-                }
-            }
-        }
-    };
-    outcome
+        true -> |host_path|::join_host_path(directory, name, windows, output_buffer)
+    }
 }
 
 machine double_buffer_in_place<T [copy]>(

@@ -1,0 +1,183 @@
+// Host-native path joining for CLI commands across Linux, macOS, and Windows.
+// Preserves POSIX `/` semantics on Unix while handling Windows `\` separators,
+// drive-letter roots (`C:\`), drive-relative prefixes (`C:`), UNC roots, and
+// extended-length prefixes (`\\?\C:\...`) without producing mixed `\/` seams.
+use {omega}/language/core/collections/slice.omg as slice_operations;
+
+machine is_ascii_alpha(
+    byte: u8
+) -> bool8 {
+    (byte >= 65u8 && byte <= 90u8) || (byte >= 97u8 && byte <= 122u8)
+}
+
+machine contains_nul(
+    bytes: @[u8]
+) -> bool8 {
+    |slice_operations|::find_byte(bytes, 0u8, 0u64) < bytes.length
+}
+
+public machine is_windows_drive_relative(
+    path: @[u8]
+) -> bool8 {
+    path.length == 2u64 && is_ascii_alpha(path[0u64]) && path[1u64] == 58u8
+}
+
+public machine has_trailing_host_separator(
+    directory: @[u8],
+    windows: bool8
+) -> bool8 {
+    let outcome: bool8 = match directory.length == 0u64 {
+        true -> false,
+        false -> {
+            let last_byte: u8 = directory[directory.length - 1u64];
+            last_byte == 47u8 || (windows && (last_byte == 92u8 || is_windows_drive_relative(directory)))
+        }
+    };
+    outcome
+}
+
+public machine host_separator_byte(
+    windows: bool8
+) -> u8 {
+    transition windows {
+        true -> 92u8,
+        false -> 47u8
+    }
+}
+
+public machine prepare_host_prefix(
+    root: @[u8],
+    windows: bool8,
+    output: @mutable [u8]
+) -> u64
+    ensures result <= output.length
+{
+    let outcome: u64 = match root.length == 0u64 || contains_nul(root) {
+        true -> 0u64,
+        false ->
+            match has_trailing_host_separator(root, windows) {
+                true ->
+                    match root.length <= output.length && |slice_operations|::copy_bytes_range(root, output, 0u64, 0u64, root.length) {
+                        true -> root.length,
+                        false -> 0u64
+                    },
+                false ->
+                    match root.length < output.length && |slice_operations|::copy_bytes_range(root, output, 0u64, 0u64, root.length) {
+                        true -> {
+                            output[root.length] = host_separator_byte(windows);
+                            root.length + 1u64
+                        },
+                        false -> 0u64
+                    }
+            }
+    };
+    outcome
+}
+
+public machine join_host_path(
+    directory: @[u8],
+    child: @[u8],
+    windows: bool8,
+    output: @mutable [u8]
+) -> u64
+    ensures result <= output.length
+{
+    let outcome: u64 = match child.length == 0u64 || contains_nul(directory) || contains_nul(child) {
+        true -> 0u64,
+        false ->
+            match directory.length == 0u64 {
+                true ->
+                    match child.length <= output.length && |slice_operations|::copy_bytes_range(child, output, 0u64, 0u64, child.length) {
+                        true -> child.length,
+                        false -> 0u64
+                    },
+                false ->
+                    match has_trailing_host_separator(directory, windows) {
+                        true ->
+                            match directory.length <= output.length && child.length <= output.length - directory.length && |slice_operations|::copy_bytes_range(
+                                    directory,
+                                    output,
+                                    0u64,
+                                    0u64,
+                                    directory.length
+                                ) && |slice_operations|::copy_bytes_range(child, output, 0u64, directory.length, child.length) {
+                                true -> directory.length + child.length,
+                                false -> 0u64
+                            },
+                        false ->
+                            match directory.length < output.length {
+                                false -> 0u64,
+                                true -> {
+                                    let base_length: u64 = directory.length + 1u64;
+                                    match child.length <= output.length - base_length && |slice_operations|::copy_bytes_range(
+                                            directory,
+                                            output,
+                                            0u64,
+                                            0u64,
+                                            directory.length
+                                        ) && |slice_operations|::copy_bytes_range(child, output, 0u64, base_length, child.length) {
+                                        false -> 0u64,
+                                        true -> {
+                                            output[directory.length] = host_separator_byte(windows);
+                                            base_length + child.length
+                                        }
+                                    }
+                                }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine append_host_child(
+    path: @mutable [u8],
+    directory_length: u64,
+    child: @[u8],
+    windows: bool8
+) -> u64
+    ensures result <= path.length
+{
+    let outcome: u64 = match directory_length == 0u64 || directory_length > path.length || child.length == 0u64 || contains_nul(child) {
+        true -> 0u64,
+        false ->
+            match contains_nul(@path[..directory_length]) {
+                true -> 0u64,
+                false ->
+                    match has_trailing_host_separator(@path[..directory_length], windows) {
+                        true ->
+                            match child.length <= path.length - directory_length && |slice_operations|::copy_bytes_range(
+                                    child,
+                                    path,
+                                    0u64,
+                                    directory_length,
+                                    child.length
+                                ) {
+                                true -> directory_length + child.length,
+                                false -> 0u64
+                            },
+                        false ->
+                            match directory_length < path.length {
+                                false -> 0u64,
+                                true -> {
+                                    let base_length: u64 = directory_length + 1u64;
+                                    match child.length <= path.length - base_length && |slice_operations|::copy_bytes_range(
+                                            child,
+                                            path,
+                                            0u64,
+                                            base_length,
+                                            child.length
+                                        ) {
+                                        false -> 0u64,
+                                        true -> {
+                                            path[directory_length] = host_separator_byte(windows);
+                                            base_length + child.length
+                                        }
+                                    }
+                                }
+                            }
+                    }
+            }
+    };
+    outcome
+}

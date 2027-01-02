@@ -2,7 +2,10 @@
 // Only a completed interpreter observation owns streams. Publish termination
 // last so a failed write cannot leave a record claiming the run completed.
 use project_build/inputs/build_lease.omg as files;
+use project_build/inputs/host_target.omg as hosted;
 use filesystem_error.omg;
+use {backend_target}/target_profile.omg as targets;
+use {cli_options}/host_path.omg;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/collections/byte_observation.omg as bytes;
@@ -103,9 +106,9 @@ machine publish(
         |filesystem|::UnitResult::Error { kind } -> failed(directory, |filesystem_error|::message(kind, "cannot create directory")),
         |filesystem|::UnitResult::Ok -> {
             match {
-                !(blocks? write_file(directory, "/stdout", stdout)) -> failed(directory, "cannot write stdout"),
-                !(blocks? write_file(directory, "/stderr", stderr)) -> failed(directory, "cannot write stderr"),
-                !(blocks? write_file(directory, "/termination.tsv", record)) -> failed(directory, "cannot write termination record"),
+                !(blocks? write_file(directory, "stdout", stdout)) -> failed(directory, "cannot write stdout"),
+                !(blocks? write_file(directory, "stderr", stderr)) -> failed(directory, "cannot write stderr"),
+                !(blocks? write_file(directory, "termination.tsv", record)) -> failed(directory, "cannot write termination record"),
                 _ -> |policy|::observation_write_exit_status(true, complete)
             }
         }
@@ -115,17 +118,17 @@ machine publish(
 
 machine write_file(
     directory: @[u8],
-    suffix: @[u8],
+    child_name: @[u8],
     contents: @[u8]
 ) -> bool8
     reaches |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     blocks?
     terminates?
 {
+    let windows: bool8 = |targets|::profile_platform_family(|hosted|::HostTarget::profile()) == |targets|::FAMILY_WINDOWS;
     mutable path: [u8; 4128];
-    let start: u64 = |source_tools|::append_bytes(@mutable path[..], 0, directory);
-    let end: u64 = |source_tools|::append_bytes(@mutable path[..], start, suffix);
-    transition start == directory.length && end >= start && end - start == suffix.length {
+    let end: u64 = |host_path|::join_host_path(directory, child_name, windows, @mutable path[..]);
+    transition end > 0u64 && end <= path.length {
         true -> blocks? |files|::write_new(@path[..end], contents),
         false -> false
     }
