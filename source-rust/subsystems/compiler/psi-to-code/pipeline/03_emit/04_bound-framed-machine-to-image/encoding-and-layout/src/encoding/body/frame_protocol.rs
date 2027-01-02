@@ -137,6 +137,677 @@ fn verify_emitted_aarch64_dit_frame(
     Ok(())
 }
 
+/// Mandatory final-emission timing-state verification over the complete framed
+/// AArch64 machine-code CFG (`wiki/spec/build/optimizations.md#timing-state-verification`).
+///
+/// Runs unconditionally after register allocation, post-allocation peepholes,
+/// PGO block layout, frame application, and branch patching on every emitted
+/// AArch64 function:
+/// - Rejects `msr DIT, #0` anywhere in final bytes.
+/// - Rejects any DIT instruction when `Feature::Dit` is disabled, and any `sb`
+///   instruction when `Feature::Sb` is disabled.
+/// - When the function contains any DIT instruction or an automatic DIT frame,
+///   replays `target::TimingStateTracker` over the exact emitted AArch64 words
+///   across prologue, body blocks, conditional/unconditional branches, foreign
+///   calls, and epilogues before `ret`/`tail call`.
+pub(crate) fn verify_final_aarch64_timing_state(
+    fragment: &machine_code::FunctionFragment,
+    applied_frame: &machine_code::FunctionAppliedFrameProtocol,
+    aarch64_disabled_features: target::Aarch64FeatureSet,
+    dit_save_offset_bytes: Option<u64>,
+) -> Result<(), crate::FunctionTextLayoutError> {
+    use crate::FunctionTextLayoutError;
+    use machine_code::{FunctionFragmentControlProvenance as Control, ResolvedBranchEvidence};
+    use std::collections::{BTreeMap, VecDeque};
+    use target::{
+        Architecture, SaveCarrier, TimingFeatureEvidence, TimingStateEvent, TimingStateTracker,
+    };
+
+    let machine = fragment.machine;
+    if !fragment.bytes.len().is_multiple_of(4) {
+        return Err(FunctionTextLayoutError::InvalidAarch64TimingState {
+            machine,
+            offset: fragment.bytes.len() as u64,
+            detail: "AArch64 function byte length is not 4-byte aligned",
+        });
+    }
+
+    let dit_disabled = aarch64_disabled_features.contains(target::Aarch64TargetFeature::Dit);
+    let sb_disabled = aarch64_disabled_features.contains(target::Aarch64TargetFeature::Sb);
+    let mut has_dit_op = false;
+    for (word_index, chunk) in fragment.bytes.as_chunks::<4>().0.iter().enumerate() {
+        let word = u32::from_le_bytes(*chunk);
+        let offset = (word_index * 4) as u64;
+        if word == isa_aarch64::MSR_DIT_IMM0 {
+            return Err(FunctionTextLayoutError::InvalidAarch64TimingState {
+                machine,
+                offset,
+                detail: "forbidden AArch64 `msr DIT, #0` instruction in final emitted code",
+            });
+        }
+        let is_dit = (word & 0xffff_ffe0) == isa_aarch64::MRS_DIT_BASE
+            || word == isa_aarch64::MSR_DIT_IMM1
+            || (word & 0xffff_ffe0) == isa_aarch64::MSR_DIT_REG_BASE;
+        if is_dit {
+            if dit_disabled {
+                return Err(FunctionTextLayoutError::InvalidAarch64TimingState {
+                    machine,
+                    offset,
+                    detail: "AArch64 DIT instruction emitted while `Feature::Dit` is disabled",
+                });
+            }
+            has_dit_op = true;
+        } else if word == isa_aarch64::SB_BARRIER && sb_disabled {
+            return Err(FunctionTextLayoutError::InvalidAarch64TimingState {
+                machine,
+                offset,
+                detail: "AArch64 `sb` instruction emitted while `Feature::Sb` is disabled",
+            });
+        }
+    }
+
+    if !has_dit_op && dit_save_offset_bytes.is_none() {
+        return Ok(());
+    }
+
+    #[derive(Clone)]
+    struct FinalTimingState {
+        tracker: TimingStateTracker,
+        live_saves: Vec<SaveCarrier>,
+    }
+
+    fn apply_overwrite(
+        state: &mut FinalTimingState,
+        carrier: SaveCarrier,
+        machine: semantic_vocabulary::MachineId,
+        offset: u64,
+    ) -> Result<(), FunctionTextLayoutError> {
+        state
+            .tracker
+            .apply(TimingStateEvent::OverwriteCarrier { dst: carrier })
+            .map_err(|_| FunctionTextLayoutError::InvalidAarch64TimingState {
+                machine,
+                offset,
+                detail: "AArch64 final timing-state overwrite violation",
+            })?;
+        state.live_saves.retain(|&c| c != carrier);
+        Ok(())
+    }
+
+    fn apply_aarch64_word(
+        state: &mut FinalTimingState,
+        word: u32,
+        machine: semantic_vocabulary::MachineId,
+        offset: u64,
+    ) -> Result<(), FunctionTextLayoutError> {
+        if word == isa_aarch64::MSR_DIT_IMM0 {
+            return Err(FunctionTextLayoutError::InvalidAarch64TimingState {
+                machine,
+                offset,
+                detail: "forbidden AArch64 `msr DIT, #0` instruction in final emitted code",
+            });
+        }
+        if (word & 0xffff_ffe0) == isa_aarch64::MRS_DIT_BASE {
+            let rt = u16::from((word & 31) as u8);
+            let carrier = SaveCarrier::Register(rt);
+            state
+                .tracker
+                .apply(TimingStateEvent::ReadState { dest: carrier })
+                .map_err(|_| FunctionTextLayoutError::InvalidAarch64TimingState {
+                    machine,
+                    offset,
+                    detail: "invalid AArch64 `mrs Xt, DIT` in final emitted code",
+                })?;
+            state.live_saves.retain(|&c| c != carrier);
+            state.live_saves.push(carrier);
+            return Ok(());
+        }
+        if word == isa_aarch64::MSR_DIT_IMM1 {
+            let save_source = state.live_saves.last().copied().ok_or(
+                FunctionTextLayoutError::InvalidAarch64TimingState {
+                    machine,
+                    offset,
+                    detail: "AArch64 `msr DIT, #1` lacks a live saved DIT carrier in final emitted code",
+                },
+            )?;
+            state
+                .tracker
+                .apply(TimingStateEvent::EnableFromSave { save_source })
+                .map_err(|_| FunctionTextLayoutError::InvalidAarch64TimingState {
+                    machine,
+                    offset,
+                    detail: "AArch64 `msr DIT, #1` rejected by final timing-state tracker",
+                })?;
+            return Ok(());
+        }
+        if word == isa_aarch64::SB_BARRIER {
+            state
+                .tracker
+                .apply(TimingStateEvent::Synchronize)
+                .map_err(|_| FunctionTextLayoutError::InvalidAarch64TimingState {
+                    machine,
+                    offset,
+                    detail: "AArch64 `sb` rejected by final timing-state tracker",
+                })?;
+            return Ok(());
+        }
+        if (word & 0xffff_ffe0) == isa_aarch64::MSR_DIT_REG_BASE {
+            let rt = u16::from((word & 31) as u8);
+            let carrier = SaveCarrier::Register(rt);
+            state
+                .tracker
+                .apply(TimingStateEvent::RestoreFromSave {
+                    save_source: carrier,
+                })
+                .map_err(|_| FunctionTextLayoutError::InvalidAarch64TimingState {
+                    machine,
+                    offset,
+                    detail: "AArch64 `msr DIT, Xt` does not match the innermost live DIT save in final emitted code",
+                })?;
+            state.live_saves.retain(|&c| c != carrier);
+            return Ok(());
+        }
+        // 64-bit register move `mov Xd, Xn` (`orr Xd, xzr, Xn`).
+        if (word & 0xffe0_ffe0) == 0xaa00_03e0 {
+            let rd = u16::from((word & 31) as u8);
+            let rm = u16::from(((word >> 16) & 31) as u8);
+            if rd < 31 {
+                let src = SaveCarrier::Register(rm);
+                let dst = SaveCarrier::Register(rd);
+                if state.live_saves.contains(&src) {
+                    state
+                        .tracker
+                        .apply(TimingStateEvent::MoveSave { src, dst })
+                        .map_err(|_| FunctionTextLayoutError::InvalidAarch64TimingState {
+                            machine,
+                            offset,
+                            detail: "AArch64 DIT save register move failed final timing-state verification",
+                        })?;
+                    state.live_saves.retain(|&c| c != dst);
+                    state.live_saves.push(dst);
+                } else {
+                    apply_overwrite(state, dst, machine, offset)?;
+                }
+            }
+            return Ok(());
+        }
+        // 64-bit stack spill `str Xt, [sp, #imm12*8]`.
+        if (word & 0xffc0_03e0) == 0xf900_03e0 {
+            let rt = u16::from((word & 31) as u8);
+            let slot_off = ((word >> 10) & 0xfff) * 8;
+            let src = SaveCarrier::Register(rt);
+            let dst = SaveCarrier::FrameSlot(slot_off);
+            if state.live_saves.contains(&src) {
+                state
+                    .tracker
+                    .apply(TimingStateEvent::MoveSave { src, dst })
+                    .map_err(|_| FunctionTextLayoutError::InvalidAarch64TimingState {
+                        machine,
+                        offset,
+                        detail: "AArch64 DIT save stack spill failed final timing-state verification",
+                    })?;
+                state.live_saves.retain(|&c| c != dst);
+                state.live_saves.push(dst);
+            } else {
+                apply_overwrite(state, dst, machine, offset)?;
+            }
+            return Ok(());
+        }
+        // 64-bit stack reload `ldr Xt, [sp, #imm12*8]`.
+        if (word & 0xffc0_03e0) == 0xf940_03e0 {
+            let rt = u16::from((word & 31) as u8);
+            let slot_off = ((word >> 10) & 0xfff) * 8;
+            if rt < 31 {
+                let src = SaveCarrier::FrameSlot(slot_off);
+                let dst = SaveCarrier::Register(rt);
+                if state.live_saves.contains(&src) {
+                    state
+                        .tracker
+                        .apply(TimingStateEvent::MoveSave { src, dst })
+                        .map_err(|_| FunctionTextLayoutError::InvalidAarch64TimingState {
+                            machine,
+                            offset,
+                            detail: "AArch64 DIT save stack reload failed final timing-state verification",
+                        })?;
+                    state.live_saves.retain(|&c| c != dst);
+                    state.live_saves.push(dst);
+                } else {
+                    apply_overwrite(state, dst, machine, offset)?;
+                }
+            }
+            return Ok(());
+        }
+        // Conservative GPR-write tracking for all other AArch64 instructions.
+        let op0 = (word >> 25) & 0xf;
+        match op0 {
+            // Data processing (immediate or register): writes `Rd` (`0..=30`).
+            0b1000 | 0b1001 | 0b0101 | 0b1101 => {
+                let rd = u16::from((word & 31) as u8);
+                if rd < 31 {
+                    apply_overwrite(state, SaveCarrier::Register(rd), machine, offset)?;
+                }
+            }
+            // Load/store pair (GPR): `ldp` (bit 22 == 1) writes `Rt` and `Rt2`.
+            0b0100 => {
+                if ((word >> 22) & 1) == 1 {
+                    let rt = u16::from((word & 31) as u8);
+                    let rt2 = u16::from(((word >> 10) & 31) as u8);
+                    if rt < 31 {
+                        apply_overwrite(state, SaveCarrier::Register(rt), machine, offset)?;
+                    }
+                    if rt2 < 31 {
+                        apply_overwrite(state, SaveCarrier::Register(rt2), machine, offset)?;
+                    }
+                }
+            }
+            // Load/store single register (GPR): non-store (`opc != 0`) writes `Rt`.
+            0b1100 => {
+                if ((word >> 22) & 3) != 0 {
+                    let rt = u16::from((word & 31) as u8);
+                    if rt < 31 {
+                        apply_overwrite(state, SaveCarrier::Register(rt), machine, offset)?;
+                    }
+                }
+            }
+            // `bl` (`0x9400_0000..0x97ff_ffff`) or `blr` (`(word & 0xffff_fc1f) == 0xd63f_0000`):
+            // clobbers AAPCS64 caller-saved GPRs (`x0..=x18`, `x30`).
+            0b1010 | 0b1011 => {
+                let is_call =
+                    (word & 0xfc00_0000) == 0x9400_0000 || (word & 0xffff_fc1f) == 0xd63f_0000;
+                if is_call {
+                    for reg in (0u16..=18u16).chain(std::iter::once(30u16)) {
+                        apply_overwrite(state, SaveCarrier::Register(reg), machine, offset)?;
+                    }
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn apply_slice(
+        state: &mut FinalTimingState,
+        bytes: &[u8],
+        base_offset: u64,
+        machine: semantic_vocabulary::MachineId,
+    ) -> Result<(), FunctionTextLayoutError> {
+        if !bytes.len().is_multiple_of(4) {
+            return Err(FunctionTextLayoutError::InvalidAarch64TimingState {
+                machine,
+                offset: base_offset,
+                detail: "AArch64 instruction span is not 4-byte aligned",
+            });
+        }
+        for (idx, chunk) in bytes.as_chunks::<4>().0.iter().enumerate() {
+            let word = u32::from_le_bytes(*chunk);
+            apply_aarch64_word(state, word, machine, base_offset + (idx * 4) as u64)?;
+        }
+        Ok(())
+    }
+
+    if fragment.blocks.is_empty() {
+        return Ok(());
+    }
+
+    let mut entry_state = FinalTimingState {
+        tracker: TimingStateTracker::new(
+            Architecture::Aarch64,
+            TimingFeatureEvidence::aarch64_full(),
+            false,
+        ),
+        live_saves: Vec::new(),
+    };
+    let prologue_start = usize::try_from(applied_frame.prologue_function_offset).map_err(|_| {
+        FunctionTextLayoutError::InvalidAarch64TimingState {
+            machine,
+            offset: applied_frame.prologue_function_offset,
+            detail: "AArch64 prologue offset overflow",
+        }
+    })?;
+    let prologue_len = usize::try_from(applied_frame.prologue_byte_count).map_err(|_| {
+        FunctionTextLayoutError::InvalidAarch64TimingState {
+            machine,
+            offset: applied_frame.prologue_function_offset,
+            detail: "AArch64 prologue length overflow",
+        }
+    })?;
+    let prologue_end = prologue_start.checked_add(prologue_len).ok_or(
+        FunctionTextLayoutError::InvalidAarch64TimingState {
+            machine,
+            offset: applied_frame.prologue_function_offset,
+            detail: "AArch64 prologue span overflow",
+        },
+    )?;
+    let prologue_bytes = fragment.bytes.get(prologue_start..prologue_end).ok_or(
+        FunctionTextLayoutError::InvalidAarch64TimingState {
+            machine,
+            offset: applied_frame.prologue_function_offset,
+            detail: "AArch64 prologue span out of bounds",
+        },
+    )?;
+    if let Some(dit_offset) = dit_save_offset_bytes {
+        let offset = u32::try_from(dit_offset).map_err(|_| {
+            FunctionTextLayoutError::InvalidAarch64TimingState {
+                machine,
+                offset: applied_frame.prologue_function_offset,
+                detail: "AArch64 DIT save slot offset exceeds u32",
+            }
+        })?;
+        let expected_enter =
+            isa_aarch64::encode_enter_dit_to_sp_displacement(offset).map_err(|_| {
+                FunctionTextLayoutError::InvalidAarch64TimingState {
+                    machine,
+                    offset: applied_frame.prologue_function_offset,
+                    detail: "AArch64 DIT save slot offset is not 8-byte aligned",
+                }
+            })?;
+        if !prologue_bytes.ends_with(&expected_enter) {
+            return Err(FunctionTextLayoutError::InvalidAarch64TimingState {
+                machine,
+                offset: applied_frame.prologue_function_offset,
+                detail: "AArch64 DIT prologue does not end with canonical save/enable/sb sequence",
+            });
+        }
+        let prefix = &prologue_bytes[..prologue_bytes.len() - expected_enter.len()];
+        apply_slice(
+            &mut entry_state,
+            prefix,
+            applied_frame.prologue_function_offset,
+            machine,
+        )?;
+        let slot = SaveCarrier::FrameSlot(offset);
+        let reg9 = SaveCarrier::Register(9);
+        entry_state
+            .tracker
+            .apply(TimingStateEvent::ReadState { dest: reg9 })
+            .map_err(|_| FunctionTextLayoutError::InvalidAarch64TimingState {
+                machine,
+                offset: applied_frame.prologue_function_offset,
+                detail: "AArch64 DIT prologue `mrs x9, DIT` failed final timing-state check",
+            })?;
+        entry_state
+            .tracker
+            .apply(TimingStateEvent::MoveSave {
+                src: reg9,
+                dst: slot,
+            })
+            .map_err(|_| FunctionTextLayoutError::InvalidAarch64TimingState {
+                machine,
+                offset: applied_frame.prologue_function_offset,
+                detail: "AArch64 DIT prologue stack spill failed final timing-state check",
+            })?;
+        entry_state
+            .tracker
+            .apply(TimingStateEvent::EnableFromSave { save_source: slot })
+            .map_err(|_| FunctionTextLayoutError::InvalidAarch64TimingState {
+                machine,
+                offset: applied_frame.prologue_function_offset,
+                detail: "AArch64 DIT prologue `msr DIT, #1` failed final timing-state check",
+            })?;
+        entry_state
+            .tracker
+            .apply(TimingStateEvent::Synchronize)
+            .map_err(|_| FunctionTextLayoutError::InvalidAarch64TimingState {
+                machine,
+                offset: applied_frame.prologue_function_offset,
+                detail: "AArch64 DIT prologue `sb` failed final timing-state check",
+            })?;
+        entry_state.live_saves.push(slot);
+        entry_state
+            .tracker
+            .apply(TimingStateEvent::RequireProtectedUse)
+            .map_err(|_| FunctionTextLayoutError::InvalidAarch64TimingState {
+                machine,
+                offset: applied_frame.prologue_byte_count,
+                detail: "AArch64 DIT prologue failed to establish synchronized protection before body",
+            })?;
+    } else {
+        apply_slice(
+            &mut entry_state,
+            prologue_bytes,
+            applied_frame.prologue_function_offset,
+            machine,
+        )?;
+    }
+
+    let mut block_index_by_id = BTreeMap::new();
+    for (idx, block) in fragment.blocks.iter().enumerate() {
+        block_index_by_id.insert(block.block, idx);
+    }
+    let mut epilogue_by_return = BTreeMap::new();
+    for epilogue in &applied_frame.epilogues {
+        epilogue_by_return.insert(
+            (epilogue.block, epilogue.return_instruction),
+            (epilogue.function_offset, epilogue.byte_count),
+        );
+    }
+
+    let mut entry_states: Vec<Option<FinalTimingState>> = vec![None; fragment.blocks.len()];
+    entry_states[0] = Some(entry_state);
+    let mut worklist = VecDeque::new();
+    worklist.push_back(0usize);
+
+    while let Some(block_idx) = worklist.pop_front() {
+        let mut state = entry_states[block_idx]
+            .clone()
+            .expect("queued block has final timing state");
+        let block = &fragment.blocks[block_idx];
+        let mut ended_block = false;
+        let mut successors: Vec<usize> = Vec::new();
+
+        for row in &block.instructions {
+            match &row.control {
+                Control::Return { .. } | Control::TailCall { .. } => {
+                    if let Some(&(epi_off, epi_len)) =
+                        epilogue_by_return.get(&(block.block, row.instruction))
+                    {
+                        let start = usize::try_from(epi_off).map_err(|_| {
+                            FunctionTextLayoutError::InvalidAarch64TimingState {
+                                machine,
+                                offset: epi_off,
+                                detail: "AArch64 epilogue offset overflow",
+                            }
+                        })?;
+                        let len = usize::try_from(epi_len).map_err(|_| {
+                            FunctionTextLayoutError::InvalidAarch64TimingState {
+                                machine,
+                                offset: epi_off,
+                                detail: "AArch64 epilogue length overflow",
+                            }
+                        })?;
+                        let end = start.checked_add(len).ok_or(
+                            FunctionTextLayoutError::InvalidAarch64TimingState {
+                                machine,
+                                offset: epi_off,
+                                detail: "AArch64 epilogue span overflow",
+                            },
+                        )?;
+                        let epi_bytes = fragment.bytes.get(start..end).ok_or(
+                            FunctionTextLayoutError::InvalidAarch64TimingState {
+                                machine,
+                                offset: epi_off,
+                                detail: "AArch64 epilogue span out of bounds",
+                            },
+                        )?;
+                        if let Some(dit_offset) = dit_save_offset_bytes {
+                            let offset = u32::try_from(dit_offset).map_err(|_| {
+                                FunctionTextLayoutError::InvalidAarch64TimingState {
+                                    machine,
+                                    offset: epi_off,
+                                    detail: "AArch64 DIT save slot offset exceeds u32",
+                                }
+                            })?;
+                            let expected_restore =
+                                isa_aarch64::encode_restore_dit_from_sp_displacement(offset)
+                                    .map_err(|_| {
+                                        FunctionTextLayoutError::InvalidAarch64TimingState {
+                                            machine,
+                                            offset: epi_off,
+                                            detail: "AArch64 DIT save slot offset is not 8-byte aligned",
+                                        }
+                                    })?;
+                            if !epi_bytes.starts_with(&expected_restore) {
+                                return Err(FunctionTextLayoutError::InvalidAarch64TimingState {
+                                    machine,
+                                    offset: epi_off,
+                                    detail: "AArch64 DIT epilogue does not start with canonical reload/restore sequence",
+                                });
+                            }
+                            let slot = SaveCarrier::FrameSlot(offset);
+                            let reg9 = SaveCarrier::Register(9);
+                            state
+                                .tracker
+                                .apply(TimingStateEvent::MoveSave {
+                                    src: slot,
+                                    dst: reg9,
+                                })
+                                .map_err(|_| {
+                                    FunctionTextLayoutError::InvalidAarch64TimingState {
+                                        machine,
+                                        offset: epi_off,
+                                        detail: "AArch64 DIT epilogue reload failed final timing-state check",
+                                    }
+                                })?;
+                            state
+                                .tracker
+                                .apply(TimingStateEvent::RestoreFromSave { save_source: reg9 })
+                                .map_err(|_| {
+                                    FunctionTextLayoutError::InvalidAarch64TimingState {
+                                        machine,
+                                        offset: epi_off,
+                                        detail: "AArch64 DIT epilogue `msr DIT, x9` failed final timing-state check",
+                                    }
+                                })?;
+                            state.live_saves.retain(|&c| c != slot && c != reg9);
+                            apply_slice(
+                                &mut state,
+                                &epi_bytes[expected_restore.len()..],
+                                epi_off + expected_restore.len() as u64,
+                                machine,
+                            )?;
+                        } else {
+                            apply_slice(&mut state, epi_bytes, epi_off, machine)?;
+                        }
+                    }
+                    apply_slice(&mut state, &row.bytes, row.offset, machine)?;
+                    state
+                        .tracker
+                        .apply(TimingStateEvent::NonTerminalExit)
+                        .map_err(|_| FunctionTextLayoutError::InvalidAarch64TimingState {
+                            machine,
+                            offset: row.offset,
+                            detail: "AArch64 function exits with an unrestored DIT timing interval in final emitted code",
+                        })?;
+                    ended_block = true;
+                }
+                Control::Crash { .. }
+                | Control::OperationTrap { .. }
+                | Control::EliminateEmpty { .. }
+                | Control::HostedExitProcess { .. }
+                | Control::PrivilegeExit { .. }
+                | Control::InternalCall {
+                    owner: target_vocabulary::CallSiteOwner::InvokeNoNormal(_),
+                    ..
+                } => {
+                    apply_slice(&mut state, &row.bytes, row.offset, machine)?;
+                    state
+                        .tracker
+                        .apply(TimingStateEvent::TerminalExit)
+                        .map_err(|_| FunctionTextLayoutError::InvalidAarch64TimingState {
+                            machine,
+                            offset: row.offset,
+                            detail: "AArch64 terminal exit rejected by final timing-state tracker",
+                        })?;
+                    ended_block = true;
+                }
+                Control::NormalizedForeignCall { .. } => {
+                    apply_slice(&mut state, &row.bytes, row.offset, machine)?;
+                    state
+                        .tracker
+                        .apply(TimingStateEvent::Call {
+                            preserves_timing_state: false,
+                        })
+                        .map_err(|_| FunctionTextLayoutError::InvalidAarch64TimingState {
+                            machine,
+                            offset: row.offset,
+                            detail: "opaque foreign call executed inside an open AArch64 DIT timing interval in final emitted code",
+                        })?;
+                }
+                Control::Jump { .. } => {
+                    apply_slice(&mut state, &row.bytes, row.offset, machine)?;
+                    if let Some(ResolvedBranchEvidence::Jump(jump)) = row.branch.as_deref() {
+                        if let Some(&target_idx) = block_index_by_id.get(&jump.target_block) {
+                            successors.push(target_idx);
+                        }
+                        ended_block = true;
+                    }
+                }
+                Control::ConditionalBranch { .. } => {
+                    apply_slice(&mut state, &row.bytes, row.offset, machine)?;
+                    if let Some(ResolvedBranchEvidence::Conditional(cond)) = row.branch.as_deref() {
+                        if let Some(&taken_idx) = block_index_by_id.get(&cond.when_taken_block) {
+                            successors.push(taken_idx);
+                        }
+                        if let Some(&fall_idx) = block_index_by_id.get(&cond.when_fallthrough_block)
+                        {
+                            successors.push(fall_idx);
+                        }
+                        ended_block = true;
+                    }
+                }
+                Control::None | Control::InternalCall { .. } => {
+                    if row.alternative.family
+                        == selected_instructions::MachineAlternativeFamily::CpuFeatureProbe
+                    {
+                        // An inline AArch64 `CpuFeatureProbe` saves and restores all
+                        // live GPRs around the hosted probe call, then loads its
+                        // boolean result via `ldr x<dest>, [sp, #672]` before
+                        // branching over its trailing ASCII sysctl name bytes.
+                        for chunk in row.bytes.as_chunks::<4>().0 {
+                            let word = u32::from_le_bytes(*chunk);
+                            if (word & 0xffff_ffe0) == (0xf940_03e0 | (84 << 10)) {
+                                let dest = u16::from((word & 31) as u8);
+                                if dest < 31 {
+                                    apply_overwrite(
+                                        &mut state,
+                                        SaveCarrier::Register(dest),
+                                        machine,
+                                        row.offset,
+                                    )?;
+                                }
+                                break;
+                            }
+                        }
+                    } else {
+                        apply_slice(&mut state, &row.bytes, row.offset, machine)?;
+                    }
+                }
+            }
+        }
+
+        if !ended_block && block_idx + 1 < fragment.blocks.len() {
+            successors.push(block_idx + 1);
+        }
+
+        for succ_idx in successors {
+            if let Some(existing) = &entry_states[succ_idx] {
+                existing.tracker.join(&state.tracker).map_err(|_| {
+                    FunctionTextLayoutError::InvalidAarch64TimingState {
+                        machine,
+                        offset: fragment.blocks[succ_idx].offset,
+                        detail: "AArch64 control-flow join has mismatched DIT timing state in final emitted code",
+                    }
+                })?;
+            } else {
+                entry_states[succ_idx] = Some(state.clone());
+                worklist.push_back(succ_idx);
+            }
+        }
+    }
+
+    Ok(())
+}
+
 pub(crate) fn append_steps(
     arena: &mut Vec<FrameProtocolStep>,
     value: &[FrameProtocolStep],
@@ -196,4 +867,423 @@ pub(crate) fn encode_body_bindings<FrameOrigin, ImportOrigin>(
             .map(Arc::new),
     };
     Ok((bindings, body.frame))
+}
+
+#[cfg(test)]
+mod final_timing_state_tests {
+    use super::verify_final_aarch64_timing_state;
+    use machine_code::{
+        FunctionAppliedFrameEpilogue, FunctionAppliedFrameProtocol, FunctionFragment,
+        FunctionFragmentBlockSpan, FunctionFragmentControlProvenance as Control,
+        FunctionFragmentInstructionSpan, FunctionFragmentSuccessorProvenance, InstructionBytes,
+        ResolvedBranchEvidence, ResolvedConditionalBranchEvidence,
+        ResolvedConditionalBranchPredicate, ResolvedJumpEvidence,
+    };
+    use selected_instructions::{
+        MachineAlternativeFamily, MachineAlternativeKey, MachineEncodedEffects, SelectedBlockId,
+        SelectedInstructionId, SelectedInstructionProvenance, SelectedSuccessorRole,
+    };
+    use semantic_vocabulary::{BlockId, EdgeId, InvocationSite, MachineId, OperationId};
+    use std::sync::Arc;
+    use target::{Aarch64FeatureSet, Aarch64TargetFeature};
+    use target_vocabulary::TerminalPsiProvenance;
+
+    fn words_to_bytes(words: &[u32]) -> Vec<u8> {
+        words.iter().flat_map(|w| w.to_le_bytes()).collect()
+    }
+
+    fn dummy_provenance() -> TerminalPsiProvenance {
+        TerminalPsiProvenance::default()
+    }
+
+    fn dummy_succ(
+        block: SelectedBlockId,
+        role: SelectedSuccessorRole,
+    ) -> Arc<FunctionFragmentSuccessorProvenance> {
+        Arc::new(FunctionFragmentSuccessorProvenance {
+            role,
+            psi_edge: Some(EdgeId::new(1).unwrap()),
+            block,
+            source_target: BlockId::new(1).unwrap(),
+            bindings: Vec::new(),
+            work: Vec::new(),
+        })
+    }
+
+    fn row(
+        id: u32,
+        offset: u64,
+        words: &[u32],
+        control: Control,
+        branch: Option<ResolvedBranchEvidence>,
+    ) -> FunctionFragmentInstructionSpan {
+        FunctionFragmentInstructionSpan {
+            instruction: SelectedInstructionId(id),
+            alternative: MachineAlternativeKey {
+                family: MachineAlternativeFamily::CopyI64,
+                variant: 0,
+            },
+            offset,
+            bytes: InstructionBytes::from_slice(&words_to_bytes(words)),
+            provenance: SelectedInstructionProvenance::default(),
+            control,
+            branch: branch.map(Arc::new),
+            internal_machine_fixup: None,
+            normalized_foreign_call_fixup: None,
+            image_address_fixup: None,
+        }
+    }
+
+    fn build_single_block_fragment(
+        prologue: &[u8],
+        body_rows: Vec<(Vec<u32>, Control)>,
+        epilogue: &[u8],
+    ) -> (FunctionFragment, FunctionAppliedFrameProtocol) {
+        let machine = MachineId::new(1).unwrap();
+        let block_id = SelectedBlockId(0);
+        let mut bytes = prologue.to_vec();
+        let mut rows = Vec::new();
+        let mut epilogues = Vec::new();
+        for (idx, (words, control)) in body_rows.into_iter().enumerate() {
+            let inst_id = SelectedInstructionId(idx as u32);
+            if matches!(control, Control::Return { .. } | Control::TailCall { .. })
+                && !epilogue.is_empty()
+            {
+                epilogues.push(FunctionAppliedFrameEpilogue {
+                    block: block_id,
+                    return_instruction: inst_id,
+                    psi_return_edge: EdgeId::new(1).unwrap(),
+                    function_offset: bytes.len() as u64,
+                    byte_count: epilogue.len() as u64,
+                });
+                bytes.extend_from_slice(epilogue);
+            }
+            let row_offset = bytes.len() as u64;
+            let row_bytes = words_to_bytes(&words);
+            bytes.extend_from_slice(&row_bytes);
+            rows.push(row(idx as u32, row_offset, &words, control, None));
+        }
+        let byte_count = bytes.len() as u64;
+        let fragment = FunctionFragment {
+            machine,
+            attachment: None,
+            provenance: dummy_provenance(),
+            byte_count,
+            bytes,
+            blocks: vec![FunctionFragmentBlockSpan {
+                block: block_id,
+                offset: prologue.len() as u64,
+                byte_count: byte_count - prologue.len() as u64,
+                instructions: rows,
+            }],
+        };
+        let applied = FunctionAppliedFrameProtocol {
+            machine,
+            prologue_function_offset: 0,
+            prologue_byte_count: prologue.len() as u64,
+            epilogues,
+        };
+        (fragment, applied)
+    }
+
+    #[test]
+    fn final_aarch64_dit_verifier_admits_automatic_small_and_large_frames_and_explicit_asm() {
+        let ret_word = 0xd65f_03c0u32;
+        let ret_ctrl = Control::Return {
+            psi_return_edge: EdgeId::new(1).unwrap(),
+        };
+        // 1. Automatic DIT frame (small offset 16 and large offset 40960 > 32 KiB).
+        for dit_offset in [16u32, 40960u32] {
+            let pro = isa_aarch64::encode_enter_dit_to_sp_displacement(dit_offset).unwrap();
+            let epi = isa_aarch64::encode_restore_dit_from_sp_displacement(dit_offset).unwrap();
+            // Body clobbers x9 (`movz x9, #0`) and calls an internal helper (`bl #0`);
+            // the DIT save survives in the stack slot.
+            let (frag, frame) = build_single_block_fragment(
+                &pro,
+                vec![
+                    (vec![0xd280_0009, 0x9400_0000], Control::None),
+                    (vec![ret_word], ret_ctrl.clone()),
+                ],
+                &epi,
+            );
+            verify_final_aarch64_timing_state(
+                &frag,
+                &frame,
+                Aarch64FeatureSet::EMPTY,
+                Some(u64::from(dit_offset)),
+            )
+            .expect("canonical automatic DIT frame must pass final verifier");
+        }
+
+        // 2. Explicit inline-asm save, move, nested save, spill/reload, and LIFO restore.
+        let mrs_x9 = isa_aarch64::MRS_DIT_BASE | 9;
+        let mov_x10_x9 = 0xaa09_03eau32;
+        let mrs_x11 = isa_aarch64::MRS_DIT_BASE | 11;
+        let str_x11_sp8 = 0xf900_07ebu32;
+        let movz_x11_0 = 0xd280_000bu32;
+        let ldr_x12_sp8 = 0xf940_07ecu32;
+        let msr_x12 = isa_aarch64::MSR_DIT_REG_BASE | 12;
+        let msr_x10 = isa_aarch64::MSR_DIT_REG_BASE | 10;
+        let (frag, frame) = build_single_block_fragment(
+            &[],
+            vec![
+                (
+                    vec![
+                        mrs_x9,
+                        mov_x10_x9,
+                        isa_aarch64::MSR_DIT_IMM1,
+                        mrs_x11,
+                        str_x11_sp8,
+                        isa_aarch64::MSR_DIT_IMM1,
+                        isa_aarch64::SB_BARRIER,
+                        movz_x11_0,
+                        ldr_x12_sp8,
+                        msr_x12,
+                        msr_x10,
+                    ],
+                    Control::None,
+                ),
+                (vec![ret_word], ret_ctrl),
+            ],
+            &[],
+        );
+        verify_final_aarch64_timing_state(&frag, &frame, Aarch64FeatureSet::EMPTY, None)
+            .expect("valid explicit nested DIT with move and stack spill/reload must pass");
+    }
+
+    #[test]
+    fn final_aarch64_dit_verifier_rejects_tampering_and_policy_violations() {
+        let ret_word = 0xd65f_03c0u32;
+        let ret_ctrl = Control::Return {
+            psi_return_edge: EdgeId::new(1).unwrap(),
+        };
+        let mrs_x9 = isa_aarch64::MRS_DIT_BASE | 9;
+        let msr_x9 = isa_aarch64::MSR_DIT_REG_BASE | 9;
+        let movz_x9_0 = 0xd280_0009u32;
+
+        // 1. Forbidden `msr DIT, #0`.
+        let (frag, frame) = build_single_block_fragment(
+            &[],
+            vec![
+                (vec![isa_aarch64::MSR_DIT_IMM0], Control::None),
+                (vec![ret_word], ret_ctrl.clone()),
+            ],
+            &[],
+        );
+        assert!(
+            verify_final_aarch64_timing_state(&frag, &frame, Aarch64FeatureSet::EMPTY, None)
+                .is_err()
+        );
+
+        // 2. Disabled `Feature::Dit` and disabled `Feature::Sb`.
+        let (valid_frag, valid_frame) = build_single_block_fragment(
+            &[],
+            vec![
+                (
+                    vec![
+                        mrs_x9,
+                        isa_aarch64::MSR_DIT_IMM1,
+                        isa_aarch64::SB_BARRIER,
+                        msr_x9,
+                    ],
+                    Control::None,
+                ),
+                (vec![ret_word], ret_ctrl.clone()),
+            ],
+            &[],
+        );
+        assert!(
+            verify_final_aarch64_timing_state(
+                &valid_frag,
+                &valid_frame,
+                Aarch64FeatureSet::EMPTY.with(Aarch64TargetFeature::Dit),
+                None,
+            )
+            .is_err()
+        );
+        assert!(
+            verify_final_aarch64_timing_state(
+                &valid_frag,
+                &valid_frame,
+                Aarch64FeatureSet::EMPTY.with(Aarch64TargetFeature::Sb),
+                None,
+            )
+            .is_err()
+        );
+
+        // 3. Overwritten save register before restore.
+        let (frag, frame) = build_single_block_fragment(
+            &[],
+            vec![
+                (
+                    vec![
+                        mrs_x9,
+                        isa_aarch64::MSR_DIT_IMM1,
+                        isa_aarch64::SB_BARRIER,
+                        movz_x9_0,
+                        msr_x9,
+                    ],
+                    Control::None,
+                ),
+                (vec![ret_word], ret_ctrl.clone()),
+            ],
+            &[],
+        );
+        assert!(
+            verify_final_aarch64_timing_state(&frag, &frame, Aarch64FeatureSet::EMPTY, None)
+                .is_err()
+        );
+
+        // 4. Unrestored return.
+        let (frag, frame) = build_single_block_fragment(
+            &[],
+            vec![
+                (
+                    vec![mrs_x9, isa_aarch64::MSR_DIT_IMM1, isa_aarch64::SB_BARRIER],
+                    Control::None,
+                ),
+                (vec![ret_word], ret_ctrl.clone()),
+            ],
+            &[],
+        );
+        assert!(
+            verify_final_aarch64_timing_state(&frag, &frame, Aarch64FeatureSet::EMPTY, None)
+                .is_err()
+        );
+
+        // 5. Opaque foreign call inside open DIT interval.
+        let (frag, frame) = build_single_block_fragment(
+            &[],
+            vec![
+                (
+                    vec![mrs_x9, isa_aarch64::MSR_DIT_IMM1, isa_aarch64::SB_BARRIER],
+                    Control::None,
+                ),
+                (
+                    vec![0x9400_0000],
+                    Control::NormalizedForeignCall {
+                        invocation_site: InvocationSite::Operation(OperationId::new(1).unwrap()),
+                        boundary: semantic_vocabulary::BoundaryMachineId::new(1).unwrap(),
+                        ordinal: 0,
+                    },
+                ),
+                (vec![msr_x9], Control::None),
+                (vec![ret_word], ret_ctrl.clone()),
+            ],
+            &[],
+        );
+        assert!(
+            verify_final_aarch64_timing_state(&frag, &frame, Aarch64FeatureSet::EMPTY, None)
+                .is_err()
+        );
+
+        // 6. Mismatched control-flow join (block 0 enables DIT -> branches to block 2 with
+        //    active depth 1, falls through to block 1 which restores DIT -> jumps to block 2
+        //    with active depth 0).
+        let machine = MachineId::new(2).unwrap();
+        let b0 = SelectedBlockId(0);
+        let b1 = SelectedBlockId(1);
+        let b2 = SelectedBlockId(2);
+        let dummy_effects = Arc::new(MachineEncodedEffects::fallthrough_v1(
+            Vec::new(),
+            Vec::new(),
+        ));
+        let r0 = row(
+            0,
+            0,
+            &[mrs_x9, isa_aarch64::MSR_DIT_IMM1, isa_aarch64::SB_BARRIER],
+            Control::None,
+            None,
+        );
+        let r1 = row(
+            1,
+            12,
+            &[0x5400_0040],
+            Control::ConditionalBranch {
+                predicate: ResolvedConditionalBranchPredicate::ZeroV1,
+                when_taken: dummy_succ(b2, SelectedSuccessorRole::Semantic),
+                when_fallthrough: dummy_succ(b1, SelectedSuccessorRole::Semantic),
+            },
+            Some(ResolvedBranchEvidence::Conditional(
+                ResolvedConditionalBranchEvidence {
+                    predicate: ResolvedConditionalBranchPredicate::ZeroV1,
+                    source_block: b0,
+                    when_taken_edge: Some(EdgeId::new(1).unwrap()),
+                    when_taken_block: b2,
+                    when_taken_offset: 24,
+                    when_fallthrough_edge: Some(EdgeId::new(2).unwrap()),
+                    when_fallthrough_block: b1,
+                    when_fallthrough_offset: 16,
+                    byte_displacement: 12,
+                    decoded_register_reads: Arc::from([]),
+                    decoded_effects: Arc::clone(&dummy_effects),
+                },
+            )),
+        );
+        let r2 = row(2, 16, &[msr_x9], Control::None, None);
+        let r3 = row(
+            3,
+            20,
+            &[0x1400_0001],
+            Control::Jump {
+                successor: dummy_succ(b2, SelectedSuccessorRole::Semantic),
+            },
+            Some(ResolvedBranchEvidence::Jump(ResolvedJumpEvidence {
+                source_block: b1,
+                target_edge: Some(EdgeId::new(3).unwrap()),
+                target_block: b2,
+                target_offset: 24,
+                byte_displacement: 4,
+                decoded_effects: dummy_effects,
+            })),
+        );
+        let r4 = row(4, 24, &[msr_x9], Control::None, None);
+        let r5 = row(5, 28, &[ret_word], ret_ctrl, None);
+        let mut all_bytes = Vec::new();
+        for r in [&r0, &r1, &r2, &r3, &r4, &r5] {
+            all_bytes.extend_from_slice(&r.bytes);
+        }
+        let join_frag = FunctionFragment {
+            machine,
+            attachment: None,
+            provenance: dummy_provenance(),
+            byte_count: all_bytes.len() as u64,
+            bytes: all_bytes,
+            blocks: vec![
+                FunctionFragmentBlockSpan {
+                    block: b0,
+                    offset: 0,
+                    byte_count: 16,
+                    instructions: vec![r0, r1],
+                },
+                FunctionFragmentBlockSpan {
+                    block: b1,
+                    offset: 16,
+                    byte_count: 8,
+                    instructions: vec![r2, r3],
+                },
+                FunctionFragmentBlockSpan {
+                    block: b2,
+                    offset: 24,
+                    byte_count: 8,
+                    instructions: vec![r4, r5],
+                },
+            ],
+        };
+        let join_frame = FunctionAppliedFrameProtocol {
+            machine,
+            prologue_function_offset: 0,
+            prologue_byte_count: 0,
+            epilogues: Vec::new(),
+        };
+        assert!(
+            verify_final_aarch64_timing_state(
+                &join_frag,
+                &join_frame,
+                Aarch64FeatureSet::EMPTY,
+                None,
+            )
+            .is_err()
+        );
+    }
 }

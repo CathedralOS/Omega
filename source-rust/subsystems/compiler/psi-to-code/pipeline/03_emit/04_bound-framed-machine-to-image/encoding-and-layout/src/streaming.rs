@@ -751,6 +751,15 @@ impl PreparedEmissionSession {
             check_no_vex(fragment.machine, &fragment.bytes)
                 .map_err(|error| Ok(StreamedEmissionError::Layout(error)))?;
         }
+        if self.target.architecture == Architecture::Aarch64 {
+            crate::encoding::body::frame_protocol::verify_final_aarch64_timing_state(
+                &fragment,
+                &applied_frame,
+                self.contracts.aarch64_disabled_features(),
+                frame_layout.aarch64_dit_save_offset_bytes,
+            )
+            .map_err(|error| Ok(StreamedEmissionError::Layout(error)))?;
+        }
         let mut placement = PlacementCapture {
             architecture: self.target.architecture,
             function: &fragment,

@@ -1094,3 +1094,188 @@ public machine main() reaches |process_exit|::ProcessExit blocks? crashes? Trap 
         assert_check_refused(prefix, source, None, context);
     }
 }
+
+#[test]
+fn aarch64_active_dit_frame_rejects_crossing_suspension_park_and_allows_isolated_helper() {
+    let base = fixed_activation_types_and_prepare("DitWork", "worker", "prepare_dit");
+    let park = fixed_park_step_helper(
+        "DitWork",
+        "worker",
+        "step_fixed",
+        "until_park",
+        "blocks? crashes? Trap crashes? Abort terminates?",
+    );
+    let return_helper = fixed_return_backing_check_helper("DitWork", "worker");
+    let system_path = project::library_root_directory()
+        .join("system")
+        .canonicalize()
+        .unwrap();
+    let dit_build = format!(
+        r#"use main.omg as app;
+use {{omega}}/build/dependency.omg;
+use {{omega}}/language/core/hardware/aarch64.omg as arm;
+use {{omega}}/language/core/process/process_exit.omg;
+
+machine build(plan: @mutable BuildPlan) {{
+    plan.product = BuildProduct::Application {{ name: "dit_suspend" }};
+    Optimizations::disable_all(@mutable plan.optimizations);
+    let standard: DependencyDescription = |dependency|::from_source(Source::Path {{ location: "{}" }});
+    let allowed: [BoundaryServiceReference; 1] = [Build::service::<|process_exit|::ProcessExit>(plan)];
+    _ = |dependency|::add(plan, standard, @allowed[..]);
+    plan.cpu_features.macos_arm64[0] = CpuFeatureSetting::<|arm|::Feature>::Set {{
+        feature: |arm|::Feature::Dit,
+        policy: CpuFeaturePolicy::Guaranteed
+    }};
+    plan.cpu_features.macos_arm64[1] = CpuFeatureSetting::<|arm|::Feature>::Set {{
+        feature: |arm|::Feature::Sb,
+        policy: CpuFeaturePolicy::Guaranteed
+    }};
+    Build::bind(plan, macos_arm64::ProgramEntry, |app|::main);
+}}
+"#,
+        project::omega_path_literal(&system_path)
+    );
+
+    let make_program = |extra_helpers: &str, worker_body: &str| -> String {
+        format!(
+            r#"{CORE_CONCURRENCY_USES}
+use {{omega}}/language/core/secret.omg as secret;
+data Packet {{ value: u32; }}
+data SharedReq<'slot> = |reply|::Publication<'slot> in |reply|::Issued<|reply|::LeaseRequestRole<|reply|::SharedLease, Packet>, |generator|::Decision>;
+data SharedPermit<'slot> = |reply|::Publication<'slot> in |reply|::Issued<|reply|::LeaseAnswerRole<|reply|::SharedLease, Packet>, |generator|::Decision>;
+data DitWork<'slot> {{ req: SharedReq<'slot>; seed: u32; }}
+{extra_helpers}
+machine worker<'slot>(work: DitWork<'slot>) -> u32 reaches none suspends? {{
+{worker_body}
+}}
+{base}
+data SharedLease<'back, 'slot> = |activation|::SuspensionLease<'back, 'slot, DitWork<'slot>, u32, |reply|::SharedLease, Packet, |generator|::Decision, worker, |task|::ActivationStorage::Fixed>;
+{park}
+{return_helper}
+machine open_shared<'back, 'slot>(parked: Parked<'back, 'slot>, allowed: SharedPermit<'slot>) -> SharedLease<'back, 'slot> crashes? Trap {{
+    let outcome: SharedLease<'back, 'slot> = match |activation|::open_lease::<DitWork<'slot>, u32, |reply|::SharedLease, Packet, |generator|::Decision, worker, |task|::ActivationStorage::Fixed>(move parked, move allowed) {{
+        |activation|::LeaseAttempt::Leased {{ lease }} -> move lease,
+        |activation|::LeaseAttempt::Mismatch {{ owner, permit }} -> failed()
+    }};
+    outcome
+}}
+public machine main() reaches |process_exit|::ProcessExit blocks? crashes? Trap crashes? Abort terminates? {{
+    mutable slot: |reply|::ReplySlot = |reply|::ReplySlot {{ anchor: 0u8 }};
+    let pair: |reply|::LeasePair<'_, |reply|::SharedLease, Packet, |generator|::Decision> = |reply|::new_lease_pair::<|reply|::SharedLease, Packet, |generator|::Decision>(@mutable slot);
+    mutable stack: [u8; 65536];
+    let ready: Ready<'_, '_> = prepare_dit(DitWork {{ req: move pair.request, seed: 7u32 }}, @mutable stack[..]);
+    let parked: Parked<'_, '_> = blocks? until_park(move ready);
+    let lease: SharedLease<'_, '_> = open_shared(move parked, move pair.permit);
+    let resumed: Ready<'_, '_> = |activation|::resume_lease::<DitWork<'_>, u32, |reply|::SharedLease, Packet, |generator|::Decision, worker, |task|::ActivationStorage::Fixed>(move lease, |generator|::Decision::Stop);
+    let done: u32 = blocks? until_return(move resumed);
+    expect(done == 1u32);
+    |process_exit|::ProcessExit::exit_process(0);
+}}
+"#
+        )
+    };
+
+    // 1. Negative: worker itself executes secret operations (acquiring an automatic AArch64 DIT frame)
+    //    and crosses `park_shared` without restoring DIT before parking -> MUST fail closed.
+    let direct_dit_across_park = make_program(
+        "",
+        r#"    let sa: |secret|::Secret<u32> = work.seed as |secret|::Secret<u32>;
+    let sb: |secret|::Secret<u32> = 12u32 as |secret|::Secret<u32>;
+    let mixed: |secret|::Secret<u32> = (sa ^ sb) +% sa;
+    mutable pkt: Packet = Packet { value: 1u32 };
+    let decision: |generator|::Decision = suspends? |activation|::park_shared::<Packet, |generator|::Decision>(move work.req, @pkt);
+    let _after: |secret|::Secret<u32> = mixed ^ sa;
+    transition decision {
+        |generator|::Decision::Stop -> 1u32,
+        |generator|::Decision::Continue -> 0u32
+    }"#,
+    );
+    let (built, diagnostic) = project::check(
+        "aarch64-dit-across-park-refused",
+        &[
+            ("build.omg", &dit_build),
+            ("main.omg", &direct_dit_across_park),
+        ],
+        &["build", "--offline", "--target", "macos_arm64", "build.omg"],
+    );
+    assert!(
+        !built,
+        "secret worker holding an active AArch64 DIT interval across park must fail closed:\n{diagnostic}"
+    );
+    assert!(
+        diagnostic.contains("AArch64 DIT timing interval"),
+        "expected AArch64 DIT suspension refusal diagnostic, got:\n{diagnostic}"
+    );
+
+    // 1b. Negative (transitive): worker holds an active AArch64 DIT frame and calls a
+    //     non-secret helper `park_helper` which parks -> MUST be caught by `may_suspend`
+    //     closure in fixed-activation planning and fail closed.
+    let transitive_dit_across_park = make_program(
+        r#"machine park_helper<'slot>(req: SharedReq<'slot>) -> |generator|::Decision reaches none suspends? {
+    mutable pkt: Packet = Packet { value: 1u32 };
+    suspends? |activation|::park_shared::<Packet, |generator|::Decision>(move req, @pkt)
+}"#,
+        r#"    let sa: |secret|::Secret<u32> = work.seed as |secret|::Secret<u32>;
+    let sb: |secret|::Secret<u32> = 12u32 as |secret|::Secret<u32>;
+    let mixed: |secret|::Secret<u32> = (sa ^ sb) +% sa;
+    let decision: |generator|::Decision = suspends? park_helper(move work.req);
+    let _after: |secret|::Secret<u32> = mixed ^ sa;
+    transition decision {
+        |generator|::Decision::Stop -> 1u32,
+        |generator|::Decision::Continue -> 0u32
+    }"#,
+    );
+    let (trans_built, trans_diag) = project::check(
+        "aarch64-dit-transitive-park-refused",
+        &[
+            ("build.omg", &dit_build),
+            ("main.omg", &transitive_dit_across_park),
+        ],
+        &["build", "--offline", "--target", "macos_arm64", "build.omg"],
+    );
+    assert!(
+        !trans_built,
+        "secret worker transitively calling park while holding AArch64 DIT must fail closed:\n{trans_diag}"
+    );
+    assert!(
+        trans_diag
+            .contains("active AArch64 DIT timing interval cannot cross a suspension park boundary"),
+        "expected transitive AArch64 DIT suspension refusal diagnostic, got:\n{trans_diag}"
+    );
+
+    // 2. Positive: secret work is isolated inside `secret_mix` which opens and restores DIT
+    //    completely before `worker` parks -> MUST succeed with `--every-validator`.
+    let isolated_dit_before_park = make_program(
+        r#"machine secret_mix(a: u32, b: u32) reaches none {
+    let sa: |secret|::Secret<u32> = a as |secret|::Secret<u32>;
+    let sb: |secret|::Secret<u32> = b as |secret|::Secret<u32>;
+    let _mixed: |secret|::Secret<u32> = (sa ^ sb) +% sa;
+}"#,
+        r#"    secret_mix(work.seed, 12u32);
+    mutable pkt: Packet = Packet { value: 1u32 };
+    let decision: |generator|::Decision = suspends? |activation|::park_shared::<Packet, |generator|::Decision>(move work.req, @pkt);
+    transition decision {
+        |generator|::Decision::Stop -> 1u32,
+        |generator|::Decision::Continue -> 0u32
+    }"#,
+    );
+    let (ok, ok_diag) = project::check(
+        "aarch64-dit-isolated-before-park-ok",
+        &[
+            ("build.omg", &dit_build),
+            ("main.omg", &isolated_dit_before_park),
+        ],
+        &[
+            "build",
+            "--offline",
+            "--every-validator",
+            "--target",
+            "macos_arm64",
+            "build.omg",
+        ],
+    );
+    assert!(
+        ok,
+        "isolated secret helper that restores DIT before park must build cleanly:\n{ok_diag}"
+    );
+}

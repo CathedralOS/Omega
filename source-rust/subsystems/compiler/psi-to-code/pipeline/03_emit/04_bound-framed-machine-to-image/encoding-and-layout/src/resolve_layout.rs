@@ -362,6 +362,11 @@ pub enum FunctionTextLayoutError {
         machine: semantic_vocabulary::MachineId,
         offset: u64,
     },
+    InvalidAarch64TimingState {
+        machine: semantic_vocabulary::MachineId,
+        offset: u64,
+        detail: &'static str,
+    },
     PccWitness(native_pcc_witness::WitnessCodecError),
 }
 
@@ -400,6 +405,15 @@ impl std::fmt::Display for FunctionTextLayoutError {
             Self::InvalidX86Instruction { machine, offset } => write!(
                 formatter,
                 "cannot publish machine {} at byte {offset}: invalid x86-64 instruction",
+                machine.get()
+            ),
+            Self::InvalidAarch64TimingState {
+                machine,
+                offset,
+                detail,
+            } => write!(
+                formatter,
+                "cannot publish machine {} at byte {offset}: {detail}",
                 machine.get()
             ),
             Self::PccWitness(error) => {
