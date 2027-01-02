@@ -136,16 +136,24 @@ public data IncomingViewCellInput [copy] {
     payload_incoming_place: u64;
     // The exact backing place, or zero for a missing, ambiguous or inexact backing.
     descriptor_single_backing_place: u64;
+    view_root_place: u64;
+    view_segments_empty: bool8;
+    incoming_segments_empty: bool8;
+    view_is_block_parameter: bool8;
+    incoming_is_parameter: bool8;
 }
 
 // 1:1 port of `view_cells.rs::captured_incoming_view_cell`.
 public machine incoming_view_cell_admitted(
     input: IncomingViewCellInput
 ) -> bool8 {
+    let exact_forwarded_block_param: bool8 = input.view_segments_empty && input.incoming_segments_empty && input.view_is_block_parameter && input.incoming_is_parameter
+        && input.view_root_place != 0u64 && input.descriptor_single_backing_place == input.view_root_place;
+    let backing_matches: bool8 = input.descriptor_single_backing_place == input.payload_incoming_place || exact_forwarded_block_param;
     transition {
         !input.is_view_shape || input.origin_count != 1 -> false,
         input.payload_backing_count != 1 || !input.payload_is_incoming_view -> false,
-        input.payload_incoming_place == 0 || input.descriptor_single_backing_place != input.payload_incoming_place -> false,
+        input.payload_incoming_place == 0 || !backing_matches -> false,
         input.origin_kind == SRC_ORIGIN_INCOMING_SLOT -> true,
         input.origin_kind == SRC_ORIGIN_INCOMING_CONTENTS -> input.projection_empty && input.query_has_exact_location,
         input.origin_kind == SRC_ORIGIN_BACKING_ARG -> input.projection_empty && input.backing_root_is_view_descriptor,

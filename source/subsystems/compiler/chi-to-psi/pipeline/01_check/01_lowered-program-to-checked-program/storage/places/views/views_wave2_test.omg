@@ -86,6 +86,7 @@ public machine test_captured_access_cell_array_incoming_and_negative_twins()
             incoming_view_place: 0u64,
             incoming_seg_start: 0u64,
             incoming_seg_count: 0u64,
+            incoming_is_parameter: false,
             fixed_cell_resolved: true,
             fixed_cell_root: 7u64,
             fixed_cell_seg_start: 4u64,
@@ -103,6 +104,7 @@ public machine test_captured_access_cell_array_incoming_and_negative_twins()
             incoming_view_place: 88u64,
             incoming_seg_start: 0u64,
             incoming_seg_count: 1u64,
+            incoming_is_parameter: true,
             fixed_cell_resolved: false,
             fixed_cell_root: 0u64,
             fixed_cell_seg_start: 0u64,
@@ -127,6 +129,8 @@ public machine test_captured_access_cell_array_incoming_and_negative_twins()
                     selected_seg_count: 3u64,
                     selector_has_fixed_literal: true,
                     selector_fixed_index: 3u64,
+                    view_root_place: 7u64,
+                    view_is_block_parameter: false,
                     view_shape_kind: |alignment_and_arrivals|::SHAPE_TYPED,
                     is_typed_view_descriptor: true,
                     is_element_view: true,
@@ -159,6 +163,8 @@ public machine test_captured_access_cell_array_incoming_and_negative_twins()
                     selected_seg_count: 3u64,
                     selector_has_fixed_literal: true,
                     selector_fixed_index: 4u64,
+                    view_root_place: 88u64,
+                    view_is_block_parameter: false,
                     view_shape_kind: |alignment_and_arrivals|::SHAPE_VIEW,
                     is_typed_view_descriptor: false,
                     is_element_view: false,
@@ -197,6 +203,8 @@ public machine test_captured_access_cell_array_incoming_and_negative_twins()
                     selected_seg_count: 3u64,
                     selector_has_fixed_literal: true,
                     selector_fixed_index: 4u64,
+                    view_root_place: 88u64,
+                    view_is_block_parameter: false,
                     view_shape_kind: |alignment_and_arrivals|::SHAPE_VIEW,
                     is_typed_view_descriptor: false,
                     is_element_view: false,
@@ -228,6 +236,8 @@ public machine test_captured_access_cell_array_incoming_and_negative_twins()
                     selected_seg_count: 3u64,
                     selector_has_fixed_literal: false,
                     selector_fixed_index: 0u64,
+                    view_root_place: 88u64,
+                    view_is_block_parameter: false,
                     view_shape_kind: |alignment_and_arrivals|::SHAPE_VIEW,
                     is_typed_view_descriptor: false,
                     is_element_view: false,
@@ -266,6 +276,8 @@ public machine test_captured_access_cell_array_incoming_and_negative_twins()
                     selected_seg_count: 3u64,
                     selector_has_fixed_literal: false,
                     selector_fixed_index: 0u64,
+                    view_root_place: 7u64,
+                    view_is_block_parameter: false,
                     view_shape_kind: |alignment_and_arrivals|::SHAPE_TYPED,
                     is_typed_view_descriptor: true,
                     is_element_view: true,
@@ -288,6 +300,434 @@ public machine test_captured_access_cell_array_incoming_and_negative_twins()
                 @mutable out_segs
             );
             assert_true(runtime_offset_array_res.status == |views_dynamic|::VIEW_DYN_OK && !runtime_offset_array_res.found);
+
+            |dynamic_buffer|::release::<|backing_and_writes|::BackingSegment>(move out_segs);
+        }
+    };
+}
+
+public machine test_forwarded_incoming_view_element_and_negative_twins()
+    satisfies ViewsWave2Tests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // Pure admission check in `view_cells.omg::incoming_view_cell_admitted`:
+    let forwarded_admitted: bool8 = |view_cells|::incoming_view_cell_admitted(|view_cells|::IncomingViewCellInput {
+        is_view_shape: true,
+        origin_count: 1u64,
+        origin_kind: |view_cells|::SRC_ORIGIN_INCOMING_SLOT,
+        projection_empty: true,
+        query_has_exact_location: true,
+        backing_root_is_view_descriptor: true,
+        payload_backing_count: 1u64,
+        payload_is_incoming_view: true,
+        payload_incoming_place: 10u64,
+        descriptor_single_backing_place: 20u64,
+        view_root_place: 20u64,
+        view_segments_empty: true,
+        incoming_segments_empty: true,
+        view_is_block_parameter: true,
+        incoming_is_parameter: true
+    });
+    assert_true(forwarded_admitted);
+    // Negative: non-parameter incoming or non-empty incoming segments must NOT be admitted via forwarding.
+    let non_param_refused: bool8 = |view_cells|::incoming_view_cell_admitted(|view_cells|::IncomingViewCellInput {
+        is_view_shape: true,
+        origin_count: 1u64,
+        origin_kind: |view_cells|::SRC_ORIGIN_INCOMING_SLOT,
+        projection_empty: true,
+        query_has_exact_location: true,
+        backing_root_is_view_descriptor: true,
+        payload_backing_count: 1u64,
+        payload_is_incoming_view: true,
+        payload_incoming_place: 10u64,
+        descriptor_single_backing_place: 20u64,
+        view_root_place: 20u64,
+        view_segments_empty: true,
+        incoming_segments_empty: true,
+        view_is_block_parameter: true,
+        incoming_is_parameter: false
+    });
+    assert_true(!non_param_refused);
+    let non_empty_refused: bool8 = |view_cells|::incoming_view_cell_admitted(|view_cells|::IncomingViewCellInput {
+        is_view_shape: true,
+        origin_count: 1u64,
+        origin_kind: |view_cells|::SRC_ORIGIN_INCOMING_SLOT,
+        projection_empty: true,
+        query_has_exact_location: true,
+        backing_root_is_view_descriptor: true,
+        payload_backing_count: 1u64,
+        payload_is_incoming_view: true,
+        payload_incoming_place: 10u64,
+        descriptor_single_backing_place: 20u64,
+        view_root_place: 20u64,
+        view_segments_empty: true,
+        incoming_segments_empty: false,
+        view_is_block_parameter: true,
+        incoming_is_parameter: true
+    });
+    assert_true(!non_empty_refused);
+
+    // Segment pool for `forwarded_incoming_view_element`:
+    // [0..2): RuntimeIndex(77), Field(4)
+    // [2..3): FixedIndex(2)
+    // [3..4): Extent(0)
+    // [4..5): Field(9)
+    let segment_pool: [|backing_and_writes|::BackingSegment; 5] = [
+        |backing_and_writes|::BackingSegment {
+            segment_kind: |backing_and_writes|::SEGMENT_RUNTIME_INDEX,
+            payload: 77u64
+        },
+        |backing_and_writes|::BackingSegment {
+            segment_kind: |backing_and_writes|::SEGMENT_FIELD,
+            payload: 4u64
+        },
+        |backing_and_writes|::BackingSegment {
+            segment_kind: |backing_and_writes|::SEGMENT_FIXED_INDEX,
+            payload: 2u64
+        },
+        |backing_and_writes|::BackingSegment {
+            segment_kind: |backing_and_writes|::SEGMENT_EXTENT,
+            payload: 0u64
+        },
+        |backing_and_writes|::BackingSegment {
+            segment_kind: |backing_and_writes|::SEGMENT_FIELD,
+            payload: 9u64
+        }
+    ];
+    let plain_u8: |view_cells|::ElementTypeSpec = |view_cells|::ElementTypeSpec {
+        requires_empty: true,
+        has_scalar_restriction: false,
+        is_primitive_integer: true,
+        is_address: false,
+        is_unsigned: true,
+        bits: 8u64
+    };
+    let origins: [|views_dynamic|::SymbolicSourceOriginRow; 3] = [
+        // 0: exact incoming Parameter view (root 10, empty segments)
+        |views_dynamic|::SymbolicSourceOriginRow {
+            origin_kind: |view_cells|::SRC_ORIGIN_INCOMING_SLOT,
+            source_place: 10u64,
+            projection_empty: true,
+            query_has_exact_location: true,
+            backing_root_is_view_descriptor: true,
+            incoming_view_place: 10u64,
+            incoming_seg_start: 0u64,
+            incoming_seg_count: 0u64,
+            incoming_is_parameter: true,
+            fixed_cell_resolved: false,
+            fixed_cell_root: 0u64,
+            fixed_cell_seg_start: 0u64,
+            fixed_cell_seg_count: 0u64,
+            fixed_cell_element_type: 0u64,
+            fixed_cell_element_spec: plain_u8
+        },
+        // 1: non-parameter incoming view (local)
+        |views_dynamic|::SymbolicSourceOriginRow {
+            origin_kind: |view_cells|::SRC_ORIGIN_INCOMING_SLOT,
+            source_place: 10u64,
+            projection_empty: true,
+            query_has_exact_location: true,
+            backing_root_is_view_descriptor: true,
+            incoming_view_place: 10u64,
+            incoming_seg_start: 0u64,
+            incoming_seg_count: 0u64,
+            incoming_is_parameter: false,
+            fixed_cell_resolved: false,
+            fixed_cell_root: 0u64,
+            fixed_cell_seg_start: 0u64,
+            fixed_cell_seg_count: 0u64,
+            fixed_cell_element_type: 0u64,
+            fixed_cell_element_spec: plain_u8
+        },
+        // 2: projected incoming parameter (non-empty incoming segments)
+        |views_dynamic|::SymbolicSourceOriginRow {
+            origin_kind: |view_cells|::SRC_ORIGIN_INCOMING_SLOT,
+            source_place: 10u64,
+            projection_empty: true,
+            query_has_exact_location: true,
+            backing_root_is_view_descriptor: true,
+            incoming_view_place: 10u64,
+            incoming_seg_start: 4u64,
+            incoming_seg_count: 1u64,
+            incoming_is_parameter: true,
+            fixed_cell_resolved: false,
+            fixed_cell_root: 0u64,
+            fixed_cell_seg_start: 0u64,
+            fixed_cell_seg_count: 0u64,
+            fixed_cell_element_type: 0u64,
+            fixed_cell_element_spec: plain_u8
+        }
+    ];
+
+    match |dynamic_buffer|::allocate::<|backing_and_writes|::BackingSegment>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as segs_init } -> {
+            mutable out_segs: |dynamic_buffer|::DynamicBuffer<|backing_and_writes|::BackingSegment> = move segs_init;
+
+            // Positive 1: BlockParameter root 20[RuntimeIndex(77), Field(4)] -> Parameter root 10[RuntimeIndex(77), Field(4)].
+            let pos_runtime: |views_dynamic|::CapturedCellResult = |views_dynamic|::forwarded_incoming_view_element(
+                |views_dynamic|::ForwardedIncomingViewElementInput {
+                    place_root: 20u64,
+                    place_root_is_block_parameter: true,
+                    place_seg_start: 0u64,
+                    place_seg_count: 2u64,
+                    view_shape_kind: |alignment_and_arrivals|::SHAPE_VIEW,
+                    is_typed_view_descriptor: false,
+                    has_descriptor_location: true,
+                    has_descriptor_position: true,
+                    at_block: 1u64,
+                    at_position: 0u64,
+                    origin_start: 0u64,
+                    origin_count: 1u64,
+                    payload_backing_count: 1u64,
+                    payload_is_incoming_view: true,
+                    descriptor_has_single_backing: true,
+                    descriptor_single_backing_root: 20u64,
+                    descriptor_single_backing_seg_start: 0u64,
+                    descriptor_single_backing_seg_count: 0u64
+                },
+                @origins[..],
+                @segment_pool[..],
+                @mutable out_segs
+            );
+            assert_true(pos_runtime.status == |views_dynamic|::VIEW_DYN_OK && pos_runtime.found);
+            assert_true(pos_runtime.root_place == 10u64 && pos_runtime.seg_count == 2u64);
+            let out_slice_a: @[|backing_and_writes|::BackingSegment] = |dynamic_buffer|::as_slice::<|backing_and_writes|::BackingSegment>(@out_segs);
+            assert_true(pos_runtime.seg_start <= 1000u64 && pos_runtime.seg_start + 1u64 < out_slice_a.length);
+            assert_true(out_slice_a[pos_runtime.seg_start].segment_kind == |backing_and_writes|::SEGMENT_RUNTIME_INDEX && out_slice_a[pos_runtime.seg_start].payload == 77u64);
+            assert_true(out_slice_a[pos_runtime.seg_start + 1u64].segment_kind == |backing_and_writes|::SEGMENT_FIELD && out_slice_a[pos_runtime.seg_start + 1u64].payload == 4u64);
+
+            // Positive 2: FixedIndex(2) on typed view descriptor BlockParameter -> Parameter root 10[FixedIndex(2)].
+            let pos_fixed: |views_dynamic|::CapturedCellResult = |views_dynamic|::forwarded_incoming_view_element(
+                |views_dynamic|::ForwardedIncomingViewElementInput {
+                    place_root: 20u64,
+                    place_root_is_block_parameter: true,
+                    place_seg_start: 2u64,
+                    place_seg_count: 1u64,
+                    view_shape_kind: |alignment_and_arrivals|::SHAPE_TYPED,
+                    is_typed_view_descriptor: true,
+                    has_descriptor_location: true,
+                    has_descriptor_position: true,
+                    at_block: 1u64,
+                    at_position: 0u64,
+                    origin_start: 0u64,
+                    origin_count: 1u64,
+                    payload_backing_count: 1u64,
+                    payload_is_incoming_view: true,
+                    descriptor_has_single_backing: true,
+                    descriptor_single_backing_root: 20u64,
+                    descriptor_single_backing_seg_start: 0u64,
+                    descriptor_single_backing_seg_count: 0u64
+                },
+                @origins[..],
+                @segment_pool[..],
+                @mutable out_segs
+            );
+            assert_true(pos_fixed.status == |views_dynamic|::VIEW_DYN_OK && pos_fixed.found && pos_fixed.root_place == 10u64 && pos_fixed.seg_count == 1u64);
+
+            // Positive 3: `captured_access_cell` on forwarded BlockParameter view -> root 10[RuntimeIndex(77), Field(4)].
+            let pos_access: |views_dynamic|::CapturedCellResult = |views_dynamic|::captured_access_cell(
+                |views_dynamic|::CapturedAccessCellInput {
+                    descriptor_seg_count: 0u64,
+                    selected_seg_start: 0u64,
+                    selected_seg_count: 2u64,
+                    selector_has_fixed_literal: false,
+                    selector_fixed_index: 0u64,
+                    view_root_place: 20u64,
+                    view_is_block_parameter: true,
+                    view_shape_kind: |alignment_and_arrivals|::SHAPE_VIEW,
+                    is_typed_view_descriptor: false,
+                    is_element_view: false,
+                    viewed_element_type: 0u64,
+                    has_descriptor_location: true,
+                    has_descriptor_position: true,
+                    at_block: 1u64,
+                    at_position: 0u64,
+                    origin_start: 0u64,
+                    origin_count: 1u64,
+                    payload_backing_count: 1u64,
+                    payload_is_incoming_view: true,
+                    descriptor_has_single_backing: true,
+                    descriptor_single_backing_root: 20u64,
+                    descriptor_single_backing_seg_start: 0u64,
+                    descriptor_single_backing_seg_count: 0u64
+                },
+                @origins[..],
+                @segment_pool[..],
+                @mutable out_segs
+            );
+            assert_true(pos_access.status == |views_dynamic|::VIEW_DYN_OK && pos_access.found && pos_access.root_place == 10u64 && pos_access.seg_count == 2u64);
+
+            // Negative 1: descriptor extent `[Extent]` must stay on the block parameter (found == false).
+            let neg_extent: |views_dynamic|::CapturedCellResult = |views_dynamic|::forwarded_incoming_view_element(
+                |views_dynamic|::ForwardedIncomingViewElementInput {
+                    place_root: 20u64,
+                    place_root_is_block_parameter: true,
+                    place_seg_start: 3u64,
+                    place_seg_count: 1u64,
+                    view_shape_kind: |alignment_and_arrivals|::SHAPE_VIEW,
+                    is_typed_view_descriptor: false,
+                    has_descriptor_location: true,
+                    has_descriptor_position: true,
+                    at_block: 1u64,
+                    at_position: 0u64,
+                    origin_start: 0u64,
+                    origin_count: 1u64,
+                    payload_backing_count: 1u64,
+                    payload_is_incoming_view: true,
+                    descriptor_has_single_backing: true,
+                    descriptor_single_backing_root: 20u64,
+                    descriptor_single_backing_seg_start: 0u64,
+                    descriptor_single_backing_seg_count: 0u64
+                },
+                @origins[..],
+                @segment_pool[..],
+                @mutable out_segs
+            );
+            assert_true(neg_extent.status == |views_dynamic|::VIEW_DYN_OK && !neg_extent.found);
+
+            // Negative 2: empty descriptor path `[]` must stay local (found == false).
+            let neg_empty: |views_dynamic|::CapturedCellResult = |views_dynamic|::forwarded_incoming_view_element(
+                |views_dynamic|::ForwardedIncomingViewElementInput {
+                    place_root: 20u64,
+                    place_root_is_block_parameter: true,
+                    place_seg_start: 0u64,
+                    place_seg_count: 0u64,
+                    view_shape_kind: |alignment_and_arrivals|::SHAPE_VIEW,
+                    is_typed_view_descriptor: false,
+                    has_descriptor_location: true,
+                    has_descriptor_position: true,
+                    at_block: 1u64,
+                    at_position: 0u64,
+                    origin_start: 0u64,
+                    origin_count: 1u64,
+                    payload_backing_count: 1u64,
+                    payload_is_incoming_view: true,
+                    descriptor_has_single_backing: true,
+                    descriptor_single_backing_root: 20u64,
+                    descriptor_single_backing_seg_start: 0u64,
+                    descriptor_single_backing_seg_count: 0u64
+                },
+                @origins[..],
+                @segment_pool[..],
+                @mutable out_segs
+            );
+            assert_true(neg_empty.status == |views_dynamic|::VIEW_DYN_OK && !neg_empty.found);
+
+            // Negative 3: non-BlockParameter root fails closed.
+            let neg_not_bp: |views_dynamic|::CapturedCellResult = |views_dynamic|::forwarded_incoming_view_element(
+                |views_dynamic|::ForwardedIncomingViewElementInput {
+                    place_root: 20u64,
+                    place_root_is_block_parameter: false,
+                    place_seg_start: 0u64,
+                    place_seg_count: 2u64,
+                    view_shape_kind: |alignment_and_arrivals|::SHAPE_VIEW,
+                    is_typed_view_descriptor: false,
+                    has_descriptor_location: true,
+                    has_descriptor_position: true,
+                    at_block: 1u64,
+                    at_position: 0u64,
+                    origin_start: 0u64,
+                    origin_count: 1u64,
+                    payload_backing_count: 1u64,
+                    payload_is_incoming_view: true,
+                    descriptor_has_single_backing: true,
+                    descriptor_single_backing_root: 20u64,
+                    descriptor_single_backing_seg_start: 0u64,
+                    descriptor_single_backing_seg_count: 0u64
+                },
+                @origins[..],
+                @segment_pool[..],
+                @mutable out_segs
+            );
+            assert_true(neg_not_bp.status == |views_dynamic|::VIEW_DYN_OK && !neg_not_bp.found);
+
+            // Negative 4: non-Parameter incoming origin fails closed.
+            let neg_not_param: |views_dynamic|::CapturedCellResult = |views_dynamic|::forwarded_incoming_view_element(
+                |views_dynamic|::ForwardedIncomingViewElementInput {
+                    place_root: 20u64,
+                    place_root_is_block_parameter: true,
+                    place_seg_start: 0u64,
+                    place_seg_count: 2u64,
+                    view_shape_kind: |alignment_and_arrivals|::SHAPE_VIEW,
+                    is_typed_view_descriptor: false,
+                    has_descriptor_location: true,
+                    has_descriptor_position: true,
+                    at_block: 1u64,
+                    at_position: 0u64,
+                    origin_start: 1u64,
+                    origin_count: 1u64,
+                    payload_backing_count: 1u64,
+                    payload_is_incoming_view: true,
+                    descriptor_has_single_backing: true,
+                    descriptor_single_backing_root: 20u64,
+                    descriptor_single_backing_seg_start: 0u64,
+                    descriptor_single_backing_seg_count: 0u64
+                },
+                @origins[..],
+                @segment_pool[..],
+                @mutable out_segs
+            );
+            assert_true(neg_not_param.status == |views_dynamic|::VIEW_DYN_OK && !neg_not_param.found);
+
+            // Negative 5: projected incoming parameter (non-empty incoming segments) fails closed.
+            let neg_projected: |views_dynamic|::CapturedCellResult = |views_dynamic|::forwarded_incoming_view_element(
+                |views_dynamic|::ForwardedIncomingViewElementInput {
+                    place_root: 20u64,
+                    place_root_is_block_parameter: true,
+                    place_seg_start: 0u64,
+                    place_seg_count: 2u64,
+                    view_shape_kind: |alignment_and_arrivals|::SHAPE_VIEW,
+                    is_typed_view_descriptor: false,
+                    has_descriptor_location: true,
+                    has_descriptor_position: true,
+                    at_block: 1u64,
+                    at_position: 0u64,
+                    origin_start: 2u64,
+                    origin_count: 1u64,
+                    payload_backing_count: 1u64,
+                    payload_is_incoming_view: true,
+                    descriptor_has_single_backing: true,
+                    descriptor_single_backing_root: 20u64,
+                    descriptor_single_backing_seg_start: 0u64,
+                    descriptor_single_backing_seg_count: 0u64
+                },
+                @origins[..],
+                @segment_pool[..],
+                @mutable out_segs
+            );
+            assert_true(neg_projected.status == |views_dynamic|::VIEW_DYN_OK && !neg_projected.found);
+
+            // Negative 6: ambiguous origin count (> 1) fails closed.
+            let neg_ambiguous: |views_dynamic|::CapturedCellResult = |views_dynamic|::forwarded_incoming_view_element(
+                |views_dynamic|::ForwardedIncomingViewElementInput {
+                    place_root: 20u64,
+                    place_root_is_block_parameter: true,
+                    place_seg_start: 0u64,
+                    place_seg_count: 2u64,
+                    view_shape_kind: |alignment_and_arrivals|::SHAPE_VIEW,
+                    is_typed_view_descriptor: false,
+                    has_descriptor_location: true,
+                    has_descriptor_position: true,
+                    at_block: 1u64,
+                    at_position: 0u64,
+                    origin_start: 0u64,
+                    origin_count: 2u64,
+                    payload_backing_count: 1u64,
+                    payload_is_incoming_view: true,
+                    descriptor_has_single_backing: true,
+                    descriptor_single_backing_root: 20u64,
+                    descriptor_single_backing_seg_start: 0u64,
+                    descriptor_single_backing_seg_count: 0u64
+                },
+                @origins[..],
+                @segment_pool[..],
+                @mutable out_segs
+            );
+            assert_true(neg_ambiguous.status == |views_dynamic|::VIEW_DYN_OK && !neg_ambiguous.found);
 
             |dynamic_buffer|::release::<|backing_and_writes|::BackingSegment>(move out_segs);
         }
