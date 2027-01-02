@@ -6826,6 +6826,7 @@ machine encode_publication(
                                     mutable writer: |record_writer|::RecordWriter;
                                     |record_writer|::rw_init(@mutable writer, |record_limits|::record_limits_default());
                                     mutable calling_locations: [|pub_entry|::CallingLocationRow; 0] = [];
+                                    mutable target_cpu_features: [|pub_entry|::PublishedTargetCpuFeatures; 0] = [];
 
                                     let meta_st: |record_limits|::RecordStatus = |pub_entry|::pub_write_slices(
                                         @scratch.metadata.header,
@@ -6837,6 +6838,7 @@ machine encode_publication(
                                         @calling_locations[..],
                                         @scratch.metadata.exported_data[..],
                                         @scratch.metadata.exported_machines[..],
+                                        @target_cpu_features[..],
                                         @scratch.metadata.relocs[..],
                                         @scratch.metadata.pool[..],
                                         @mutable writer,

@@ -459,6 +459,7 @@ public machine build_publication_metadata_bytes(
         @metadata.calling_locations[..],
         @metadata.exported_data[..],
         @metadata.exported_machines[..],
+        @metadata.target_cpu_features[..],
         @metadata.relocs[..],
         @metadata.pool[..],
         @mutable writer,

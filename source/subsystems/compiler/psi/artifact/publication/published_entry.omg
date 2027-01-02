@@ -64,6 +64,23 @@ public data ExportedMachineLookup [copy] {
     machine: u64;
 }
 
+public const TARGET_CPU_FEATURES_ARCH_X86_64: u8 = 1u8;
+public const TARGET_CPU_FEATURES_ARCH_AARCH64: u8 = 2u8;
+
+public data PublishedTargetCpuFeatures [copy] {
+    target: |machine_provenance|::TextSpan;
+    arch_tag: u8;
+    guaranteed_bits: u32;
+    disabled_bits: u32;
+}
+
+public data TargetCpuFeaturesLookup [copy] {
+    found: bool8;
+    arch_tag: u8;
+    guaranteed_bits: u32;
+    disabled_bits: u32;
+}
+
 public data PublishedEntryHeader [copy] {
     provenance: |machine_provenance|::ProvenanceHeader;
     has_bound_applications: bool8;
@@ -74,6 +91,7 @@ public data PublishedEntryHeader [copy] {
     calling_location_count: u64;
     exported_data_count: u64;
     exported_machine_count: u64;
+    target_cpu_features_count: u64;
     reloc_count: u64;
     pool_len: u64;
 }
@@ -86,6 +104,7 @@ public data PublishedEntryMetadata<'storage> {
     calling_locations: @'storage mutable [CallingLocationRow];
     exported_data: @'storage mutable [ExportedDataObject];
     exported_machines: @'storage mutable [ExportedMachine];
+    target_cpu_features: @'storage mutable [PublishedTargetCpuFeatures];
     relocs: @'storage mutable [ExportedDataRelocation];
     pool: @'storage mutable [u8];
 }
@@ -157,6 +176,7 @@ public machine pub_header_init(
     header.calling_location_count = 0u64;
     header.exported_data_count = 0u64;
     header.exported_machine_count = 0u64;
+    header.target_cpu_features_count = 0u64;
     header.reloc_count = 0u64;
     header.pool_len = 0u64;
 }
@@ -292,6 +312,23 @@ public machine pub_push_exported_machine_slice(
         true -> {
             exported_machines[machine_count] = machine_row;
             header.exported_machine_count = machine_count + 1u64;
+            true
+        },
+        false -> false
+    };
+    outcome
+}
+
+public machine pub_push_target_cpu_features_slice(
+    header: @mutable PublishedEntryHeader,
+    target_cpu_features: @mutable [PublishedTargetCpuFeatures],
+    feature_row: PublishedTargetCpuFeatures
+) -> bool8 {
+    let row_count: u64 = header.target_cpu_features_count;
+    let outcome: bool8 = match row_count < target_cpu_features.length {
+        true -> {
+            target_cpu_features[row_count] = feature_row;
+            header.target_cpu_features_count = row_count + 1u64;
             true
         },
         false -> false
@@ -1357,6 +1394,80 @@ public machine pub_exported_machine_slices(
     }
 }
 
+public machine pub_target_cpu_features_slices(
+    header: @PublishedEntryHeader,
+    target_cpu_features: @[PublishedTargetCpuFeatures],
+    pool: @[u8],
+    target: @[u8]
+) -> TargetCpuFeaturesLookup {
+    let missing: TargetCpuFeaturesLookup = TargetCpuFeaturesLookup {
+        found: false,
+        arch_tag: 0u8,
+        guaranteed_bits: 0u32,
+        disabled_bits: 0u32
+    };
+    let row_count: u64 = header.target_cpu_features_count;
+    let pool_len: u64 = header.pool_len;
+    transition row_count == 0u64 || row_count > target_cpu_features.length || pool_len > pool.length {
+        true -> missing,
+        false -> search_target_cpu_features(target_cpu_features, pool, pool_len, target, 0u64, row_count)
+    }
+
+    machine search_target_cpu_features(
+        target_cpu_features: @[PublishedTargetCpuFeatures],
+        pool: @[u8],
+        pool_len: u64,
+        target: @[u8],
+        low_index: u64,
+        remaining_span: u64
+    ) -> TargetCpuFeaturesLookup
+        requires low_index <= target_cpu_features.length && remaining_span <= target_cpu_features.length - low_index && pool_len <= pool.length
+        terminates by remaining_span
+    {
+        let missing: TargetCpuFeaturesLookup = TargetCpuFeaturesLookup {
+            found: false,
+            arch_tag: 0u8,
+            guaranteed_bits: 0u32,
+            disabled_bits: 0u32
+        };
+        let outcome: TargetCpuFeaturesLookup = match remaining_span > 0u64 {
+            true -> {
+                let half_span: u64 = remaining_span / 2u64;
+                let tail_span: u64 = remaining_span - half_span;
+                match half_span < remaining_span && half_span <= target_cpu_features.length - low_index && tail_span >= 1u64 {
+                    true -> {
+                        let middle_index: u64 = low_index + half_span;
+                        let candidate: PublishedTargetCpuFeatures = target_cpu_features[middle_index];
+                        let target_cmp: PoolSpanCmp = compare_pool_span_to_slice(pool, pool_len, candidate.target, target);
+                        match {
+                            !target_cmp.valid -> missing,
+                            target_cmp.ord == 0i8 ->
+                                TargetCpuFeaturesLookup {
+                                    found: true,
+                                    arch_tag: candidate.arch_tag,
+                                    guaranteed_bits: candidate.guaranteed_bits,
+                                    disabled_bits: candidate.disabled_bits
+                                },
+                            target_cmp.ord < 0i8 -> {
+                                let next_low: u64 = middle_index + 1u64;
+                                let next_span: u64 = tail_span - 1u64;
+                                match next_low <= target_cpu_features.length && next_span <= target_cpu_features.length - next_low {
+                                    true -> search_target_cpu_features(target_cpu_features, pool, pool_len, target, next_low, next_span),
+                                    false -> missing
+                                }
+                            },
+                            _ -> search_target_cpu_features(target_cpu_features, pool, pool_len, target, low_index, half_span)
+                        }
+                    },
+                    false -> missing
+                }
+            },
+            false -> missing
+        };
+        outcome
+    }
+}
+
 machine find_owner_row(
     rows: @[DeclarationOwnerRow],
     count: u64,
@@ -1876,6 +1987,53 @@ machine exported_tables_structure_valid_slices(
     outcome
 }
 
+public machine pub_target_cpu_features_structure_valid_slices(
+    header: @PublishedEntryHeader,
+    target_cpu_features: @[PublishedTargetCpuFeatures],
+    pool: @[u8]
+) -> bool8 {
+    let row_count: u64 = header.target_cpu_features_count;
+    let pool_length: u64 = header.pool_len;
+    let outcome: bool8 = match row_count <= target_cpu_features.length && pool_length <= pool.length {
+        true -> check_rows(target_cpu_features, pool, row_count, pool_length, 0u64),
+        false -> false
+    };
+    outcome
+
+    machine check_rows(
+        target_cpu_features: @[PublishedTargetCpuFeatures],
+        pool: @[u8],
+        row_count: u64,
+        pool_length: u64,
+        row_index: u64
+    ) -> bool8
+        requires row_index <= row_count && row_count <= target_cpu_features.length && pool_length <= pool.length
+        terminates by row_count - row_index
+    {
+        let outcome: bool8 = match row_index < row_count {
+            true -> {
+                let row: PublishedTargetCpuFeatures = target_cpu_features[row_index];
+                let ordered: bool8 = match row_index > 0u64 {
+                    true -> {
+                        let key_comparison: PoolSpanCmp = compare_pool_spans(pool, pool_length, target_cpu_features[row_index - 1u64].target, row.target);
+                        key_comparison.valid && key_comparison.ord < 0i8
+                    },
+                    false -> true
+                };
+                let target_ok: bool8 = span_in_pool(pool_length, pool.length, row.target) && row.target.len > 0u32;
+                let arch_ok: bool8 = row.arch_tag == TARGET_CPU_FEATURES_ARCH_X86_64 || row.arch_tag == TARGET_CPU_FEATURES_ARCH_AARCH64;
+                let bits_disjoint: bool8 = (row.guaranteed_bits & row.disabled_bits) == 0u32;
+                match ordered && target_ok && arch_ok && bits_disjoint {
+                    true -> check_rows(target_cpu_features, pool, row_count, pool_length, row_index + 1u64),
+                    false -> false
+                }
+            },
+            false -> true
+        };
+        outcome
+    }
+}
+
 // Validate declaration custody, provenance, calling locations, exported data relocations, and exported machines
 // over caller-owned unbounded slices.
 public machine pub_validate_declarations_slices(
@@ -2118,6 +2276,7 @@ public machine pub_write_slices(
     calling_locations: @[CallingLocationRow],
     exported_data: @[ExportedDataObject],
     exported_machines: @[ExportedMachine],
+    target_cpu_features: @[PublishedTargetCpuFeatures],
     relocs: @[ExportedDataRelocation],
     pool: @[u8],
     writer: @mutable |record_writer|::RecordWriter,
@@ -2134,7 +2293,19 @@ public machine pub_write_slices(
     transition status_step_0.code != |record_limits|::REC_OK {
         true -> status_step_0,
         false ->
-            write_declarations_slices(header, entry_custody, calling_custody, calling_locations, exported_data, exported_machines, relocs, pool, writer, output)
+            write_declarations_slices(
+                header,
+                entry_custody,
+                calling_custody,
+                calling_locations,
+                exported_data,
+                exported_machines,
+                target_cpu_features,
+                relocs,
+                pool,
+                writer,
+                output
+            )
     }
 }
 
@@ -2199,6 +2370,17 @@ machine rw_extend_if_ok(
     }
 }
 
+machine rr_read_u8_if_ok(
+    status: |record_limits|::RecordStatus,
+    reader: @mutable |record_reader|::RecordReader,
+    bytes: @[u8]
+) -> |record_reader|::ReadU8Res {
+    transition status.code == |record_limits|::REC_OK {
+        true -> |record_reader|::rr_read_u8(reader, bytes),
+        false -> |record_reader|::ReadU8Res { status: status, value: 0u8 }
+    }
+}
+
 machine rr_read_u32_if_ok(
     status: |record_limits|::RecordStatus,
     reader: @mutable |record_reader|::RecordReader,
@@ -2251,6 +2433,7 @@ machine write_declarations_slices(
     calling_locations: @[CallingLocationRow],
     exported_data: @[ExportedDataObject],
     exported_machines: @[ExportedMachine],
+    target_cpu_features: @[PublishedTargetCpuFeatures],
     relocs: @[ExportedDataRelocation],
     pool: @[u8],
     writer: @mutable |record_writer|::RecordWriter,
@@ -2273,9 +2456,13 @@ machine write_declarations_slices(
         false -> after_locations,
         true -> write_exports(header, exported_data, relocs, pool, writer, output)
     };
-    transition after_exports.code == |record_limits|::REC_OK {
+    let after_machines: |record_limits|::RecordStatus = match after_exports.code == |record_limits|::REC_OK {
         false -> after_exports,
         true -> write_exported_machines(header, exported_machines, pool, writer, output)
+    };
+    transition after_machines.code == |record_limits|::REC_OK && header.target_cpu_features_count > 0u64 {
+        false -> after_machines,
+        true -> write_target_cpu_features(header, target_cpu_features, pool, writer, output)
     }
 
     machine write_pool_string(
@@ -2632,6 +2819,63 @@ machine write_declarations_slices(
         };
         outcome
     }
+
+    machine write_target_cpu_features(
+        header: @PublishedEntryHeader,
+        target_cpu_features: @[PublishedTargetCpuFeatures],
+        pool: @[u8],
+        writer: @mutable |record_writer|::RecordWriter,
+        output: @mutable [u8]
+    ) -> |record_limits|::RecordStatus {
+        let row_count: u64 = header.target_cpu_features_count;
+        let outcome: |record_limits|::RecordStatus = match row_count <= target_cpu_features.length {
+            false -> |record_limits|::status_err(|record_limits|::REC_ERR_BUFFER_CAP, writer.pos),
+            true -> {
+                let after_sequence: |record_limits|::RecordStatus = |record_writer|::rw_sequence(writer, output, row_count);
+                match after_sequence.code != |record_limits|::REC_OK {
+                    true -> after_sequence,
+                    false -> write_target_cpu_features_loop(target_cpu_features, pool, row_count, writer, output, 0u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine write_one_target_cpu_features(
+        pool: @[u8],
+        row: PublishedTargetCpuFeatures,
+        writer: @mutable |record_writer|::RecordWriter,
+        output: @mutable [u8]
+    ) -> |record_limits|::RecordStatus {
+        let after_target: |record_limits|::RecordStatus = write_pool_string(pool, row.target, writer, output);
+        let after_arch: |record_limits|::RecordStatus = rw_write_u8_if_ok(after_target, writer, output, row.arch_tag);
+        let after_guaranteed: |record_limits|::RecordStatus = rw_write_u32_if_ok(after_arch, writer, output, row.guaranteed_bits);
+        rw_write_u32_if_ok(after_guaranteed, writer, output, row.disabled_bits)
+    }
+
+    machine write_target_cpu_features_loop(
+        target_cpu_features: @[PublishedTargetCpuFeatures],
+        pool: @[u8],
+        row_count: u64,
+        writer: @mutable |record_writer|::RecordWriter,
+        output: @mutable [u8],
+        row_index: u64
+    ) -> |record_limits|::RecordStatus
+        requires row_index <= row_count && row_count <= target_cpu_features.length
+        terminates by row_count - row_index
+    {
+        let outcome: |record_limits|::RecordStatus = match row_index < row_count {
+            true -> {
+                let row_status: |record_limits|::RecordStatus = write_one_target_cpu_features(pool, target_cpu_features[row_index], writer, output);
+                match row_status.code != |record_limits|::REC_OK {
+                    true -> row_status,
+                    false -> write_target_cpu_features_loop(target_cpu_features, pool, row_count, writer, output, row_index + 1u64)
+                }
+            },
+            false -> |record_limits|::status_ok(writer.pos)
+        };
+        outcome
+    }
 }
 
 // Canonical `record_storage` decoder into caller-owned unbounded slices.
@@ -2647,6 +2891,7 @@ public machine pub_read_slices(
     calling_locations: @mutable [CallingLocationRow],
     exported_data: @mutable [ExportedDataObject],
     exported_machines: @mutable [ExportedMachine],
+    target_cpu_features: @mutable [PublishedTargetCpuFeatures],
     relocs: @mutable [ExportedDataRelocation],
     pool: @mutable [u8]
 ) -> |record_limits|::RecordStatus {
@@ -2674,6 +2919,7 @@ public machine pub_read_slices(
                         calling_locations,
                         exported_data,
                         exported_machines,
+                        target_cpu_features,
                         relocs,
                         pool
                     ),
@@ -2697,6 +2943,7 @@ public machine pub_replay_declarations_slices(
     calling_locations: @mutable [CallingLocationRow],
     exported_data: @mutable [ExportedDataObject],
     exported_machines: @mutable [ExportedMachine],
+    target_cpu_features: @mutable [PublishedTargetCpuFeatures],
     relocs: @mutable [ExportedDataRelocation],
     pool: @mutable [u8]
 ) -> |record_limits|::RecordStatus {
@@ -2718,6 +2965,7 @@ public machine pub_replay_declarations_slices(
                         calling_locations,
                         exported_data,
                         exported_machines,
+                        target_cpu_features,
                         relocs,
                         pool
                     )
@@ -2733,6 +2981,7 @@ public machine pub_replay_declarations_slices(
                         calling_locations,
                         exported_data,
                         exported_machines,
+                        target_cpu_features,
                         relocs,
                         pool,
                         writer,
@@ -2753,6 +3002,7 @@ machine read_declarations_slices(
     calling_locations: @mutable [CallingLocationRow],
     exported_data: @mutable [ExportedDataObject],
     exported_machines: @mutable [ExportedMachine],
+    target_cpu_features: @mutable [PublishedTargetCpuFeatures],
     relocs: @mutable [ExportedDataRelocation],
     pool: @mutable [u8]
 ) -> |record_limits|::RecordStatus {
@@ -2778,11 +3028,24 @@ machine read_declarations_slices(
                 false -> exports_status,
                 true -> read_exported_machines(reader, bytes, header, exported_machines, pool)
             };
-            match machines_status.code == |record_limits|::REC_OK && (header.exported_data_count > 0u64 || header.exported_machine_count > 0u64) {
+            let features_status: |record_limits|::RecordStatus = match machines_status.code == |record_limits|::REC_OK && reader.position < bytes.length {
                 false -> machines_status,
+                true -> read_target_cpu_features(reader, bytes, header, target_cpu_features, pool)
+            };
+            let exports_valid: |record_limits|::RecordStatus = match features_status.code == |record_limits|::REC_OK && (header.exported_data_count > 0u64
+                    || header.exported_machine_count > 0u64) {
+                false -> features_status,
                 true ->
                     match exported_tables_structure_valid_slices(header, exported_data, exported_machines, relocs, pool) {
-                        true -> machines_status,
+                        true -> features_status,
+                        false -> |record_limits|::status_err(|record_limits|::REC_ERR_INVALID_TAG, reader.position)
+                    }
+            };
+            match exports_valid.code == |record_limits|::REC_OK && header.target_cpu_features_count > 0u64 {
+                false -> exports_valid,
+                true ->
+                    match pub_target_cpu_features_structure_valid_slices(header, target_cpu_features, pool) {
+                        true -> exports_valid,
                         false -> |record_limits|::status_err(|record_limits|::REC_ERR_INVALID_TAG, reader.position)
                     }
             }
@@ -3354,6 +3617,79 @@ machine read_declarations_slices(
                 match row_status.code != |record_limits|::REC_OK {
                     true -> row_status,
                     false -> read_exported_machines_loop(reader, bytes, header, exported_machines, pool, machine_count, machine_index + 1u64)
+                }
+            },
+            false -> |record_limits|::status_ok(reader.position)
+        };
+        outcome
+    }
+
+    machine read_target_cpu_features(
+        reader: @mutable |record_reader|::RecordReader,
+        bytes: @[u8],
+        header: @mutable PublishedEntryHeader,
+        target_cpu_features: @mutable [PublishedTargetCpuFeatures],
+        pool: @mutable [u8]
+    ) -> |record_limits|::RecordStatus {
+        let sequence_header: |record_reader|::ReadU64Res = |record_reader|::rr_sequence(reader, bytes, 32u64);
+        transition {
+            sequence_header.status.code != |record_limits|::REC_OK -> sequence_header.status,
+            sequence_header.value == 0u64 -> |record_limits|::status_err(|record_limits|::REC_ERR_INVALID_TAG, reader.position),
+            sequence_header.value <= target_cpu_features.length ->
+                read_target_cpu_features_loop(reader, bytes, header, target_cpu_features, pool, sequence_header.value, 0u64),
+            _ -> |record_limits|::status_err(|record_limits|::REC_ERR_BUFFER_CAP, reader.position)
+        }
+    }
+
+    machine read_one_target_cpu_features(
+        reader: @mutable |record_reader|::RecordReader,
+        bytes: @[u8],
+        header: @mutable PublishedEntryHeader,
+        target_cpu_features: @mutable [PublishedTargetCpuFeatures],
+        pool: @mutable [u8],
+        row_index: u64
+    ) -> |record_limits|::RecordStatus
+        requires row_index < target_cpu_features.length
+    {
+        mutable target_span: |machine_provenance|::TextSpan = |machine_provenance|::text_span_empty();
+        let after_target: |record_limits|::RecordStatus = read_pooled_str_into(reader, bytes, header, pool, @mutable target_span);
+        let arch_tag: |record_reader|::ReadU8Res = rr_read_u8_if_ok(after_target, reader, bytes);
+        let guaranteed: |record_reader|::ReadU32Res = rr_read_u32_if_ok(arch_tag.status, reader, bytes);
+        let disabled: |record_reader|::ReadU32Res = rr_read_u32_if_ok(guaranteed.status, reader, bytes);
+        let outcome: |record_limits|::RecordStatus = match disabled.status.code != |record_limits|::REC_OK {
+            true -> disabled.status,
+            false -> {
+                target_cpu_features[row_index] = PublishedTargetCpuFeatures {
+                    target: target_span,
+                    arch_tag: arch_tag.value,
+                    guaranteed_bits: guaranteed.value,
+                    disabled_bits: disabled.value
+                };
+                header.target_cpu_features_count = row_index + 1u64;
+                |record_limits|::status_ok(reader.position)
+            }
+        };
+        outcome
+    }
+
+    machine read_target_cpu_features_loop(
+        reader: @mutable |record_reader|::RecordReader,
+        bytes: @[u8],
+        header: @mutable PublishedEntryHeader,
+        target_cpu_features: @mutable [PublishedTargetCpuFeatures],
+        pool: @mutable [u8],
+        row_count: u64,
+        row_index: u64
+    ) -> |record_limits|::RecordStatus
+        requires row_index <= row_count && row_count <= target_cpu_features.length
+        terminates by row_count - row_index
+    {
+        let outcome: |record_limits|::RecordStatus = match row_index < row_count {
+            true -> {
+                let row_status: |record_limits|::RecordStatus = read_one_target_cpu_features(reader, bytes, header, target_cpu_features, pool, row_index);
+                match row_status.code != |record_limits|::REC_OK {
+                    true -> row_status,
+                    false -> read_target_cpu_features_loop(reader, bytes, header, target_cpu_features, pool, row_count, row_index + 1u64)
                 }
             },
             false -> |record_limits|::status_ok(reader.position)
