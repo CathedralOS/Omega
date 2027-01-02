@@ -8,6 +8,7 @@ use tests/trapping_integer_test.omg as integer_test;
 use tests/psiart_multifunc_bridge_test.omg as multifunc_test;
 use tests/riscv64_pipeline_test.omg as riscv64_test;
 use tests/stage_validators_capture_test.omg as stage_validators_test;
+use tests/strip_codegen_parity_test.omg as strip_parity_test;
 
 machine build(
     builder: @mutable BuildPlan
@@ -16,6 +17,7 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../verification/provider_admission" }));
     let vm_services: [BoundaryServiceReference; 1] = [Build::service::<|virtual_memory|::OsPageMemory>(builder)];
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../pipeline/03_emit/04_bound-framed-machine-to-image/image-macho" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../pipeline/03_emit/04_bound-framed-machine-to-image/image-pe" }));
     _ = |dependency|::add(
         builder,
         |dependency|::from_source(Source::Path { location: "../../pipeline/03_emit/04_bound-framed-machine-to-image/hosted_emit_pipeline" }),
@@ -106,4 +108,5 @@ machine build(
     _ = builder.tests.group::<|multifunc_test|::PsiartMultifuncBridgeTests::run, |multifunc_test|::with_psiart_multifunc_bufs>();
     _ = builder.tests.group::<|riscv64_test|::Riscv64PipelineTests::run, |riscv64_test|::with_riscv64_bufs>();
     _ = builder.tests.group::<|stage_validators_test|::StageValidatorsCaptureTests::run, |stage_validators_test|::with_stage_validator_capture_bufs>();
+    _ = builder.tests.group::<|strip_parity_test|::StripCodegenParityTests::run, |strip_parity_test|::with_strip_parity_bufs>();
 }

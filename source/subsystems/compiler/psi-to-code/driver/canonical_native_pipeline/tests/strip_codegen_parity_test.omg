@@ -1,0 +1,1649 @@
+// Determinism, multi-strip parity, serial parity, and fail-closed negative twin
+// tests for pure freestanding per-strip native backend codegen (`strip_codegen.omg`).
+//
+// Proves that:
+//   1. Compiling an 8-function program (unsorted machine IDs, cross-strip direct
+//      calls, branching CFGs, and checked integer obligations) as 1 strip vs 4
+//      strips (dispatched out of order and merged in ascending `machine_id` order)
+//      produces byte-for-byte identical final executables, `.text`, and `PSINWIT\0`
+//      PCC witnesses across Linux x86-64 ELF64, Windows x86-64 PE64 (with PE
+//      unwind tables), Linux ARM64 ELF64, and macOS ARM64 Mach-O (ad-hoc signed).
+//   2. Compiling the same program in sorted `machine_id` order with IPRA off
+//      matches the existing serial `run_canonical_native_pipeline` byte-for-byte.
+//   3. Invalid strip ranges, undersized slot slices, duplicate machine IDs,
+//      unsupported profiles, out-of-order strip merges, missing strips, and
+//      unadmitted slots all fail closed.
+
+use {system}/virtual_memory/pages.omg as vm_pages;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+use {omega}/language/core/collections/slice.omg as slice_operations;
+use {compiler_foundation}/optimization-selections/catalog.omg;
+use {compiler_foundation}/optimization-selections/selections.omg;
+use {function_identity}/function_identity.omg;
+use {native_machine_forms}/entry.omg as publication;
+use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
+use {native_optimization_unit}/graph/proof_and_graph.omg as proof;
+use {backend_target}/target_profile.omg as target_profile_mod;
+use canonical_native_pipeline.omg as driver;
+
+const STRIP_TEST_FN_CAP: u64 = 16u64;
+const STRIP_TEST_BLK_CAP: u64 = 32u64;
+const STRIP_TEST_OP_CAP: u64 = 128u64;
+const STRIP_TEST_ARG_CAP: u64 = 64u64;
+const STRIP_TEST_EV_CAP: u64 = 32u64;
+const STRIP_TEST_IMG_CAP: u64 = 131072u64;
+const STRIP_TEST_PCC_CAP: u64 = 32768u64;
+
+public data StripParityTestBufs {
+    input_program: |abstract_ir|::AdmittedNativeInputProgram;
+    pipeline_workspace: |driver|::CanonicalNativeWorkspace;
+    ad_types: [u8; 256];
+    ad_bindings: [|abstract_ir|::ScalarBinding; STRIP_TEST_OP_CAP];
+    ad_args: [u32; STRIP_TEST_ARG_CAP];
+    ad_ev_idx: [u32; STRIP_TEST_OP_CAP];
+    ad_ev_rows: [|abstract_ir|::IntegerEvidence; STRIP_TEST_EV_CAP];
+    ad_fns: [|abstract_ir|::AdmittedFunctionInput; STRIP_TEST_FN_CAP];
+    ad_blks: [|abstract_ir|::AdmittedBlockInput; STRIP_TEST_BLK_CAP];
+    ad_ops: [|abstract_ir|::AdmittedOpInput; STRIP_TEST_OP_CAP];
+    slots_1: [|driver|::CompiledFunctionSlot; 8];
+    slots_4: [|driver|::CompiledFunctionSlot; 8];
+    image_1: [u8; STRIP_TEST_IMG_CAP];
+    image_4: [u8; STRIP_TEST_IMG_CAP];
+    image_serial: [u8; STRIP_TEST_IMG_CAP];
+    pcc_text_1: [u8; STRIP_TEST_PCC_CAP];
+    pcc_text_4: [u8; STRIP_TEST_PCC_CAP];
+    pcc_witness_1: [u8; STRIP_TEST_PCC_CAP];
+    pcc_witness_4: [u8; STRIP_TEST_PCC_CAP];
+}
+
+public data StripParityTestFn = machine(bufs: @mutable StripParityTestBufs) reaches |vm|::OsPageMemory crashes? Trap;
+
+public machine with_strip_parity_bufs<const Test: StripParityTestFn>()
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    match |vm_pages|::allocate_zeroed::<StripParityTestBufs>(1u64) {
+        |vm_pages|::ZeroedAllocation::Failed -> {
+            crash Trap;
+        },
+        |vm_pages|::ZeroedAllocation::Ready { storage as raw_bufs } -> {
+            mutable bufs_page: |vm_pages|::PageBuffer<StripParityTestBufs> = move raw_bufs;
+            let bufs_slice: @mutable [StripParityTestBufs] = |vm_pages|::as_mut_slice::<StripParityTestBufs>(@mutable bufs_page);
+            match bufs_slice.length >= 1u64 {
+                true -> {
+                    Test(@mutable bufs_slice[0u64]);
+                    |vm_pages|::release_plain::<StripParityTestBufs>(move bufs_page);
+                },
+                false -> {
+                    |vm_pages|::release_plain::<StripParityTestBufs>(move bufs_page);
+                    crash Trap;
+                }
+            }
+        }
+    };
+}
+
+public trait StripCodegenParityTests {
+    machine run(
+        bufs: @mutable StripParityTestBufs
+    )
+        reaches |vm|::OsPageMemory
+        crashes? Trap;
+}
+
+machine require_ok(
+    condition: bool8
+)
+    ensures condition
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine strip_opt_selections(
+) -> |selections|::OptimizationSelections {
+    // Disable IPRA and acyclic inlining so every cross-strip direct call
+    // survives into machine code and exercises Phase 2 call patching + PCC.
+    let mask_no_inline: u128 = |catalog|::OPT_ALL_MASK ^ |catalog|::opt_bit(|catalog|::OPT_SELECTED_ACYCLIC_CALL_INLINING);
+    let mask_no_ipra: u128 = mask_no_inline ^ |catalog|::opt_bit(|catalog|::OPT_INTERPROCEDURAL_REGISTER_ALLOCATION);
+    |selections|::OptimizationSelections { mask: mask_no_ipra }
+}
+
+machine clear_evidence_indices(
+    indices: @mutable [u32],
+    position: u64
+)
+    requires position <= indices.length
+    terminates by indices.length - position
+{
+    match position < indices.length {
+        true -> {
+            indices[position] = 0u32;
+            clear_evidence_indices(indices, position + 1u64)
+        },
+        false -> {}
+    };
+}
+
+// Seeds an 8-function multi-call, branching, obligation-bearing program.
+// When `unsorted_ids == true`, functions are laid out in scrambled machine_id
+// order `[80, 30, 60, 10, 50, 20, 70, 40]` so `prepare_native_strip_plan` must
+// sort them into ascending `machine_id` order `[10, 20, 30, 40, 50, 60, 70, 80]`.
+// When `unsorted_ids == false`, functions are laid out in ascending order
+// `[10, 20, 30, 40, 50, 60, 70, 80]` for exact serial-pipeline byte parity.
+//
+// Call topology (spans all 4 strips `[10,20]`, `[30,40]`, `[50,60]`, `[70,80]`):
+//   fn 10 (entry): a = call 20(11); b = call 50(7); return a + b (obl 101)
+//   fn 20 (p1):    c = call 30(p1); d = call 40(c); return d + 3
+//   fn 30 (p1):    branch (p1 < 50) ? (p1 + 13) : (p1 + 29)  [3 blocks, CFG!]
+//   fn 40 (p1):    return (p1 ^ 15) + 1 (obl 104)
+//   fn 50 (p1):    e = call 60(p1); f = call 70(e); return f + 2
+//   fn 60 (p1):    return (p1 * 3) + 5
+//   fn 70 (p1):    g = call 80(p1); return g + 9 (obl 107)
+//   fn 80 (p1):    branch (p1 < 100) ? (p1 + 41) : (p1 + 17) [3 blocks, CFG!]
+machine seed_eight_function_program(
+    bufs: @mutable StripParityTestBufs,
+    target_arch: u8,
+    selected_profile: u8,
+    unsorted_ids: bool8
+)
+    crashes? Trap
+{
+    mutable fp: [u8; 32];
+    fp[0u64] = 0x71u8;
+    fp[15u64] = 0x3du8;
+    fp[31u64] = 0x8eu8;
+    mutable bundle_fp: [u8; 32];
+    bundle_fp[0u64] = 0x2au8;
+    bundle_fp[31u64] = 0xd5u8;
+
+    let terminal_id: |function_identity|::TerminalPsiIdentity = |function_identity|::TerminalPsiIdentity { vocabulary_marker: 4u16, program_fingerprint: fp };
+    let published_entry: |publication|::PublishedEntry = |publication|::PublishedEntry { terminal: terminal_id, target_profile: selected_profile, .. };
+
+    bufs.input_program = |abstract_ir|::AdmittedNativeInputProgram {
+        target_arch: target_arch,
+        entry_machine_id: 10u64,
+        entry: |abstract_ir|::EntryInput::Published { entry: published_entry },
+        function_count: 8u64,
+        block_count: 12u64,
+        operation_count: 32u64,
+        ..
+    };
+
+    // Parameter types: 1 u64 param at offset 0 for all callees.
+    bufs.ad_types[0u64] = |abstract_ir|::SCALAR_TYPE_U64;
+    bufs.input_program.scalar_types.count = 1u64;
+
+    // Scalar branch-edge bindings for fn 30 (slots 0..2) and fn 80 (slots 2..4).
+    bufs.ad_bindings[0u64] = |abstract_ir|::ScalarBinding {
+        argument: 1u32,
+        parameter: 4u32,
+        scalar_type: |abstract_ir|::SCALAR_TYPE_U64
+    };
+    bufs.ad_bindings[1u64] = |abstract_ir|::ScalarBinding {
+        argument: 1u32,
+        parameter: 7u32,
+        scalar_type: |abstract_ir|::SCALAR_TYPE_U64
+    };
+    bufs.ad_bindings[2u64] = |abstract_ir|::ScalarBinding {
+        argument: 1u32,
+        parameter: 4u32,
+        scalar_type: |abstract_ir|::SCALAR_TYPE_U64
+    };
+    bufs.ad_bindings[3u64] = |abstract_ir|::ScalarBinding {
+        argument: 1u32,
+        parameter: 7u32,
+        scalar_type: |abstract_ir|::SCALAR_TYPE_U64
+    };
+    bufs.input_program.bindings.count = 4u64;
+
+    // Call arguments:
+    //   slot 0: v1 (arg for fn10 -> fn20)
+    //   slot 1: v3 (arg for fn10 -> fn50)
+    //   slot 2: v1 (param p1 forwarded by fn20 -> fn30, fn50 -> fn60, fn70 -> fn80)
+    //   slot 3: v2 (call result forwarded by fn20 -> fn40, fn50 -> fn70)
+    bufs.ad_args[0u64] = 1u32;
+    bufs.ad_args[1u64] = 3u32;
+    bufs.ad_args[2u64] = 1u32;
+    bufs.ad_args[3u64] = 2u32;
+    bufs.input_program.arguments.count = 4u64;
+    clear_evidence_indices(@mutable bufs.ad_ev_idx[..], 0u64);
+
+    // ---- Blocks & operations in canonical function order (10..80) ----
+    // fn 10: block 0 (id 1), ops 0..5 -> returns v5
+    bufs.ad_blks[0u64] = |abstract_ir|::AdmittedBlockInput {
+        block_id: 1u64,
+        operations_start: 0u32,
+        operations_len: 5u32,
+        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+        terminator_value_id: 5u32,
+        terminator_return_kind: 1u8,
+        ..
+    };
+    bufs.ad_ops[0u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
+        psi_machine: 10u64,
+        psi_operation: 1u64,
+        result_value_id: 1u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        has_immediate: true,
+        immediate_magnitude: 11u64,
+        ..
+    };
+    bufs.ad_ops[1u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CALL_MACHINE,
+        psi_machine: 10u64,
+        psi_operation: 2u64,
+        result_value_id: 2u64,
+        call_target_id: 20u64,
+        arguments: |abstract_ir|::CallArgumentSpan { start: 0u32, count: 1u32 },
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        ..
+    };
+    bufs.ad_ops[2u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
+        psi_machine: 10u64,
+        psi_operation: 3u64,
+        result_value_id: 3u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        has_immediate: true,
+        immediate_magnitude: 7u64,
+        ..
+    };
+    bufs.ad_ops[3u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CALL_MACHINE,
+        psi_machine: 10u64,
+        psi_operation: 4u64,
+        result_value_id: 4u64,
+        call_target_id: 50u64,
+        arguments: |abstract_ir|::CallArgumentSpan { start: 1u32, count: 1u32 },
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        ..
+    };
+    bufs.ad_ops[4u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_ADD,
+        psi_machine: 10u64,
+        psi_operation: 5u64,
+        obligation: 101u64,
+        result_value_id: 5u64,
+        left_value_id: 2u64,
+        right_value_id: 4u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        overflow_policy: 1u8,
+        ..
+    };
+
+    // fn 20 (p1=v1): block 1 (id 2), ops 5..9 -> returns v5
+    bufs.ad_blks[1u64] = |abstract_ir|::AdmittedBlockInput {
+        block_id: 2u64,
+        operations_start: 5u32,
+        operations_len: 4u32,
+        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+        terminator_value_id: 5u32,
+        terminator_return_kind: 1u8,
+        ..
+    };
+    bufs.ad_ops[5u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CALL_MACHINE,
+        psi_machine: 20u64,
+        psi_operation: 1u64,
+        result_value_id: 2u64,
+        call_target_id: 30u64,
+        arguments: |abstract_ir|::CallArgumentSpan { start: 2u32, count: 1u32 },
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        ..
+    };
+    bufs.ad_ops[6u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CALL_MACHINE,
+        psi_machine: 20u64,
+        psi_operation: 2u64,
+        result_value_id: 3u64,
+        call_target_id: 40u64,
+        arguments: |abstract_ir|::CallArgumentSpan { start: 3u32, count: 1u32 },
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        ..
+    };
+    bufs.ad_ops[7u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
+        psi_machine: 20u64,
+        psi_operation: 3u64,
+        result_value_id: 4u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        has_immediate: true,
+        immediate_magnitude: 3u64,
+        ..
+    };
+    bufs.ad_ops[8u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_ADD,
+        psi_machine: 20u64,
+        psi_operation: 4u64,
+        result_value_id: 5u64,
+        left_value_id: 3u64,
+        right_value_id: 4u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        overflow_policy: 0u8,
+        ..
+    };
+
+    // fn 30 (p1=v1): 3 blocks (blocks 2..5, ids 3, 4, 5), ops 9..15 -> branching CFG
+    bufs.ad_blks[2u64] = |abstract_ir|::AdmittedBlockInput {
+        block_id: 3u64,
+        operations_start: 9u32,
+        operations_len: 2u32,
+        terminator_kind: |abstract_ir|::ADMIT_TERM_BRANCH,
+        terminator_value_id: 3u32,
+        terminator_return_kind: 0u8,
+        true_target_block: 4u64,
+        false_target_block: 5u64,
+        scalar_edges: |abstract_ir|::ScalarSuccessors {
+            taken: |abstract_ir|::ScalarEdge { start: 0u32, count: 1u32 },
+            other: |abstract_ir|::ScalarEdge { start: 1u32, count: 1u32 }
+        },
+        ..
+    };
+    bufs.ad_blks[3u64] = |abstract_ir|::AdmittedBlockInput {
+        block_id: 4u64,
+        scalar_param_count: 1u64,
+        operations_start: 11u32,
+        operations_len: 2u32,
+        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+        terminator_value_id: 6u32,
+        terminator_return_kind: 1u8,
+        ..
+    };
+    bufs.ad_blks[4u64] = |abstract_ir|::AdmittedBlockInput {
+        block_id: 5u64,
+        scalar_param_count: 1u64,
+        operations_start: 13u32,
+        operations_len: 2u32,
+        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+        terminator_value_id: 9u32,
+        terminator_return_kind: 1u8,
+        ..
+    };
+    bufs.ad_ops[9u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
+        psi_machine: 30u64,
+        psi_operation: 1u64,
+        result_value_id: 2u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        has_immediate: true,
+        immediate_magnitude: 50u64,
+        ..
+    };
+    bufs.ad_ops[10u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_COMPARE,
+        psi_machine: 30u64,
+        psi_operation: 2u64,
+        result_value_id: 3u64,
+        left_value_id: 1u64,
+        right_value_id: 2u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_BOOL,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        comparison: |abstract_ir|::ScalarComparison {
+            predicate: |abstract_ir|::COMPARE_LESS_THAN,
+            left_type: |abstract_ir|::SCALAR_TYPE_U64,
+            right_type: |abstract_ir|::SCALAR_TYPE_U64
+        },
+        ..
+    };
+    bufs.ad_ops[11u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
+        psi_machine: 30u64,
+        psi_operation: 3u64,
+        result_value_id: 5u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        has_immediate: true,
+        immediate_magnitude: 13u64,
+        ..
+    };
+    bufs.ad_ops[12u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_ADD,
+        psi_machine: 30u64,
+        psi_operation: 4u64,
+        result_value_id: 6u64,
+        left_value_id: 4u64,
+        right_value_id: 5u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        overflow_policy: 0u8,
+        ..
+    };
+    bufs.ad_ops[13u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
+        psi_machine: 30u64,
+        psi_operation: 5u64,
+        result_value_id: 8u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        has_immediate: true,
+        immediate_magnitude: 29u64,
+        ..
+    };
+    bufs.ad_ops[14u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_ADD,
+        psi_machine: 30u64,
+        psi_operation: 6u64,
+        result_value_id: 9u64,
+        left_value_id: 7u64,
+        right_value_id: 8u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        overflow_policy: 0u8,
+        ..
+    };
+
+    // fn 40 (p1=v1): block 5 (id 6), ops 15..17 -> returns v3 (checked obligation 104)
+    bufs.ad_blks[5u64] = |abstract_ir|::AdmittedBlockInput {
+        block_id: 6u64,
+        operations_start: 15u32,
+        operations_len: 2u32,
+        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+        terminator_value_id: 3u32,
+        terminator_return_kind: 1u8,
+        ..
+    };
+    bufs.ad_ops[15u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
+        psi_machine: 40u64,
+        psi_operation: 1u64,
+        result_value_id: 2u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        has_immediate: true,
+        immediate_magnitude: 1u64,
+        ..
+    };
+    bufs.ad_ops[16u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_ADD,
+        psi_machine: 40u64,
+        psi_operation: 2u64,
+        obligation: 104u64,
+        result_value_id: 3u64,
+        left_value_id: 1u64,
+        right_value_id: 2u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        overflow_policy: 1u8,
+        ..
+    };
+
+    // fn 50 (p1=v1): block 6 (id 7), ops 17..21 -> returns v5
+    bufs.ad_blks[6u64] = |abstract_ir|::AdmittedBlockInput {
+        block_id: 7u64,
+        operations_start: 17u32,
+        operations_len: 4u32,
+        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+        terminator_value_id: 5u32,
+        terminator_return_kind: 1u8,
+        ..
+    };
+    bufs.ad_ops[17u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CALL_MACHINE,
+        psi_machine: 50u64,
+        psi_operation: 1u64,
+        result_value_id: 2u64,
+        call_target_id: 60u64,
+        arguments: |abstract_ir|::CallArgumentSpan { start: 2u32, count: 1u32 },
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        ..
+    };
+    bufs.ad_ops[18u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CALL_MACHINE,
+        psi_machine: 50u64,
+        psi_operation: 2u64,
+        result_value_id: 3u64,
+        call_target_id: 70u64,
+        arguments: |abstract_ir|::CallArgumentSpan { start: 3u32, count: 1u32 },
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        ..
+    };
+    bufs.ad_ops[19u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
+        psi_machine: 50u64,
+        psi_operation: 3u64,
+        result_value_id: 4u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        has_immediate: true,
+        immediate_magnitude: 2u64,
+        ..
+    };
+    bufs.ad_ops[20u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_ADD,
+        psi_machine: 50u64,
+        psi_operation: 4u64,
+        result_value_id: 5u64,
+        left_value_id: 3u64,
+        right_value_id: 4u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        overflow_policy: 0u8,
+        ..
+    };
+
+    // fn 60 (p1=v1): block 7 (id 8), ops 21..23 -> returns v3
+    bufs.ad_blks[7u64] = |abstract_ir|::AdmittedBlockInput {
+        block_id: 8u64,
+        operations_start: 21u32,
+        operations_len: 2u32,
+        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+        terminator_value_id: 3u32,
+        terminator_return_kind: 1u8,
+        ..
+    };
+    bufs.ad_ops[21u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
+        psi_machine: 60u64,
+        psi_operation: 1u64,
+        result_value_id: 2u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        has_immediate: true,
+        immediate_magnitude: 5u64,
+        ..
+    };
+    bufs.ad_ops[22u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_ADD,
+        psi_machine: 60u64,
+        psi_operation: 2u64,
+        result_value_id: 3u64,
+        left_value_id: 1u64,
+        right_value_id: 2u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        overflow_policy: 0u8,
+        ..
+    };
+
+    // fn 70 (p1=v1): block 8 (id 9), ops 23..26 -> returns v4 (checked obligation 107)
+    bufs.ad_blks[8u64] = |abstract_ir|::AdmittedBlockInput {
+        block_id: 9u64,
+        operations_start: 23u32,
+        operations_len: 3u32,
+        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+        terminator_value_id: 4u32,
+        terminator_return_kind: 1u8,
+        ..
+    };
+    bufs.ad_ops[23u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CALL_MACHINE,
+        psi_machine: 70u64,
+        psi_operation: 1u64,
+        result_value_id: 2u64,
+        call_target_id: 80u64,
+        arguments: |abstract_ir|::CallArgumentSpan { start: 2u32, count: 1u32 },
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        ..
+    };
+    bufs.ad_ops[24u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
+        psi_machine: 70u64,
+        psi_operation: 2u64,
+        result_value_id: 3u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        has_immediate: true,
+        immediate_magnitude: 9u64,
+        ..
+    };
+    bufs.ad_ops[25u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_ADD,
+        psi_machine: 70u64,
+        psi_operation: 3u64,
+        obligation: 107u64,
+        result_value_id: 4u64,
+        left_value_id: 2u64,
+        right_value_id: 3u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        overflow_policy: 1u8,
+        ..
+    };
+
+    // fn 80 (p1=v1): 3 blocks (blocks 9..12, ids 10, 11, 12), ops 26..30 -> branching CFG
+    bufs.ad_blks[9u64] = |abstract_ir|::AdmittedBlockInput {
+        block_id: 10u64,
+        operations_start: 26u32,
+        operations_len: 2u32,
+        terminator_kind: |abstract_ir|::ADMIT_TERM_BRANCH,
+        terminator_value_id: 3u32,
+        terminator_return_kind: 0u8,
+        true_target_block: 11u64,
+        false_target_block: 12u64,
+        scalar_edges: |abstract_ir|::ScalarSuccessors {
+            taken: |abstract_ir|::ScalarEdge { start: 2u32, count: 1u32 },
+            other: |abstract_ir|::ScalarEdge { start: 3u32, count: 1u32 }
+        },
+        ..
+    };
+    bufs.ad_blks[10u64] = |abstract_ir|::AdmittedBlockInput {
+        block_id: 11u64,
+        scalar_param_count: 1u64,
+        operations_start: 28u32,
+        operations_len: 2u32,
+        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+        terminator_value_id: 6u32,
+        terminator_return_kind: 1u8,
+        ..
+    };
+    bufs.ad_blks[11u64] = |abstract_ir|::AdmittedBlockInput {
+        block_id: 12u64,
+        scalar_param_count: 1u64,
+        operations_start: 30u32,
+        operations_len: 2u32,
+        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+        terminator_value_id: 9u32,
+        terminator_return_kind: 1u8,
+        ..
+    };
+    bufs.ad_ops[26u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
+        psi_machine: 80u64,
+        psi_operation: 1u64,
+        result_value_id: 2u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        has_immediate: true,
+        immediate_magnitude: 100u64,
+        ..
+    };
+    bufs.ad_ops[27u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_COMPARE,
+        psi_machine: 80u64,
+        psi_operation: 2u64,
+        result_value_id: 3u64,
+        left_value_id: 1u64,
+        right_value_id: 2u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_BOOL,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        comparison: |abstract_ir|::ScalarComparison {
+            predicate: |abstract_ir|::COMPARE_LESS_THAN,
+            left_type: |abstract_ir|::SCALAR_TYPE_U64,
+            right_type: |abstract_ir|::SCALAR_TYPE_U64
+        },
+        ..
+    };
+    bufs.ad_ops[28u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
+        psi_machine: 80u64,
+        psi_operation: 3u64,
+        result_value_id: 5u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        has_immediate: true,
+        immediate_magnitude: 41u64,
+        ..
+    };
+    bufs.ad_ops[29u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_ADD,
+        psi_machine: 80u64,
+        psi_operation: 4u64,
+        result_value_id: 6u64,
+        left_value_id: 4u64,
+        right_value_id: 5u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        overflow_policy: 0u8,
+        ..
+    };
+    bufs.ad_ops[30u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
+        psi_machine: 80u64,
+        psi_operation: 5u64,
+        result_value_id: 8u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        has_immediate: true,
+        immediate_magnitude: 17u64,
+        ..
+    };
+    bufs.ad_ops[31u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_ADD,
+        psi_machine: 80u64,
+        psi_operation: 6u64,
+        result_value_id: 9u64,
+        left_value_id: 7u64,
+        right_value_id: 8u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        overflow_policy: 0u8,
+        ..
+    };
+
+    // Integer obligation evidence for ops 4 (fn 10, obl 101), 16 (fn 40, obl 104), 25 (fn 70, obl 107).
+    let fact_10: |proof|::AcceptedObligationFactRecord = |proof|::checked_integer_fact(terminal_id, bundle_fp, 10u64, 5u64, 101u64);
+    let fact_40: |proof|::AcceptedObligationFactRecord = |proof|::checked_integer_fact(terminal_id, bundle_fp, 40u64, 2u64, 104u64);
+    let fact_70: |proof|::AcceptedObligationFactRecord = |proof|::checked_integer_fact(terminal_id, bundle_fp, 70u64, 3u64, 107u64);
+    require_ok(|abstract_ir|::set_integer_evidence(
+        @mutable bufs.input_program,
+        @mutable bufs.ad_ev_idx[..],
+        @mutable bufs.ad_ev_rows[..],
+        4u64,
+        |abstract_ir|::IntegerEvidence { proof_bundle_fp: bundle_fp, identity: fact_10.identity }
+    ));
+    require_ok(|abstract_ir|::set_integer_evidence(
+        @mutable bufs.input_program,
+        @mutable bufs.ad_ev_idx[..],
+        @mutable bufs.ad_ev_rows[..],
+        16u64,
+        |abstract_ir|::IntegerEvidence { proof_bundle_fp: bundle_fp, identity: fact_40.identity }
+    ));
+    require_ok(|abstract_ir|::set_integer_evidence(
+        @mutable bufs.input_program,
+        @mutable bufs.ad_ev_idx[..],
+        @mutable bufs.ad_ev_rows[..],
+        25u64,
+        |abstract_ir|::IntegerEvidence { proof_bundle_fp: bundle_fp, identity: fact_70.identity }
+    ));
+
+    let f10: |abstract_ir|::AdmittedFunctionInput = |abstract_ir|::AdmittedFunctionInput {
+        machine_id: 10u64,
+        entry_block_id: 1u64,
+        assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
+        parameter_types: |abstract_ir|::scalar_type_span(0u32, 0u32),
+        result_kind: 1u8,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        blocks_start: 0u64,
+        blocks_len: 1u64,
+        ..
+    };
+    let f20: |abstract_ir|::AdmittedFunctionInput = |abstract_ir|::AdmittedFunctionInput {
+        machine_id: 20u64,
+        entry_block_id: 2u64,
+        assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
+        parameter_types: |abstract_ir|::scalar_type_span(0u32, 1u32),
+        result_kind: 1u8,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        blocks_start: 1u64,
+        blocks_len: 1u64,
+        ..
+    };
+    let f30: |abstract_ir|::AdmittedFunctionInput = |abstract_ir|::AdmittedFunctionInput {
+        machine_id: 30u64,
+        entry_block_id: 3u64,
+        assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
+        parameter_types: |abstract_ir|::scalar_type_span(0u32, 1u32),
+        result_kind: 1u8,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        blocks_start: 2u64,
+        blocks_len: 3u64,
+        ..
+    };
+    let f40: |abstract_ir|::AdmittedFunctionInput = |abstract_ir|::AdmittedFunctionInput {
+        machine_id: 40u64,
+        entry_block_id: 6u64,
+        assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
+        parameter_types: |abstract_ir|::scalar_type_span(0u32, 1u32),
+        result_kind: 1u8,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        blocks_start: 5u64,
+        blocks_len: 1u64,
+        ..
+    };
+    let f50: |abstract_ir|::AdmittedFunctionInput = |abstract_ir|::AdmittedFunctionInput {
+        machine_id: 50u64,
+        entry_block_id: 7u64,
+        assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
+        parameter_types: |abstract_ir|::scalar_type_span(0u32, 1u32),
+        result_kind: 1u8,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        blocks_start: 6u64,
+        blocks_len: 1u64,
+        ..
+    };
+    let f60: |abstract_ir|::AdmittedFunctionInput = |abstract_ir|::AdmittedFunctionInput {
+        machine_id: 60u64,
+        entry_block_id: 8u64,
+        assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
+        parameter_types: |abstract_ir|::scalar_type_span(0u32, 1u32),
+        result_kind: 1u8,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        blocks_start: 7u64,
+        blocks_len: 1u64,
+        ..
+    };
+    let f70: |abstract_ir|::AdmittedFunctionInput = |abstract_ir|::AdmittedFunctionInput {
+        machine_id: 70u64,
+        entry_block_id: 9u64,
+        assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
+        parameter_types: |abstract_ir|::scalar_type_span(0u32, 1u32),
+        result_kind: 1u8,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        blocks_start: 8u64,
+        blocks_len: 1u64,
+        ..
+    };
+    let f80: |abstract_ir|::AdmittedFunctionInput = |abstract_ir|::AdmittedFunctionInput {
+        machine_id: 80u64,
+        entry_block_id: 10u64,
+        assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
+        parameter_types: |abstract_ir|::scalar_type_span(0u32, 1u32),
+        result_kind: 1u8,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        blocks_start: 9u64,
+        blocks_len: 3u64,
+        ..
+    };
+
+    match unsorted_ids {
+        true -> {
+            // Deliberately scrambled order: [80, 30, 60, 10, 50, 20, 70, 40].
+            bufs.ad_fns[0u64] = f80;
+            bufs.ad_fns[1u64] = f30;
+            bufs.ad_fns[2u64] = f60;
+            bufs.ad_fns[3u64] = f10;
+            bufs.ad_fns[4u64] = f50;
+            bufs.ad_fns[5u64] = f20;
+            bufs.ad_fns[6u64] = f70;
+            bufs.ad_fns[7u64] = f40;
+        },
+        false -> {
+            bufs.ad_fns[0u64] = f10;
+            bufs.ad_fns[1u64] = f20;
+            bufs.ad_fns[2u64] = f30;
+            bufs.ad_fns[3u64] = f40;
+            bufs.ad_fns[4u64] = f50;
+            bufs.ad_fns[5u64] = f60;
+            bufs.ad_fns[6u64] = f70;
+            bufs.ad_fns[7u64] = f80;
+        }
+    };
+}
+
+data StripCompileRun [copy] {
+    ok: bool8;
+    result: |driver|::CanonicalNativeResult;
+}
+
+machine compile_as_one_strip(
+    bufs: @mutable StripParityTestBufs,
+    selected_profile: u8,
+    selections: |selections|::OptimizationSelections
+) -> StripCompileRun
+    reaches |vm|::OsPageMemory
+{
+    let empty_literals: [u8; 0] = [];
+    let no_import_entries: [|publication|::ExternalImportEntry; 0] = [];
+    let no_import_bytes: [u8; 0] = [];
+    let fail_run: StripCompileRun = StripCompileRun { ok: false, result: |driver|::CanonicalNativeResult { .. } };
+    let run_result: StripCompileRun = match |driver|::prepare_native_strip_plan(
+            @bufs.input_program,
+            @bufs.ad_types[..],
+            @bufs.ad_bindings[..],
+            @bufs.ad_args[..],
+            @bufs.ad_ev_idx[..],
+            @bufs.ad_ev_rows[..],
+            @bufs.ad_fns[..],
+            @bufs.ad_blks[..],
+            @bufs.ad_ops[..],
+            selected_profile,
+            selections
+        ) {
+        |driver|::NativeStripPlanOutcome::Failed { .. } -> fail_run,
+        |driver|::NativeStripPlanOutcome::Ready { plan } -> {
+            let plan_ok: bool8 = |driver|::strip_plan_function_count(@plan) == 8u64 && |driver|::strip_plan_sorted_machine_id(@plan, 0u64) == 10u64
+                && |driver|::strip_plan_sorted_machine_id(@plan, 7u64) == 80u64;
+            match |driver|::create_native_strip_worker_scratch(@plan) {
+                |driver|::NativeStripWorkerScratchOutcome::Failed { .. } -> {
+                    |driver|::release_native_strip_plan(move plan);
+                    fail_run
+                },
+                |driver|::NativeStripWorkerScratchOutcome::Ready { scratch as raw_scratch } -> {
+                    mutable scratch: |driver|::NativeStripWorkerScratch = move raw_scratch;
+                    match |driver|::create_native_strip_output_arena() {
+                        |driver|::NativeStripOutputArenaOutcome::Failed -> {
+                            |driver|::release_native_strip_worker_scratch(move scratch);
+                            |driver|::release_native_strip_plan(move plan);
+                            fail_run
+                        },
+                        |driver|::NativeStripOutputArenaOutcome::Ready { arena as raw_arena } -> {
+                            mutable arena: |driver|::NativeStripOutputArena = move raw_arena;
+                            let strip_res: |driver|::NativeStripResult = |driver|::compile_native_strip(
+                                @plan,
+                                @empty_literals[..],
+                                @bufs.input_program,
+                                @no_import_entries[..],
+                                @no_import_bytes[..],
+                                @no_import_bytes[..],
+                                @bufs.ad_types[..],
+                                @bufs.ad_bindings[..],
+                                @bufs.ad_args[..],
+                                @bufs.ad_ev_idx[..],
+                                @bufs.ad_ev_rows[..],
+                                @bufs.ad_fns[..],
+                                @bufs.ad_blks[..],
+                                @bufs.ad_ops[..],
+                                @mutable scratch,
+                                0u64,
+                                8u64,
+                                @mutable bufs.slots_1[0u64..8u64],
+                                @mutable arena
+                            );
+                            |driver|::release_native_strip_worker_scratch(move scratch);
+                            match |driver|::create_native_strip_merger(@plan) {
+                                |driver|::NativeStripMergerOutcome::Failed { .. } -> {
+                                    |driver|::release_native_strip_output_arena(move arena);
+                                    |driver|::release_native_strip_plan(move plan);
+                                    fail_run
+                                },
+                                |driver|::NativeStripMergerOutcome::Ready { merger as raw_merger } -> {
+                                    mutable merger: |driver|::NativeStripMerger = move raw_merger;
+                                    let absorbed: |driver|::NativeStripAbsorbOutcome = |driver|::absorb_native_strip(
+                                        @mutable merger,
+                                        @plan,
+                                        @bufs.slots_1[0u64..8u64],
+                                        @arena
+                                    );
+                                    |driver|::release_native_strip_output_arena(move arena);
+                                    let final_res: |driver|::CanonicalNativeResult = |driver|::finalize_native_strip_merge(
+                                        move merger,
+                                        @plan,
+                                        @empty_literals[..],
+                                        @bufs.input_program,
+                                        @no_import_entries[..],
+                                        @no_import_bytes[..],
+                                        @no_import_bytes[..],
+                                        @bufs.ad_bindings[..],
+                                        @bufs.ad_fns[..],
+                                        @bufs.ad_blks[..],
+                                        @bufs.ad_ops[..],
+                                        @mutable bufs.pipeline_workspace,
+                                        @mutable bufs.image_1[..],
+                                        @mutable bufs.pcc_text_1[..],
+                                        @mutable bufs.pcc_witness_1[..]
+                                    );
+                                    |driver|::release_native_strip_plan(move plan);
+                                    StripCompileRun {
+                                        ok: plan_ok && strip_res.ok && strip_res.compiled_functions == 8u64 && absorbed.ok && absorbed.merged_functions == 8u64,
+                                        result: final_res
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    run_result
+}
+
+// Compiles the exact same 8 functions as 4 independent strips (`[0..2)`, `[2..4)`,
+// `[4..6)`, `[6..8)`) with disjoint output slots and worker-local arenas,
+// intentionally dispatching strips in out-of-order sequence `3, 1, 0, 2` before
+// deterministically merging strips `0, 1, 2, 3` in ascending `machine_id` order.
+machine compile_as_four_strips(
+    bufs: @mutable StripParityTestBufs,
+    selected_profile: u8,
+    selections: |selections|::OptimizationSelections
+) -> StripCompileRun
+    reaches |vm|::OsPageMemory
+{
+    let empty_literals: [u8; 0] = [];
+    let no_import_entries: [|publication|::ExternalImportEntry; 0] = [];
+    let no_import_bytes: [u8; 0] = [];
+    let fail_run: StripCompileRun = StripCompileRun { ok: false, result: |driver|::CanonicalNativeResult { .. } };
+    let run_result: StripCompileRun = match |driver|::prepare_native_strip_plan(
+            @bufs.input_program,
+            @bufs.ad_types[..],
+            @bufs.ad_bindings[..],
+            @bufs.ad_args[..],
+            @bufs.ad_ev_idx[..],
+            @bufs.ad_ev_rows[..],
+            @bufs.ad_fns[..],
+            @bufs.ad_blks[..],
+            @bufs.ad_ops[..],
+            selected_profile,
+            selections
+        ) {
+        |driver|::NativeStripPlanOutcome::Failed { .. } -> fail_run,
+        |driver|::NativeStripPlanOutcome::Ready { plan } ->
+            match |driver|::create_native_strip_worker_scratch(@plan) {
+                |driver|::NativeStripWorkerScratchOutcome::Failed { .. } -> {
+                    |driver|::release_native_strip_plan(move plan);
+                    fail_run
+                },
+                |driver|::NativeStripWorkerScratchOutcome::Ready { scratch as raw_scratch_a } -> {
+                    mutable scratch_a: |driver|::NativeStripWorkerScratch = move raw_scratch_a;
+                    match |driver|::create_native_strip_worker_scratch(@plan) {
+                        |driver|::NativeStripWorkerScratchOutcome::Failed { .. } -> {
+                            |driver|::release_native_strip_worker_scratch(move scratch_a);
+                            |driver|::release_native_strip_plan(move plan);
+                            fail_run
+                        },
+                        |driver|::NativeStripWorkerScratchOutcome::Ready { scratch as raw_scratch_b } -> {
+                            mutable scratch_b: |driver|::NativeStripWorkerScratch = move raw_scratch_b;
+                            match |driver|::create_native_strip_output_arena() {
+                                |driver|::NativeStripOutputArenaOutcome::Failed -> {
+                                    |driver|::release_native_strip_worker_scratch(move scratch_b);
+                                    |driver|::release_native_strip_worker_scratch(move scratch_a);
+                                    |driver|::release_native_strip_plan(move plan);
+                                    fail_run
+                                },
+                                |driver|::NativeStripOutputArenaOutcome::Ready { arena as raw_arena_0 } -> {
+                                    mutable arena_0: |driver|::NativeStripOutputArena = move raw_arena_0;
+                                    match |driver|::create_native_strip_output_arena() {
+                                        |driver|::NativeStripOutputArenaOutcome::Failed -> {
+                                            |driver|::release_native_strip_output_arena(move arena_0);
+                                            |driver|::release_native_strip_worker_scratch(move scratch_b);
+                                            |driver|::release_native_strip_worker_scratch(move scratch_a);
+                                            |driver|::release_native_strip_plan(move plan);
+                                            fail_run
+                                        },
+                                        |driver|::NativeStripOutputArenaOutcome::Ready { arena as raw_arena_1 } -> {
+                                            mutable arena_1: |driver|::NativeStripOutputArena = move raw_arena_1;
+                                            match |driver|::create_native_strip_output_arena() {
+                                                |driver|::NativeStripOutputArenaOutcome::Failed -> {
+                                                    |driver|::release_native_strip_output_arena(move arena_1);
+                                                    |driver|::release_native_strip_output_arena(move arena_0);
+                                                    |driver|::release_native_strip_worker_scratch(move scratch_b);
+                                                    |driver|::release_native_strip_worker_scratch(move scratch_a);
+                                                    |driver|::release_native_strip_plan(move plan);
+                                                    fail_run
+                                                },
+                                                |driver|::NativeStripOutputArenaOutcome::Ready { arena as raw_arena_2 } -> {
+                                                    mutable arena_2: |driver|::NativeStripOutputArena = move raw_arena_2;
+                                                    match |driver|::create_native_strip_output_arena() {
+                                                        |driver|::NativeStripOutputArenaOutcome::Failed -> {
+                                                            |driver|::release_native_strip_output_arena(move arena_2);
+                                                            |driver|::release_native_strip_output_arena(move arena_1);
+                                                            |driver|::release_native_strip_output_arena(move arena_0);
+                                                            |driver|::release_native_strip_worker_scratch(move scratch_b);
+                                                            |driver|::release_native_strip_worker_scratch(move scratch_a);
+                                                            |driver|::release_native_strip_plan(move plan);
+                                                            fail_run
+                                                        },
+                                                        |driver|::NativeStripOutputArenaOutcome::Ready { arena as raw_arena_3 } -> {
+                                                            mutable arena_3: |driver|::NativeStripOutputArena = move raw_arena_3;
+                                                            // Out-of-order strip execution: strip 3, strip 1, strip 0, strip 2!
+                                                            let res_3: |driver|::NativeStripResult = |driver|::compile_native_strip(
+                                                                @plan,
+                                                                @empty_literals[..],
+                                                                @bufs.input_program,
+                                                                @no_import_entries[..],
+                                                                @no_import_bytes[..],
+                                                                @no_import_bytes[..],
+                                                                @bufs.ad_types[..],
+                                                                @bufs.ad_bindings[..],
+                                                                @bufs.ad_args[..],
+                                                                @bufs.ad_ev_idx[..],
+                                                                @bufs.ad_ev_rows[..],
+                                                                @bufs.ad_fns[..],
+                                                                @bufs.ad_blks[..],
+                                                                @bufs.ad_ops[..],
+                                                                @mutable scratch_b,
+                                                                6u64,
+                                                                8u64,
+                                                                @mutable bufs.slots_4[6u64..8u64],
+                                                                @mutable arena_3
+                                                            );
+                                                            let res_1: |driver|::NativeStripResult = |driver|::compile_native_strip(
+                                                                @plan,
+                                                                @empty_literals[..],
+                                                                @bufs.input_program,
+                                                                @no_import_entries[..],
+                                                                @no_import_bytes[..],
+                                                                @no_import_bytes[..],
+                                                                @bufs.ad_types[..],
+                                                                @bufs.ad_bindings[..],
+                                                                @bufs.ad_args[..],
+                                                                @bufs.ad_ev_idx[..],
+                                                                @bufs.ad_ev_rows[..],
+                                                                @bufs.ad_fns[..],
+                                                                @bufs.ad_blks[..],
+                                                                @bufs.ad_ops[..],
+                                                                @mutable scratch_a,
+                                                                2u64,
+                                                                4u64,
+                                                                @mutable bufs.slots_4[2u64..4u64],
+                                                                @mutable arena_1
+                                                            );
+                                                            let res_0: |driver|::NativeStripResult = |driver|::compile_native_strip(
+                                                                @plan,
+                                                                @empty_literals[..],
+                                                                @bufs.input_program,
+                                                                @no_import_entries[..],
+                                                                @no_import_bytes[..],
+                                                                @no_import_bytes[..],
+                                                                @bufs.ad_types[..],
+                                                                @bufs.ad_bindings[..],
+                                                                @bufs.ad_args[..],
+                                                                @bufs.ad_ev_idx[..],
+                                                                @bufs.ad_ev_rows[..],
+                                                                @bufs.ad_fns[..],
+                                                                @bufs.ad_blks[..],
+                                                                @bufs.ad_ops[..],
+                                                                @mutable scratch_b,
+                                                                0u64,
+                                                                2u64,
+                                                                @mutable bufs.slots_4[0u64..2u64],
+                                                                @mutable arena_0
+                                                            );
+                                                            let res_2: |driver|::NativeStripResult = |driver|::compile_native_strip(
+                                                                @plan,
+                                                                @empty_literals[..],
+                                                                @bufs.input_program,
+                                                                @no_import_entries[..],
+                                                                @no_import_bytes[..],
+                                                                @no_import_bytes[..],
+                                                                @bufs.ad_types[..],
+                                                                @bufs.ad_bindings[..],
+                                                                @bufs.ad_args[..],
+                                                                @bufs.ad_ev_idx[..],
+                                                                @bufs.ad_ev_rows[..],
+                                                                @bufs.ad_fns[..],
+                                                                @bufs.ad_blks[..],
+                                                                @bufs.ad_ops[..],
+                                                                @mutable scratch_a,
+                                                                4u64,
+                                                                6u64,
+                                                                @mutable bufs.slots_4[4u64..6u64],
+                                                                @mutable arena_2
+                                                            );
+                                                            |driver|::release_native_strip_worker_scratch(move scratch_b);
+                                                            |driver|::release_native_strip_worker_scratch(move scratch_a);
+                                                            let strips_ok: bool8 = res_0.ok && res_1.ok && res_2.ok && res_3.ok && res_0.compiled_functions == 2u64
+                                                                && res_1.compiled_functions == 2u64 && res_2.compiled_functions == 2u64 && res_3.compiled_functions == 2u64;
+                                                            match |driver|::create_native_strip_merger(@plan) {
+                                                                |driver|::NativeStripMergerOutcome::Failed { .. } -> {
+                                                                    |driver|::release_native_strip_output_arena(move arena_3);
+                                                                    |driver|::release_native_strip_output_arena(move arena_2);
+                                                                    |driver|::release_native_strip_output_arena(move arena_1);
+                                                                    |driver|::release_native_strip_output_arena(move arena_0);
+                                                                    |driver|::release_native_strip_plan(move plan);
+                                                                    fail_run
+                                                                },
+                                                                |driver|::NativeStripMergerOutcome::Ready { merger as raw_merger } -> {
+                                                                    mutable merger: |driver|::NativeStripMerger = move raw_merger;
+                                                                    let abs_0: |driver|::NativeStripAbsorbOutcome = |driver|::absorb_native_strip(
+                                                                        @mutable merger,
+                                                                        @plan,
+                                                                        @bufs.slots_4[0u64..2u64],
+                                                                        @arena_0
+                                                                    );
+                                                                    let abs_1: |driver|::NativeStripAbsorbOutcome = |driver|::absorb_native_strip(
+                                                                        @mutable merger,
+                                                                        @plan,
+                                                                        @bufs.slots_4[2u64..4u64],
+                                                                        @arena_1
+                                                                    );
+                                                                    let abs_2: |driver|::NativeStripAbsorbOutcome = |driver|::absorb_native_strip(
+                                                                        @mutable merger,
+                                                                        @plan,
+                                                                        @bufs.slots_4[4u64..6u64],
+                                                                        @arena_2
+                                                                    );
+                                                                    let abs_3: |driver|::NativeStripAbsorbOutcome = |driver|::absorb_native_strip(
+                                                                        @mutable merger,
+                                                                        @plan,
+                                                                        @bufs.slots_4[6u64..8u64],
+                                                                        @arena_3
+                                                                    );
+                                                                    |driver|::release_native_strip_output_arena(move arena_3);
+                                                                    |driver|::release_native_strip_output_arena(move arena_2);
+                                                                    |driver|::release_native_strip_output_arena(move arena_1);
+                                                                    |driver|::release_native_strip_output_arena(move arena_0);
+                                                                    let absorbed_ok: bool8 = abs_0.ok && abs_1.ok && abs_2.ok && abs_3.ok && abs_3.merged_functions == 8u64;
+                                                                    let final_res: |driver|::CanonicalNativeResult = |driver|::finalize_native_strip_merge(
+                                                                        move merger,
+                                                                        @plan,
+                                                                        @empty_literals[..],
+                                                                        @bufs.input_program,
+                                                                        @no_import_entries[..],
+                                                                        @no_import_bytes[..],
+                                                                        @no_import_bytes[..],
+                                                                        @bufs.ad_bindings[..],
+                                                                        @bufs.ad_fns[..],
+                                                                        @bufs.ad_blks[..],
+                                                                        @bufs.ad_ops[..],
+                                                                        @mutable bufs.pipeline_workspace,
+                                                                        @mutable bufs.image_4[..],
+                                                                        @mutable bufs.pcc_text_4[..],
+                                                                        @mutable bufs.pcc_witness_4[..]
+                                                                    );
+                                                                    |driver|::release_native_strip_plan(move plan);
+                                                                    StripCompileRun { ok: strips_ok && absorbed_ok, result: final_res }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    };
+    run_result
+}
+
+machine verify_one_vs_four_strip_parity(
+    bufs: @mutable StripParityTestBufs,
+    target_arch: u8,
+    selected_profile: u8,
+    unsorted_ids: bool8,
+    check_serial_parity: bool8
+)
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    let selections: |selections|::OptimizationSelections = strip_opt_selections();
+    seed_eight_function_program(bufs, target_arch, selected_profile, unsorted_ids);
+    let run_1: StripCompileRun = compile_as_one_strip(bufs, selected_profile, selections);
+    let run_4: StripCompileRun = compile_as_four_strips(bufs, selected_profile, selections);
+    require_ok(run_1.ok && run_4.ok);
+    let res_1: |driver|::CanonicalNativeResult = run_1.result;
+    let res_4: |driver|::CanonicalNativeResult = run_4.result;
+
+    require_ok(res_1.admitted && res_1.failed_stage == |driver|::STAGE_NONE && res_1.status_code == |driver|::EMIT_OK);
+    require_ok(res_4.admitted && res_4.failed_stage == |driver|::STAGE_NONE && res_4.status_code == |driver|::EMIT_OK);
+    require_ok(res_1.machine_count == 8u64 && res_4.machine_count == 8u64);
+    require_ok(res_1.pcc_verified_functions == 8u64 && res_4.pcc_verified_functions == 8u64);
+    require_ok(res_1.pcc_verified_instructions > 0u64 && res_1.pcc_verified_instructions == res_4.pcc_verified_instructions);
+    require_ok(res_1.abstract_operation_count == res_4.abstract_operation_count);
+    require_ok(res_1.selected_instruction_count == res_4.selected_instruction_count);
+    require_ok(res_1.allocated_vreg_count == res_4.allocated_vreg_count);
+    require_ok(res_1.total_frame_bytes == res_4.total_frame_bytes);
+    require_ok(res_1.encoded_instruction_count == res_4.encoded_instruction_count);
+    require_ok(res_1.text_byte_length == res_4.text_byte_length && res_1.text_byte_length > 0u64);
+    require_ok(res_1.text_file_offset == res_4.text_file_offset);
+    require_ok(res_1.entry_address == res_4.entry_address);
+    require_ok(res_1.image_byte_length == res_4.image_byte_length && res_1.image_byte_length > 0u64 && res_1.image_byte_length <= STRIP_TEST_IMG_CAP);
+    require_ok(res_1.pcc_text_byte_length == res_4.pcc_text_byte_length && res_1.pcc_text_byte_length > 0u64 && res_1.pcc_text_byte_length <= STRIP_TEST_PCC_CAP);
+    require_ok(res_1.pcc_witness_byte_length == res_4.pcc_witness_byte_length && res_1.pcc_witness_byte_length > 0u64 && res_1.pcc_witness_byte_length <= STRIP_TEST_PCC_CAP);
+
+    // Byte-for-byte equality across final executable image, `.text`, and `PSINWIT\0` witness!
+    require_ok(|slice_operations|::bytes_equal(@bufs.image_1[0u64..res_1.image_byte_length], @bufs.image_4[0u64..res_4.image_byte_length]));
+    require_ok(|slice_operations|::bytes_equal(@bufs.pcc_text_1[0u64..res_1.pcc_text_byte_length], @bufs.pcc_text_4[0u64..res_4.pcc_text_byte_length]));
+    require_ok(|slice_operations|::bytes_equal(
+        @bufs.pcc_witness_1[0u64..res_1.pcc_witness_byte_length],
+        @bufs.pcc_witness_4[0u64..res_4.pcc_witness_byte_length]
+    ));
+
+    // Independent published-executable verification on the emitted image.
+    require_ok(|driver|::verify_native_executable(res_1, @bufs.pcc_text_1[0u64..res_1.pcc_text_byte_length], @bufs.image_1[..]));
+    require_ok(|driver|::verify_native_executable(res_4, @bufs.pcc_text_4[0u64..res_4.pcc_text_byte_length], @bufs.image_4[..]));
+
+    match check_serial_parity {
+        false -> {},
+        true -> {
+            let empty_literals: [u8; 0] = [];
+            let serial_res: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
+                @empty_literals[..],
+                @bufs.input_program,
+                @bufs.ad_types[..],
+                @bufs.ad_bindings[..],
+                @bufs.ad_args[..],
+                @bufs.ad_ev_idx[..],
+                @bufs.ad_ev_rows[..],
+                @bufs.ad_fns[..],
+                @bufs.ad_blks[..],
+                @bufs.ad_ops[..],
+                selected_profile,
+                selections,
+                @mutable bufs.pipeline_workspace,
+                @mutable bufs.image_serial[..]
+            );
+            require_ok(serial_res.admitted && serial_res.image_byte_length == res_4.image_byte_length);
+            require_ok(serial_res.text_byte_length == res_4.text_byte_length && serial_res.entry_address == res_4.entry_address);
+            require_ok(serial_res.encoded_instruction_count == res_4.encoded_instruction_count);
+            require_ok(|slice_operations|::bytes_equal(@bufs.image_serial[0u64..serial_res.image_byte_length], @bufs.image_4[0u64..res_4.image_byte_length]));
+        }
+    };
+}
+
+public machine test_strip_1_vs_4_parity_all_hosted_targets(
+    bufs: @mutable StripParityTestBufs
+)
+    satisfies StripCodegenParityTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    // 1. Scrambled input machine_ids `[80, 30, 60, 10, 50, 20, 70, 40]`:
+    //    1 strip vs 4 out-of-order strips merged in ascending machine_id order.
+    verify_one_vs_four_strip_parity(bufs, |abstract_ir|::TARGET_ARCH_X86_64, |target_profile_mod|::PROFILE_LINUX_X64, true, false);
+    verify_one_vs_four_strip_parity(bufs, |abstract_ir|::TARGET_ARCH_X86_64, |target_profile_mod|::PROFILE_WINDOWS_X64, true, false);
+    verify_one_vs_four_strip_parity(bufs, |abstract_ir|::TARGET_ARCH_AARCH64, |target_profile_mod|::PROFILE_LINUX_ARM64, true, false);
+    verify_one_vs_four_strip_parity(bufs, |abstract_ir|::TARGET_ARCH_AARCH64, |target_profile_mod|::PROFILE_MACOS_ARM64, true, false);
+
+    // 2. Sorted input machine_ids `[10..80]`:
+    //    1 strip == 4 strips == serial `run_canonical_native_pipeline` byte-for-byte!
+    verify_one_vs_four_strip_parity(bufs, |abstract_ir|::TARGET_ARCH_X86_64, |target_profile_mod|::PROFILE_LINUX_X64, false, true);
+    verify_one_vs_four_strip_parity(bufs, |abstract_ir|::TARGET_ARCH_X86_64, |target_profile_mod|::PROFILE_WINDOWS_X64, false, true);
+    verify_one_vs_four_strip_parity(bufs, |abstract_ir|::TARGET_ARCH_AARCH64, |target_profile_mod|::PROFILE_LINUX_ARM64, false, true);
+    verify_one_vs_four_strip_parity(bufs, |abstract_ir|::TARGET_ARCH_AARCH64, |target_profile_mod|::PROFILE_MACOS_ARM64, false, true);
+}
+
+machine run_strip_negative_twins_with_plan(
+    bufs: @mutable StripParityTestBufs,
+    selections: |selections|::OptimizationSelections
+) -> bool8
+    reaches |vm|::OsPageMemory
+{
+    let empty_literals: [u8; 0] = [];
+    let no_import_entries: [|publication|::ExternalImportEntry; 0] = [];
+    let no_import_bytes: [u8; 0] = [];
+    let all_passed: bool8 = match |driver|::prepare_native_strip_plan(
+            @bufs.input_program,
+            @bufs.ad_types[..],
+            @bufs.ad_bindings[..],
+            @bufs.ad_args[..],
+            @bufs.ad_ev_idx[..],
+            @bufs.ad_ev_rows[..],
+            @bufs.ad_fns[..],
+            @bufs.ad_blks[..],
+            @bufs.ad_ops[..],
+            |target_profile_mod|::PROFILE_LINUX_X64,
+            selections
+        ) {
+        |driver|::NativeStripPlanOutcome::Failed { .. } -> false,
+        |driver|::NativeStripPlanOutcome::Ready { plan } ->
+            match |driver|::create_native_strip_worker_scratch(@plan) {
+                |driver|::NativeStripWorkerScratchOutcome::Failed { .. } -> {
+                    |driver|::release_native_strip_plan(move plan);
+                    false
+                },
+                |driver|::NativeStripWorkerScratchOutcome::Ready { scratch as raw_scratch } -> {
+                    mutable scratch: |driver|::NativeStripWorkerScratch = move raw_scratch;
+                    match |driver|::create_native_strip_output_arena() {
+                        |driver|::NativeStripOutputArenaOutcome::Failed -> {
+                            |driver|::release_native_strip_worker_scratch(move scratch);
+                            |driver|::release_native_strip_plan(move plan);
+                            false
+                        },
+                        |driver|::NativeStripOutputArenaOutcome::Ready { arena as raw_arena } -> {
+                            mutable arena_a: |driver|::NativeStripOutputArena = move raw_arena;
+
+                            // Negative twin 3: inverted range (`first_fn > end_fn`), past-end range (`end_fn > 8`),
+                            // and undersized `out_slots` slice all fail closed.
+                            let inverted: |driver|::NativeStripResult = |driver|::compile_native_strip(
+                                @plan,
+                                @empty_literals[..],
+                                @bufs.input_program,
+                                @no_import_entries[..],
+                                @no_import_bytes[..],
+                                @no_import_bytes[..],
+                                @bufs.ad_types[..],
+                                @bufs.ad_bindings[..],
+                                @bufs.ad_args[..],
+                                @bufs.ad_ev_idx[..],
+                                @bufs.ad_ev_rows[..],
+                                @bufs.ad_fns[..],
+                                @bufs.ad_blks[..],
+                                @bufs.ad_ops[..],
+                                @mutable scratch,
+                                5u64,
+                                2u64,
+                                @mutable bufs.slots_1[..],
+                                @mutable arena_a
+                            );
+                            let past_end: |driver|::NativeStripResult = |driver|::compile_native_strip(
+                                @plan,
+                                @empty_literals[..],
+                                @bufs.input_program,
+                                @no_import_entries[..],
+                                @no_import_bytes[..],
+                                @no_import_bytes[..],
+                                @bufs.ad_types[..],
+                                @bufs.ad_bindings[..],
+                                @bufs.ad_args[..],
+                                @bufs.ad_ev_idx[..],
+                                @bufs.ad_ev_rows[..],
+                                @bufs.ad_fns[..],
+                                @bufs.ad_blks[..],
+                                @bufs.ad_ops[..],
+                                @mutable scratch,
+                                6u64,
+                                9u64,
+                                @mutable bufs.slots_1[..],
+                                @mutable arena_a
+                            );
+                            let short_slots: |driver|::NativeStripResult = |driver|::compile_native_strip(
+                                @plan,
+                                @empty_literals[..],
+                                @bufs.input_program,
+                                @no_import_entries[..],
+                                @no_import_bytes[..],
+                                @no_import_bytes[..],
+                                @bufs.ad_types[..],
+                                @bufs.ad_bindings[..],
+                                @bufs.ad_args[..],
+                                @bufs.ad_ev_idx[..],
+                                @bufs.ad_ev_rows[..],
+                                @bufs.ad_fns[..],
+                                @bufs.ad_blks[..],
+                                @bufs.ad_ops[..],
+                                @mutable scratch,
+                                0u64,
+                                4u64,
+                                @mutable bufs.slots_1[0u64..2u64],
+                                @mutable arena_a
+                            );
+
+                            // Negative twin 4: absorbing strip 1 (`[2..4)`) before strip 0 (`[0..2)`) fails closed.
+                            let valid_strip_1: |driver|::NativeStripResult = |driver|::compile_native_strip(
+                                @plan,
+                                @empty_literals[..],
+                                @bufs.input_program,
+                                @no_import_entries[..],
+                                @no_import_bytes[..],
+                                @no_import_bytes[..],
+                                @bufs.ad_types[..],
+                                @bufs.ad_bindings[..],
+                                @bufs.ad_args[..],
+                                @bufs.ad_ev_idx[..],
+                                @bufs.ad_ev_rows[..],
+                                @bufs.ad_fns[..],
+                                @bufs.ad_blks[..],
+                                @bufs.ad_ops[..],
+                                @mutable scratch,
+                                2u64,
+                                4u64,
+                                @mutable bufs.slots_1[2u64..4u64],
+                                @mutable arena_a
+                            );
+                            let bad_order_ok: bool8 = match |driver|::create_native_strip_merger(@plan) {
+                                |driver|::NativeStripMergerOutcome::Failed { .. } -> false,
+                                |driver|::NativeStripMergerOutcome::Ready { merger as raw_merger } -> {
+                                    mutable bad_order_merger: |driver|::NativeStripMerger = move raw_merger;
+                                    let bad_order: |driver|::NativeStripAbsorbOutcome = |driver|::absorb_native_strip(
+                                        @mutable bad_order_merger,
+                                        @plan,
+                                        @bufs.slots_1[2u64..4u64],
+                                        @arena_a
+                                    );
+                                    |driver|::release_native_strip_merger(move bad_order_merger);
+                                    !bad_order.ok
+                                }
+                            };
+
+                            // Negative twin 5: finalizing with missing strips (only `[0..2)` absorbed) fails closed.
+                            let valid_strip_0: |driver|::NativeStripResult = |driver|::compile_native_strip(
+                                @plan,
+                                @empty_literals[..],
+                                @bufs.input_program,
+                                @no_import_entries[..],
+                                @no_import_bytes[..],
+                                @no_import_bytes[..],
+                                @bufs.ad_types[..],
+                                @bufs.ad_bindings[..],
+                                @bufs.ad_args[..],
+                                @bufs.ad_ev_idx[..],
+                                @bufs.ad_ev_rows[..],
+                                @bufs.ad_fns[..],
+                                @bufs.ad_blks[..],
+                                @bufs.ad_ops[..],
+                                @mutable scratch,
+                                0u64,
+                                2u64,
+                                @mutable bufs.slots_1[0u64..2u64],
+                                @mutable arena_a
+                            );
+                            let partial_ok: bool8 = match |driver|::create_native_strip_merger(@plan) {
+                                |driver|::NativeStripMergerOutcome::Failed { .. } -> false,
+                                |driver|::NativeStripMergerOutcome::Ready { merger as raw_merger } -> {
+                                    mutable partial_merger: |driver|::NativeStripMerger = move raw_merger;
+                                    let part_abs: |driver|::NativeStripAbsorbOutcome = |driver|::absorb_native_strip(
+                                        @mutable partial_merger,
+                                        @plan,
+                                        @bufs.slots_1[0u64..2u64],
+                                        @arena_a
+                                    );
+                                    let partial_final: |driver|::CanonicalNativeResult = |driver|::finalize_native_strip_merge(
+                                        move partial_merger,
+                                        @plan,
+                                        @empty_literals[..],
+                                        @bufs.input_program,
+                                        @no_import_entries[..],
+                                        @no_import_bytes[..],
+                                        @no_import_bytes[..],
+                                        @bufs.ad_bindings[..],
+                                        @bufs.ad_fns[..],
+                                        @bufs.ad_blks[..],
+                                        @bufs.ad_ops[..],
+                                        @mutable bufs.pipeline_workspace,
+                                        @mutable bufs.image_1[..],
+                                        @mutable bufs.pcc_text_1[..],
+                                        @mutable bufs.pcc_witness_1[..]
+                                    );
+                                    part_abs.ok && part_abs.merged_functions == 2u64 && !partial_final.admitted && partial_final.failed_stage == |driver|::STAGE_EMIT
+                                        && partial_final.image_byte_length == 0u64
+                                }
+                            };
+
+                            // Negative twin 6: unadmitted slot fails closed in absorb_native_strip.
+                            bufs.slots_1[0u64].admitted = false;
+                            let bad_slot_ok: bool8 = match |driver|::create_native_strip_merger(@plan) {
+                                |driver|::NativeStripMergerOutcome::Failed { .. } -> false,
+                                |driver|::NativeStripMergerOutcome::Ready { merger as raw_merger } -> {
+                                    mutable unadmitted_merger: |driver|::NativeStripMerger = move raw_merger;
+                                    let bad_slot: |driver|::NativeStripAbsorbOutcome = |driver|::absorb_native_strip(
+                                        @mutable unadmitted_merger,
+                                        @plan,
+                                        @bufs.slots_1[0u64..2u64],
+                                        @arena_a
+                                    );
+                                    |driver|::release_native_strip_merger(move unadmitted_merger);
+                                    !bad_slot.ok
+                                }
+                            };
+
+                            |driver|::release_native_strip_output_arena(move arena_a);
+                            |driver|::release_native_strip_worker_scratch(move scratch);
+                            |driver|::release_native_strip_plan(move plan);
+
+                            !inverted.ok && !past_end.ok && !short_slots.ok && valid_strip_1.ok && bad_order_ok && valid_strip_0.ok && partial_ok
+                                && bad_slot_ok
+                        }
+                    }
+                }
+            }
+    };
+    all_passed
+}
+
+public machine test_strip_codegen_fail_closed_negative_twins(
+    bufs: @mutable StripParityTestBufs
+)
+    satisfies StripCodegenParityTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    let selections: |selections|::OptimizationSelections = strip_opt_selections();
+
+    // Negative twin 1: unsupported targets (Wasm, Alpha, unknown) fail closed in prepare_native_strip_plan.
+    seed_eight_function_program(bufs, |abstract_ir|::TARGET_ARCH_X86_64, |target_profile_mod|::PROFILE_LINUX_X64, true);
+    let wasm_plan_ok: bool8 = match |driver|::prepare_native_strip_plan(
+            @bufs.input_program,
+            @bufs.ad_types[..],
+            @bufs.ad_bindings[..],
+            @bufs.ad_args[..],
+            @bufs.ad_ev_idx[..],
+            @bufs.ad_ev_rows[..],
+            @bufs.ad_fns[..],
+            @bufs.ad_blks[..],
+            @bufs.ad_ops[..],
+            |target_profile_mod|::PROFILE_WASM32_FREESTANDING,
+            selections
+        ) {
+        |driver|::NativeStripPlanOutcome::Ready { plan } -> {
+            |driver|::release_native_strip_plan(move plan);
+            true
+        },
+        |driver|::NativeStripPlanOutcome::Failed { .. } -> false
+    };
+    require_ok(!wasm_plan_ok);
+
+    let alpha_plan_ok: bool8 = match |driver|::prepare_native_strip_plan(
+            @bufs.input_program,
+            @bufs.ad_types[..],
+            @bufs.ad_bindings[..],
+            @bufs.ad_args[..],
+            @bufs.ad_ev_idx[..],
+            @bufs.ad_ev_rows[..],
+            @bufs.ad_fns[..],
+            @bufs.ad_blks[..],
+            @bufs.ad_ops[..],
+            |target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP,
+            selections
+        ) {
+        |driver|::NativeStripPlanOutcome::Ready { plan } -> {
+            |driver|::release_native_strip_plan(move plan);
+            true
+        },
+        |driver|::NativeStripPlanOutcome::Failed { .. } -> false
+    };
+    require_ok(!alpha_plan_ok);
+
+    // Negative twin 2: duplicate machine_id fails closed in prepare_native_strip_plan.
+    let saved_id: u64 = bufs.ad_fns[1u64].machine_id;
+    bufs.ad_fns[1u64].machine_id = bufs.ad_fns[0u64].machine_id;
+    let dup_plan_ok: bool8 = match |driver|::prepare_native_strip_plan(
+            @bufs.input_program,
+            @bufs.ad_types[..],
+            @bufs.ad_bindings[..],
+            @bufs.ad_args[..],
+            @bufs.ad_ev_idx[..],
+            @bufs.ad_ev_rows[..],
+            @bufs.ad_fns[..],
+            @bufs.ad_blks[..],
+            @bufs.ad_ops[..],
+            |target_profile_mod|::PROFILE_LINUX_X64,
+            selections
+        ) {
+        |driver|::NativeStripPlanOutcome::Ready { plan } -> {
+            |driver|::release_native_strip_plan(move plan);
+            true
+        },
+        |driver|::NativeStripPlanOutcome::Failed { .. } -> false
+    };
+    require_ok(!dup_plan_ok);
+    bufs.ad_fns[1u64].machine_id = saved_id;
+
+    // Negative twins 3–6: strip range validation, out-of-order merge, incomplete finalize, unadmitted slot.
+    require_ok(run_strip_negative_twins_with_plan(bufs, selections));
+}

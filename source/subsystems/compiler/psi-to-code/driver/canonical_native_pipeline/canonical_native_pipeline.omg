@@ -60,8 +60,199 @@ use {emit_native_pipeline}/emit_pipeline.omg as stage04_emit;
 use {emit_native_pipeline}/image/hosted_image.omg;
 use {native_pcc_verifier}/psi_extract.omg as pcc_psi;
 use {native_pcc_verifier}/verify.omg as pcc_verify;
+use {native_pcc_witness}/native_pcc_witness.omg as witness;
 use native_pcc_gate.omg as pcc_gate;
 use stage_validator_capture.omg as sv_capture;
+use strip_codegen.omg as strip_cg;
+
+public data NativeStripPlan = |strip_cg|::NativeStripPlan;
+public data NativeStripPlanOutcome = |strip_cg|::NativeStripPlanOutcome;
+public data NativeStripWorkerScratch = |strip_cg|::NativeStripWorkerScratch;
+public data NativeStripWorkerScratchOutcome = |strip_cg|::NativeStripWorkerScratchOutcome;
+public data CompiledFunctionSlot = |strip_cg|::CompiledFunctionSlot;
+public data NativeStripOutputArena = |strip_cg|::NativeStripOutputArena;
+public data NativeStripOutputArenaOutcome = |strip_cg|::NativeStripOutputArenaOutcome;
+public data NativeStripTotals = |strip_cg|::NativeStripTotals;
+public data NativeStripResult = |strip_cg|::NativeStripResult;
+public data NativeStripMerger = |strip_cg|::NativeStripMerger;
+public data NativeStripMergerOutcome = |strip_cg|::NativeStripMergerOutcome;
+public data NativeStripAbsorbOutcome = |strip_cg|::NativeStripAbsorbOutcome;
+
+public machine prepare_native_strip_plan(
+    input: @|abstract_ir|::AdmittedNativeInputProgram,
+    admitted_types: @[u8],
+    admitted_bindings: @[|abstract_ir|::ScalarBinding],
+    admitted_arguments: @[u32],
+    admitted_evidence_index: @[u32],
+    admitted_evidence_rows: @[|abstract_ir|::IntegerEvidence],
+    admitted_functions: @[|abstract_ir|::AdmittedFunctionInput],
+    admitted_blocks: @[|abstract_ir|::AdmittedBlockInput],
+    admitted_operations: @[|abstract_ir|::AdmittedOpInput],
+    selected_profile: u8,
+    selections: |selections|::OptimizationSelections
+) -> NativeStripPlanOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    |strip_cg|::prepare_native_strip_plan(
+        input,
+        admitted_types,
+        admitted_bindings,
+        admitted_arguments,
+        admitted_evidence_index,
+        admitted_evidence_rows,
+        admitted_functions,
+        admitted_blocks,
+        admitted_operations,
+        selected_profile,
+        selections
+    )
+}
+
+public machine release_native_strip_plan(
+    plan: NativeStripPlan
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |strip_cg|::release_native_strip_plan(move plan);
+}
+
+public machine strip_plan_function_count(
+    plan: @NativeStripPlan
+) -> u64
+    reaches none
+{
+    |strip_cg|::strip_plan_function_count(plan)
+}
+
+public machine strip_plan_sorted_machine_id(
+    plan: @NativeStripPlan,
+    sorted_position: u64
+) -> u64
+    reaches none
+{
+    |strip_cg|::strip_plan_sorted_machine_id(plan, sorted_position)
+}
+
+public machine strip_plan_sorted_function_index(
+    plan: @NativeStripPlan,
+    sorted_position: u64
+) -> u64
+    reaches none
+{
+    |strip_cg|::strip_plan_sorted_function_index(plan, sorted_position)
+}
+
+public machine create_native_strip_worker_scratch(
+    plan: @NativeStripPlan
+) -> NativeStripWorkerScratchOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    |strip_cg|::create_native_strip_worker_scratch(plan)
+}
+
+public machine release_native_strip_worker_scratch(
+    scratch: NativeStripWorkerScratch
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |strip_cg|::release_native_strip_worker_scratch(move scratch);
+}
+
+public machine create_native_strip_output_arena(
+) -> NativeStripOutputArenaOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    |strip_cg|::create_native_strip_output_arena()
+}
+
+public machine reset_native_strip_output_arena(
+    arena: @mutable NativeStripOutputArena
+)
+    reaches none
+{
+    |strip_cg|::reset_native_strip_output_arena(arena);
+}
+
+public machine release_native_strip_output_arena(
+    arena: NativeStripOutputArena
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |strip_cg|::release_native_strip_output_arena(move arena);
+}
+
+public machine compile_native_strip(
+    plan: @NativeStripPlan,
+    literal_bytes: @[u8],
+    input: @|abstract_ir|::AdmittedNativeInputProgram,
+    import_entries: @[|publication|::ExternalImportEntry],
+    import_names: @[u8],
+    import_params: @[u8],
+    admitted_types: @[u8],
+    admitted_bindings: @[|abstract_ir|::ScalarBinding],
+    admitted_arguments: @[u32],
+    admitted_evidence_index: @[u32],
+    admitted_evidence_rows: @[|abstract_ir|::IntegerEvidence],
+    admitted_functions: @[|abstract_ir|::AdmittedFunctionInput],
+    admitted_blocks: @[|abstract_ir|::AdmittedBlockInput],
+    admitted_operations: @[|abstract_ir|::AdmittedOpInput],
+    scratch: @mutable NativeStripWorkerScratch,
+    first_fn: u64,
+    end_fn: u64,
+    out_slots: @mutable [CompiledFunctionSlot],
+    out_arena: @mutable NativeStripOutputArena
+) -> NativeStripResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    |strip_cg|::compile_native_strip(
+        plan,
+        literal_bytes,
+        input,
+        import_entries,
+        import_names,
+        import_params,
+        admitted_types,
+        admitted_bindings,
+        admitted_arguments,
+        admitted_evidence_index,
+        admitted_evidence_rows,
+        admitted_functions,
+        admitted_blocks,
+        admitted_operations,
+        scratch,
+        first_fn,
+        end_fn,
+        out_slots,
+        out_arena
+    )
+}
+
+public machine create_native_strip_merger(
+    plan: @NativeStripPlan
+) -> NativeStripMergerOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    |strip_cg|::create_native_strip_merger(plan)
+}
+
+public machine absorb_native_strip(
+    merger: @mutable NativeStripMerger,
+    plan: @NativeStripPlan,
+    strip_slots: @[CompiledFunctionSlot],
+    strip_arena: @NativeStripOutputArena
+) -> NativeStripAbsorbOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    |strip_cg|::absorb_native_strip(merger, plan, strip_slots, strip_arena)
+}
+
+public machine release_native_strip_merger(
+    merger: NativeStripMerger
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |strip_cg|::release_native_strip_merger(move merger);
+}
 
 public const VALIDATOR_BIT_TARGET_OPERATION: u8 = |sv_capture|::VALIDATOR_BIT_TARGET_OPERATION;
 public const VALIDATOR_BIT_FIXED_FRAME: u8 = |sv_capture|::VALIDATOR_BIT_FIXED_FRAME;
@@ -1332,9 +1523,7 @@ public machine verify_native_executable(
 // sorts `(functions, function_offsets)` in O(N log N), patches calls, checks
 // physical stack demand, and emits ELF64 / Mach-O / PE64 (+ PE unwind).
 
-const INITIAL_EMIT_TEXT_BYTES: u64 = 65536u64;
 const INITIAL_EMIT_CONTAINER_BYTES: u64 = 65536u64;
-const INITIAL_EMIT_CALL_PATCHES: u64 = 0u64;
 const ESTIMATED_BYTES_PER_OP: u64 = 128u64;
 const ESTIMATED_BYTES_PER_FN: u64 = 1024u64;
 const BATCH_TEXT_HEADROOM: u64 = 4096u64;
@@ -1368,25 +1557,9 @@ data StreamPhaseOutcome [copy] {
     totals: StreamTotals;
 }
 
-// Persistent link-time buffers accumulated across waves (zero `container_scratch`
-// or `signature_scratch` allocated until Phase 2!).
-data EmitLinkBufs [linear] {
-    functions: |dynamic_buffer|::DynamicBuffer<|physical|::PhysicalStackFunction>;
-    function_offsets: |dynamic_buffer|::DynamicBuffer<u32>;
-    nodes: |dynamic_buffer|::DynamicBuffer<|demand|::VisitNode>;
-    stack: |dynamic_buffer|::DynamicBuffer<|demand|::DfsFrame>;
-    path: |dynamic_buffer|::DynamicBuffer<u64>;
-    contributors: |dynamic_buffer|::DynamicBuffer<u64>;
-    slot_calls: |dynamic_buffer|::DynamicBuffer<|imports_and_thunks|::SlotCallSite>;
-    call_patch_offsets: |dynamic_buffer|::DynamicBuffer<u32>;
-    calls: |dynamic_buffer|::DynamicBuffer<|physical|::PhysicalStackCall>;
-    text_bytes: |dynamic_buffer|::DynamicBuffer<u8>;
-}
-
-data EmitLinkBufsOutcome {
-    case Failed;
-    case Ok(bufs: EmitLinkBufs);
-}
+// Persistent link-time buffers shared with `strip_codegen.omg`.
+data EmitLinkBufs = |strip_cg|::EmitLinkBufs;
+data EmitLinkBufsOutcome = |strip_cg|::EmitLinkBufsOutcome;
 
 // Per-function Stage 04 block/branch scratch released BEFORE Phase 2 linking.
 data EmitPerFnScratch [linear] {
@@ -1437,28 +1610,7 @@ machine release_emit_link_bufs(
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    let EmitLinkBufs {
-        functions,
-        function_offsets,
-        nodes,
-        stack,
-        path,
-        contributors,
-        slot_calls,
-        call_patch_offsets,
-        calls,
-        text_bytes
-    } = move bufs;
-    |dynamic_buffer|::release::<u8>(move text_bytes);
-    |dynamic_buffer|::release::<|physical|::PhysicalStackCall>(move calls);
-    |dynamic_buffer|::release::<u32>(move call_patch_offsets);
-    |dynamic_buffer|::release::<|imports_and_thunks|::SlotCallSite>(move slot_calls);
-    |dynamic_buffer|::release::<u64>(move contributors);
-    |dynamic_buffer|::release::<u64>(move path);
-    |dynamic_buffer|::release::<|demand|::DfsFrame>(move stack);
-    |dynamic_buffer|::release::<|demand|::VisitNode>(move nodes);
-    |dynamic_buffer|::release::<u32>(move function_offsets);
-    |dynamic_buffer|::release::<|physical|::PhysicalStackFunction>(move functions);
+    |strip_cg|::release_emit_link_bufs(move bufs);
 }
 
 machine alloc_emit_link_bufs(
@@ -1466,128 +1618,7 @@ machine alloc_emit_link_bufs(
 ) -> EmitLinkBufsOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let fn_cap: u64 = match function_count == 0u64 {
-        true -> 1u64,
-        false -> function_count
-    };
-    let outcome: EmitLinkBufsOutcome = match |dynamic_buffer|::allocate_zeroed::<|physical|::PhysicalStackFunction>(fn_cap) {
-        |dynamic_buffer|::CreateOutcome::Failed -> EmitLinkBufsOutcome::Failed,
-        |dynamic_buffer|::CreateOutcome::Ok { buffer as functions } ->
-            match |dynamic_buffer|::allocate_zeroed::<u32>(fn_cap) {
-                |dynamic_buffer|::CreateOutcome::Failed -> {
-                    |dynamic_buffer|::release::<|physical|::PhysicalStackFunction>(move functions);
-                    EmitLinkBufsOutcome::Failed
-                },
-                |dynamic_buffer|::CreateOutcome::Ok { buffer as function_offsets } ->
-                    match |dynamic_buffer|::allocate_zeroed::<|demand|::VisitNode>(fn_cap) {
-                        |dynamic_buffer|::CreateOutcome::Failed -> {
-                            |dynamic_buffer|::release::<u32>(move function_offsets);
-                            |dynamic_buffer|::release::<|physical|::PhysicalStackFunction>(move functions);
-                            EmitLinkBufsOutcome::Failed
-                        },
-                        |dynamic_buffer|::CreateOutcome::Ok { buffer as nodes } ->
-                            match |dynamic_buffer|::allocate_zeroed::<|demand|::DfsFrame>(fn_cap) {
-                                |dynamic_buffer|::CreateOutcome::Failed -> {
-                                    |dynamic_buffer|::release::<|demand|::VisitNode>(move nodes);
-                                    |dynamic_buffer|::release::<u32>(move function_offsets);
-                                    |dynamic_buffer|::release::<|physical|::PhysicalStackFunction>(move functions);
-                                    EmitLinkBufsOutcome::Failed
-                                },
-                                |dynamic_buffer|::CreateOutcome::Ok { buffer as stack } ->
-                                    match |dynamic_buffer|::allocate_zeroed::<u64>(fn_cap) {
-                                        |dynamic_buffer|::CreateOutcome::Failed -> {
-                                            |dynamic_buffer|::release::<|demand|::DfsFrame>(move stack);
-                                            |dynamic_buffer|::release::<|demand|::VisitNode>(move nodes);
-                                            |dynamic_buffer|::release::<u32>(move function_offsets);
-                                            |dynamic_buffer|::release::<|physical|::PhysicalStackFunction>(move functions);
-                                            EmitLinkBufsOutcome::Failed
-                                        },
-                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as path } ->
-                                            match |dynamic_buffer|::allocate_zeroed::<u64>(fn_cap) {
-                                                |dynamic_buffer|::CreateOutcome::Failed -> {
-                                                    |dynamic_buffer|::release::<u64>(move path);
-                                                    |dynamic_buffer|::release::<|demand|::DfsFrame>(move stack);
-                                                    |dynamic_buffer|::release::<|demand|::VisitNode>(move nodes);
-                                                    |dynamic_buffer|::release::<u32>(move function_offsets);
-                                                    |dynamic_buffer|::release::<|physical|::PhysicalStackFunction>(move functions);
-                                                    EmitLinkBufsOutcome::Failed
-                                                },
-                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as contributors } ->
-                                                    match |dynamic_buffer|::allocate_zeroed::<|imports_and_thunks|::SlotCallSite>(INITIAL_EMIT_CALL_PATCHES) {
-                                                        |dynamic_buffer|::CreateOutcome::Failed -> {
-                                                            |dynamic_buffer|::release::<u64>(move contributors);
-                                                            |dynamic_buffer|::release::<u64>(move path);
-                                                            |dynamic_buffer|::release::<|demand|::DfsFrame>(move stack);
-                                                            |dynamic_buffer|::release::<|demand|::VisitNode>(move nodes);
-                                                            |dynamic_buffer|::release::<u32>(move function_offsets);
-                                                            |dynamic_buffer|::release::<|physical|::PhysicalStackFunction>(move functions);
-                                                            EmitLinkBufsOutcome::Failed
-                                                        },
-                                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as slot_calls } ->
-                                                            match |dynamic_buffer|::allocate_zeroed::<u32>(INITIAL_EMIT_CALL_PATCHES) {
-                                                                |dynamic_buffer|::CreateOutcome::Failed -> {
-                                                                    |dynamic_buffer|::release::<|imports_and_thunks|::SlotCallSite>(move slot_calls);
-                                                                    |dynamic_buffer|::release::<u64>(move contributors);
-                                                                    |dynamic_buffer|::release::<u64>(move path);
-                                                                    |dynamic_buffer|::release::<|demand|::DfsFrame>(move stack);
-                                                                    |dynamic_buffer|::release::<|demand|::VisitNode>(move nodes);
-                                                                    |dynamic_buffer|::release::<u32>(move function_offsets);
-                                                                    |dynamic_buffer|::release::<|physical|::PhysicalStackFunction>(move functions);
-                                                                    EmitLinkBufsOutcome::Failed
-                                                                },
-                                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as call_patch_offsets } ->
-                                                                    match |dynamic_buffer|::allocate_zeroed::<|physical|::PhysicalStackCall>(INITIAL_EMIT_CALL_PATCHES) {
-                                                                        |dynamic_buffer|::CreateOutcome::Failed -> {
-                                                                            |dynamic_buffer|::release::<u32>(move call_patch_offsets);
-                                                                            |dynamic_buffer|::release::<|imports_and_thunks|::SlotCallSite>(move slot_calls);
-                                                                            |dynamic_buffer|::release::<u64>(move contributors);
-                                                                            |dynamic_buffer|::release::<u64>(move path);
-                                                                            |dynamic_buffer|::release::<|demand|::DfsFrame>(move stack);
-                                                                            |dynamic_buffer|::release::<|demand|::VisitNode>(move nodes);
-                                                                            |dynamic_buffer|::release::<u32>(move function_offsets);
-                                                                            |dynamic_buffer|::release::<|physical|::PhysicalStackFunction>(move functions);
-                                                                            EmitLinkBufsOutcome::Failed
-                                                                        },
-                                                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as calls } ->
-                                                                            match |dynamic_buffer|::allocate_zeroed::<u8>(INITIAL_EMIT_TEXT_BYTES) {
-                                                                                |dynamic_buffer|::CreateOutcome::Failed -> {
-                                                                                    |dynamic_buffer|::release::<|physical|::PhysicalStackCall>(move calls);
-                                                                                    |dynamic_buffer|::release::<u32>(move call_patch_offsets);
-                                                                                    |dynamic_buffer|::release::<|imports_and_thunks|::SlotCallSite>(move slot_calls);
-                                                                                    |dynamic_buffer|::release::<u64>(move contributors);
-                                                                                    |dynamic_buffer|::release::<u64>(move path);
-                                                                                    |dynamic_buffer|::release::<|demand|::DfsFrame>(move stack);
-                                                                                    |dynamic_buffer|::release::<|demand|::VisitNode>(move nodes);
-                                                                                    |dynamic_buffer|::release::<u32>(move function_offsets);
-                                                                                    |dynamic_buffer|::release::<|physical|::PhysicalStackFunction>(move functions);
-                                                                                    EmitLinkBufsOutcome::Failed
-                                                                                },
-                                                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as text_bytes } ->
-                                                                                    EmitLinkBufsOutcome::Ok {
-                                                                                        bufs: EmitLinkBufs {
-                                                                                            functions: move functions,
-                                                                                            function_offsets: move function_offsets,
-                                                                                            nodes: move nodes,
-                                                                                            stack: move stack,
-                                                                                            path: move path,
-                                                                                            contributors: move contributors,
-                                                                                            slot_calls: move slot_calls,
-                                                                                            call_patch_offsets: move call_patch_offsets,
-                                                                                            calls: move calls,
-                                                                                            text_bytes: move text_bytes
-                                                                                        }
-                                                                                    }
-                                                                            }
-                                                                    }
-                                                            }
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
-            }
-    };
-    outcome
+    |strip_cg|::alloc_emit_link_bufs(function_count)
 }
 
 machine release_emit_per_fn_scratch(
@@ -4074,6 +4105,227 @@ machine run_hosted_streamed_pipeline(
             };
             release_emit_link_bufs(move emit_link);
             result
+        }
+    };
+    outcome
+}
+
+// Consumes a completed `NativeStripMerger`, verifies complete ascending
+// `machine_id` coverage, patches cross-function calls and literal pools, emits
+// the hosted container (ELF64 / PE64 + unwind / Mach-O + ad-hoc signing), and
+// runs the mandatory TCB #2 Native PCC Verifier.
+public machine finalize_native_strip_merge_with_checked_psi(
+    merger: NativeStripMerger,
+    plan: @NativeStripPlan,
+    product: |components|::Product,
+    literal_bytes: @[u8],
+    input: @|abstract_ir|::AdmittedNativeInputProgram,
+    import_entries: @[|publication|::ExternalImportEntry],
+    import_names: @[u8],
+    import_params: @[u8],
+    workspace: @mutable CanonicalNativeWorkspace,
+    image_output: @mutable [u8],
+    psi_index: @|pcc_psi|::PsiVerificationIndex,
+    pcc_text_out: @mutable [u8],
+    pcc_witness_out: @mutable [u8]
+) -> CanonicalNativeResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let |strip_cg|::NativeStripMerger {
+        emit_link as raw_link,
+        unwind_tables as raw_unwind,
+        pcc_spans,
+        pcc_homes,
+        pcc_obligations,
+        expected_functions,
+        merged_functions,
+        call_patch_count,
+        slot_call_count,
+        totals,
+        failed,
+        failed_stage,
+        status_code,
+        refusal_site
+    } = move merger;
+    |dynamic_buffer|::release::<|witness|::ObligationEntry>(move pcc_obligations);
+    |dynamic_buffer|::release::<|witness|::HomeEntry>(move pcc_homes);
+    |dynamic_buffer|::release::<|witness|::OpSpan>(move pcc_spans);
+    mutable emit_link: EmitLinkBufs = move raw_link;
+    mutable unwind_tables: |hosted_image|::HostedUnwindTables = move raw_unwind;
+    workspace.completed = AllocationSummary { .. };
+    let published: |publication|::PublishedEntry = |pcc_gate|::published_entry_from_input(input);
+    let complete_ok: bool8 = !failed && merged_functions == expected_functions && expected_functions == plan.function_count && expected_functions == input.function_count;
+    mutable linked_res: CanonicalNativeResult = match !complete_ok {
+        true -> {
+            discard_strip_product(move product);
+            CanonicalNativeResult {
+                admitted: false,
+                failed_stage: match failed {
+                    true -> failed_stage,
+                    false -> STAGE_EMIT
+                },
+                status_code: match failed {
+                    true -> status_code,
+                    false -> |stage04_emit|::EMIT_REFUSAL_INVALID_SPAN
+                },
+                refusal_site: match failed {
+                    true -> refusal_site,
+                    false -> merged_functions
+                },
+                entry_machine_id: input.entry_machine_id,
+                machine_count: input.function_count,
+                abstract_operation_count: totals.operations,
+                selected_instruction_count: totals.instructions,
+                allocated_vreg_count: totals.registers,
+                total_frame_bytes: totals.frames,
+                target_profile: plan.selected_profile,
+                ..
+            }
+        },
+        false -> {
+            let phase1: StreamPhaseOutcome = StreamPhaseOutcome {
+                ok: true,
+                failed_stage: STAGE_NONE,
+                status_code: EMIT_OK,
+                refusal_site: 0u64,
+                totals: StreamTotals {
+                    operations: totals.operations,
+                    instructions: totals.instructions,
+                    registers: totals.registers,
+                    frames: totals.frames,
+                    arguments: totals.arguments,
+                    encoded_instructions: totals.encoded_instructions,
+                    text_length: totals.text_length
+                }
+            };
+            |publication|::copy_external_imports(@mutable workspace.abstract_batch.external_imports, @plan.external_imports);
+            workspace.bound_program.component = input.component;
+            workspace.emit_workspace.state.call_patch_count = call_patch_count;
+            workspace.emit_workspace.state.slot_call_count = slot_call_count;
+            workspace.emit_workspace.state.psi_vocabulary_marker = plan.psi_vocabulary_marker;
+            workspace.emit_workspace.state.psi_fingerprint = plan.psi_fingerprint;
+            mutable no_inputs: [RetainedStageInputs; 0];
+            mutable no_targets: [RetainedTargetOperationBody; 0];
+            mutable no_frames: [RetainedFixedFrameBody; 0];
+            mutable no_facts: [RetainedFactTransportBody; 0];
+            match |sv_capture|::create_hosted_stage_capture(disabled_stage_validator_config(), input.function_count) {
+                |sv_capture|::RetainedStageCaptureOutcome::Failed -> {
+                    discard_strip_product(move product);
+                    CanonicalNativeResult {
+                        admitted: false,
+                        failed_stage: STAGE_EMIT,
+                        status_code: EMIT_REFUSAL_BUFFER_TOO_SMALL,
+                        entry_machine_id: input.entry_machine_id,
+                        machine_count: input.function_count,
+                        target_profile: plan.selected_profile,
+                        ..
+                    }
+                },
+                |sv_capture|::RetainedStageCaptureOutcome::Ready { capture as raw_capture } -> {
+                    mutable stage_capture: |sv_capture|::RetainedStageCapture = move raw_capture;
+                    let res: CanonicalNativeResult = run_hosted_link_phase(
+                        move product,
+                        literal_bytes,
+                        @mutable unwind_tables,
+                        @mutable emit_link,
+                        phase1,
+                        input,
+                        import_entries,
+                        import_names,
+                        import_params,
+                        plan.selected_profile,
+                        workspace,
+                        image_output,
+                        psi_index,
+                        pcc_text_out,
+                        pcc_witness_out,
+                        disabled_stage_validator_config(),
+                        @mutable stage_capture,
+                        @mutable no_inputs[..],
+                        @mutable no_targets[..],
+                        @mutable no_frames[..],
+                        @mutable no_facts[..]
+                    );
+                    |sv_capture|::release_stage_capture(move stage_capture);
+                    res
+                }
+            }
+        }
+    };
+    |hosted_image|::release_hosted_unwind_tables(move unwind_tables);
+    release_emit_link_bufs(move emit_link);
+    linked_res.program_fingerprint = published.terminal.program_fingerprint;
+    linked_res
+
+    machine discard_strip_product(
+        discarded: |components|::Product
+    )
+        reaches none
+    {
+        match move discarded {
+            |components|::Product::Executable { identifier as _ } -> {},
+            |components|::Product::Shared { library as _ } -> {}
+        };
+    }
+}
+
+public machine finalize_native_strip_merge(
+    merger: NativeStripMerger,
+    plan: @NativeStripPlan,
+    literal_bytes: @[u8],
+    input: @|abstract_ir|::AdmittedNativeInputProgram,
+    import_entries: @[|publication|::ExternalImportEntry],
+    import_names: @[u8],
+    import_params: @[u8],
+    admitted_bindings: @[|abstract_ir|::ScalarBinding],
+    admitted_functions: @[|abstract_ir|::AdmittedFunctionInput],
+    admitted_blocks: @[|abstract_ir|::AdmittedBlockInput],
+    admitted_operations: @[|abstract_ir|::AdmittedOpInput],
+    workspace: @mutable CanonicalNativeWorkspace,
+    image_output: @mutable [u8],
+    pcc_text_out: @mutable [u8],
+    pcc_witness_out: @mutable [u8]
+) -> CanonicalNativeResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: CanonicalNativeResult = match |pcc_gate|::build_psi_index_from_admitted_input(
+            input,
+            admitted_bindings,
+            admitted_functions,
+            admitted_blocks,
+            admitted_operations
+        ) {
+        |pcc_psi|::PsiExtractOutcome::Failed { missing_proof_ledger as _ } -> {
+            release_native_strip_merger(move merger);
+            CanonicalNativeResult {
+                admitted: false,
+                failed_stage: STAGE_EMIT,
+                status_code: EMIT_REFUSAL_NATIVE_PCC,
+                refusal_site: 2u64,
+                entry_machine_id: input.entry_machine_id,
+                machine_count: input.function_count,
+                target_profile: plan.selected_profile,
+                ..
+            }
+        },
+        |pcc_psi|::PsiExtractOutcome::Ok { index as owned_index } -> {
+            let verified: CanonicalNativeResult = finalize_native_strip_merge_with_checked_psi(
+                move merger,
+                plan,
+                |components|::Product::Executable { identifier: "" },
+                literal_bytes,
+                input,
+                import_entries,
+                import_names,
+                import_params,
+                workspace,
+                image_output,
+                @owned_index,
+                pcc_text_out,
+                pcc_witness_out
+            );
+            |pcc_psi|::psi_index_release(move owned_index);
+            verified
         }
     };
     outcome
